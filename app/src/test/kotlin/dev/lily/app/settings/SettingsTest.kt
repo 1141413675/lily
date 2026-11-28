@@ -170,7 +170,13 @@ class SettingsTest {
 
     @Test fun `form parses and validates numbers`() {
         val form = SettingsForm.of(sample)
-        assertEquals(sample, form.toSettings())
+        // 往返一次后当前选中的那家会被补进 byVendor（它必须落盘），再往返就稳定了。
+        val once = requireNotNull(form.toSettings())
+        assertEquals(once, requireNotNull(SettingsForm.of(once).toSettings()))
+        assertTrue(once.tts.byVendor.containsKey(once.tts.vendor), "当前选中的语音厂商必须落盘")
+        assertEquals(sample.chat, once.chat)
+        assertEquals(sample.operator, once.operator)
+        assertEquals(sample.maxSteps, once.maxSteps)
         assertNull(form.copy(maxSteps = "0").toSettings())
         assertNull(form.copy(chat = form.chat.copy(temperature = "hot")).toSettings())
         assertNull(form.copy(chat = form.chat.copy(temperature = "")).toSettings()?.chat?.temperature)

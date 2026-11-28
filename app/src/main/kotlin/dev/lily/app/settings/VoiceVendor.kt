@@ -37,6 +37,14 @@ enum class VoiceVendor(
     val ttsModels: List<String> = emptyList(),
     /** 常用的识别模型。 */
     val asrModels: List<String> = emptyList(),
+    /**
+     * 密钥的作用域：同一作用域的服务方共用一把密钥。
+     *
+     * 豆包 2.0 与豆包 3.0 都是火山引擎语音的账号级 API Key（都走 `X-Api-Key` 头，
+     * 只是 2.0 另带 `X-Api-Resource-Id`、3.0 另带 `X-Api-Request-Id`），
+     * 所以切到另一家时不用重新填。
+     */
+    val keyScope: String = "",
 ) {
     SILICONFLOW(
         displayName = "硅基流动",
@@ -53,12 +61,14 @@ enum class VoiceVendor(
         asrBaseUrl = "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async",
         ttsModels = listOf("seed-tts-2.0"),
         asrModels = listOf("volc.seedasr.sauc.duration"),
+        keyScope = "volcengine-voice",
     ),
     DOUBAO3(
         displayName = "豆包 3.0",
         protocol = VoiceProtocol.DOUBAO_TTS3,
         ttsBaseUrl = "https://voice.cn-beijing.volces.com",
         ttsModels = listOf("doubao-seed-tts-3.0"),
+        keyScope = "volcengine-voice",
     ),
     OPENAI(
         displayName = "OpenAI",
@@ -138,7 +148,17 @@ enum class VoiceVendor(
         }
 
     companion object {
+        /** 火山引擎语音账号级密钥的作用域。 */
+        const val SCOPE_VOLC_VOICE = "volcengine-voice"
+
         /** 从设置里读回厂商名；认不出就当硅基（老配置的默认值）。 */
         fun from(name: String?): VoiceVendor = entries.firstOrNull { it.name == name } ?: SILICONFLOW
+
+        /** 同一作用域里的其他服务方（不含自己）。 */
+        fun sameScope(vendor: VoiceVendor): List<VoiceVendor> {
+            val scope = vendor.keyScope
+            if (scope.isEmpty()) return emptyList()
+            return entries.filter { it != vendor && it.keyScope == scope }
+        }
     }
 }

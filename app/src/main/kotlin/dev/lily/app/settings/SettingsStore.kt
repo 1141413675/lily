@@ -69,6 +69,7 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
             putString(UNIFIED_OPERATOR_MODEL, stored.unified.operatorModel)
             putString(UNIFIED_IMAGE_MODEL, stored.unified.imageModel)
             putString(UNIFIED_VENDOR, stored.unified.vendor.name)
+            putString(UNIFIED_TTS_VENDOR, stored.unified.ttsVendor.name)
             putString(UNIFIED_ACCESS_KEY_ID, stored.unified.accessKeyId)
             putString(PROVISIONING, stored.provisioning.name)
         }
@@ -87,6 +88,7 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
             putString(MEMORY_EMBEDDING + API_KEY, stored.memoryEmbedding.apiKey)
             putString(IMAGE + API_KEY, stored.image.apiKey)
             putString(ARK + API_KEY, stored.unified.apiKey)
+            putString(ARK + VOICE_API_KEY, stored.unified.voiceApiKey)
             putString(ARK + ARK_SECRET_ACCESS_KEY, stored.unified.secretAccessKey)
         }.commit()
         // A failed opt-in must never activate network requests in the running process.
@@ -202,6 +204,10 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
                     ?.let { name -> ModelVendor.entries.firstOrNull { it.name == name } }
                     ?: ModelVendor.ARK,
                 apiKey = secret.getString(ARK + API_KEY, null).orEmpty(),
+                voiceApiKey = secret.getString(ARK + VOICE_API_KEY, null).orEmpty(),
+                ttsVendor = plain.getString(UNIFIED_TTS_VENDOR, null)
+                    ?.let { name -> VoiceVendor.entries.firstOrNull { it.name == name } }
+                    ?: VoiceVendor.DOUBAO,
                 chatModel = plain.getString(UNIFIED_CHAT_MODEL, null)?.trim()?.takeIf { it.isNotBlank() }
                     ?: plain.getString(ARK_CHAT_MODEL, null)?.trim().orEmpty(),
                 operatorModel = plain.getString(UNIFIED_OPERATOR_MODEL, null)?.trim()?.takeIf { it.isNotBlank() }
@@ -536,6 +542,8 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
         private const val MEMORY_EMBEDDING_ENABLED = "memoryEmbedding.enabled"
         private const val MEMORY_EMBEDDING_VENDOR = "memoryEmbedding.vendor"
         private const val ARK = "ark."
+        private const val VOICE_API_KEY = "voiceApiKey"
+        private const val UNIFIED_TTS_VENDOR = "unified.ttsVendor"
         private const val ARK_CHAT_MODEL = "ark.chatModel"
         private const val ARK_OPERATOR_MODEL = "ark.operatorModel"
         private const val ARK_IMAGE_MODEL = "ark.imageModel"

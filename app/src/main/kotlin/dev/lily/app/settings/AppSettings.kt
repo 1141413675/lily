@@ -489,9 +489,13 @@ data class SettingsForm(
     data class UnifiedForm(
         val vendor: ModelVendor = ModelVendor.ARK,
         val apiKey: String = "",
+        /** 语音用的账号级 Key；留空则不接管朗读与通话。 */
+        val voiceApiKey: String = "",
         val chatModel: String = ArkCatalog.DEFAULT_CHAT_MODEL,
         val operatorModel: String = ArkCatalog.DEFAULT_CHAT_MODEL,
         val imageModel: String = ArkCatalog.DEFAULT_IMAGE_MODEL,
+        /** 朗读用哪一代豆包语音。 */
+        val ttsVendor: VoiceVendor = VoiceVendor.DOUBAO,
         /** 朗读用哪个模型。 */
         val ttsModel: String = VoiceSettings.DOUBAO_RESOURCE_ID,
         /** 语音识别用哪个模型。 */
@@ -504,6 +508,8 @@ data class SettingsForm(
         fun toSettings() = UnifiedProvider(
             vendor = vendor,
             apiKey = apiKey.trim(),
+            voiceApiKey = voiceApiKey.trim(),
+            ttsVendor = ttsVendor,
             chatModel = chatModel.trim(),
             operatorModel = operatorModel.trim(),
             imageModel = imageModel.trim(),
@@ -609,7 +615,12 @@ data class SettingsForm(
     ) {
         /** 某家的表单。 */
         fun formOf(vendor: VoiceVendor): VoiceForm =
-            byVendor[vendor] ?: VoiceForm.of(vendor.ttsPreset())
+            byVendor[vendor] ?: VoiceForm.of(vendor.ttsPreset()).let { preset ->
+                // 同一把密钥的服务方之间（豆包 2.0 与 3.0）切过去不用重填。
+                val shared = VoiceVendor.sameScope(vendor)
+                    .firstNotNullOfOrNull { byVendor[it]?.apiKey?.takeIf { k -> k.isNotBlank() } }
+                if (shared == null) preset else preset.copy(apiKey = shared)
+            }
 
         /** 当前这一家的表单。 */
         val active: VoiceForm get() = formOf(vendor)
@@ -631,7 +642,9 @@ data class SettingsForm(
         fun toSettings() = TtsSettings(
             vendor = vendor,
             // 只存用户真的配过的那些家：没配过的用厂商预设，不必写进设置。
-            byVendor = byVendor.mapValues { (v, f) ->
+            // 但**当前选中的那家一定要存**——否则切到豆包 3.0 后它的地址与密钥
+            // 不会落盘，下次进来又变回没有配置的默认状态。
+            byVendor = (byVendor + (vendor to active)).mapValues { (v, f) ->
                 val settings = f.toSettings().copy(vendor = v)
                 // 设置页不再保存全局音色；旧版本遗留的值在这里清掉，音色只看角色档案。
                 if (v == VoiceVendor.SILICONFLOW) settings.copy(voice = "") else settings
@@ -655,7 +668,11 @@ data class SettingsForm(
     ) {
         /** 某家的表单。 */
         fun formOf(vendor: VoiceVendor): VoiceForm =
-            byVendor[vendor] ?: VoiceForm.of(vendor.asrPreset())
+            byVendor[vendor] ?: VoiceForm.of(vendor.asrPreset()).let { preset ->
+                val shared = VoiceVendor.sameScope(vendor)
+                    .firstNotNullOfOrNull { byVendor[it]?.apiKey?.takeIf { k -> k.isNotBlank() } }
+                if (shared == null) preset else preset.copy(apiKey = shared)
+            }
 
         /** 当前这一家的表单。 */
         val active: VoiceForm get() = formOf(vendor)
@@ -666,8 +683,10 @@ data class SettingsForm(
 
         fun toSettings() = AsrSettings(
             vendor = vendor,
-            // 只存用户真的配过的那些家：没配过的用厂商预设，不必写进设置。
-            byVendor = byVendor.mapValues { (v, f) -> f.toSettings().copy(vendor = v) },
+            // 同 [TtsForm.toSettings]：当前选中的那家必须落盘。
+            byVendor = (byVendor + (vendor to active)).mapValues { (v, f) ->
+                f.toSettings().copy(vendor = v)
+            },
         )
 
         override fun toString() = "AsrForm(vendor=$vendor, byVendor=${byVendor.keys})"
@@ -720,19 +739,22 @@ data class SettingsForm(
         if (u.chatModel.isNotBlank()) chat = ModelForm.of(u.chatSettings())
         if (u.operatorModel.isNotBlank()) operator = ModelForm.of(u.operatorSettings())
         if (u.imageModel.isNotBlank()) image = image.copy(model = u.imageModel)
-        if (u.isVolcano) {
-            // 豆包语音与方舟共用一个 Key：朗读、识别、通话都换上它。
-            val ttsModel = u.ttsModel.ifBlank { VoiceSettings.DOUBAO_RESOURCE_ID }
+        if (u.isVolcano && u.voiceEnabled) {
+            // 语音走火山引擎 IAM 的账号级 Key——方舟的 `ark-` Key 调不了豆包语音。
+            // 语音 Key 没填就不接管，你自己配好的朗读与通话照旧用。
+            val ttsVendor = u.ttsVendor
+            val ttsModel = u.ttsModelForVendor
             val asrModel = u.asrModel.ifBlank { VoiceSettings.DOUBAO_ASR_RESOURCE_ID }
             tts = tts.copy(
-                vendor = VoiceVendor.DOUBAO,
+                vendor = ttsVendor,
                 byVendor = tts.byVendor + (
-                    VoiceVendor.DOUBAO to SettingsForm.VoiceForm(
-                        baseUrl = VoiceSettings.DOUBAO_BASE_URL,
+                    ttsVendor to SettingsForm.VoiceForm(
+                        baseUrl = ttsVendor.ttsBaseUrl,
                         model = ttsModel,
-                        apiKey = u.apiKey,
+                        apiKey = u.voiceApiKey,
                         speed = tts.active.speed,
-                        resourceId = ttsModel,
+                        // 2.0 的模型版本放在 X-Api-Resource-Id 头里；3.0 不需要。
+                        resourceId = if (ttsVendor == VoiceVendor.DOUBAO) ttsModel else "",
                     )
                     ),
             )
@@ -742,12 +764,12 @@ data class SettingsForm(
                     VoiceVendor.DOUBAO to SettingsForm.VoiceForm(
                         baseUrl = VoiceSettings.DOUBAO_ASR_BASE_URL,
                         model = asrModel,
-                        apiKey = u.apiKey,
+                        apiKey = u.voiceApiKey,
                         resourceId = asrModel,
                     )
                     ),
             )
-            realtime = realtime.copy(apiKey = u.apiKey)
+            realtime = realtime.copy(apiKey = u.voiceApiKey)
         }
         return copy(chat = chat, operator = operator, image = image, tts = tts, asr = asr, realtime = realtime)
     }

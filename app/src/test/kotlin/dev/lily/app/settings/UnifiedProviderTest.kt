@@ -59,14 +59,26 @@ class UnifiedProviderTest {
     }
 
     @Test
-    fun unifiedModeAlsoCoversVoiceForVolcano() {
+    fun unifiedModeDoesNotCoverVoiceWithoutAVoiceKey() {
+        // 方舟的 `ark-` 密钥调不了豆包语音，没填语音密钥就不能拿它去接管朗读。
         val settings = form(mode = ProvisioningMode.UNIFIED).toSettings()!!
 
+        assertEquals(VoiceVendor.SILICONFLOW, settings.tts.vendor)
+        assertEquals("", settings.tts.active.apiKey)
+    }
+
+    @Test
+    fun unifiedModeCoversVoiceWhenAVoiceKeyIsGiven() {
+        val withVoiceKey = form(mode = ProvisioningMode.UNIFIED).copy(
+            unified = form(mode = ProvisioningMode.UNIFIED).unified.copy(voiceApiKey = "voice-test"),
+        )
+        val settings = withVoiceKey.toSettings()!!
+
         assertEquals(VoiceVendor.DOUBAO, settings.tts.vendor)
-        assertEquals("ark-test", settings.tts.configOf(VoiceVendor.DOUBAO).apiKey)
+        assertEquals("voice-test", settings.tts.configOf(VoiceVendor.DOUBAO).apiKey)
         assertEquals(VoiceVendor.DOUBAO, settings.asr.vendor)
-        assertEquals("ark-test", settings.asr.configOf(VoiceVendor.DOUBAO).apiKey)
-        assertEquals("ark-test", settings.realtime.apiKey)
+        assertEquals("voice-test", settings.asr.configOf(VoiceVendor.DOUBAO).apiKey)
+        assertEquals("voice-test", settings.realtime.apiKey)
     }
 
     @Test

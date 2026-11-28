@@ -241,6 +241,28 @@ internal fun UnifiedSection(
         if (provider.looksLikeArkOnlyKey) {
             SettingsNote(stringResource(R.string.models_ark_key_ark_only))
         }
+        // 语音用另一把密钥：方舟的 `ark-` Key 调不了豆包语音。
+        var showVoiceKey by remember { mutableStateOf(false) }
+        OutlinedTextField(
+            value = form.voiceApiKey,
+            onValueChange = { onChange(form.copy(voiceApiKey = it)) },
+            label = { Text(stringResource(R.string.models_unified_voice_key)) },
+            visualTransformation = if (showVoiceKey) VisualTransformation.None else PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrect = false),
+            trailingIcon = {
+                IconButton(onClick = { showVoiceKey = !showVoiceKey }) {
+                    Icon(
+                        if (showVoiceKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                        contentDescription = stringResource(
+                            if (showVoiceKey) R.string.settings_hide_key else R.string.settings_show_key,
+                        ),
+                    )
+                }
+            },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        SettingsNote(stringResource(R.string.models_unified_voice_key_hint))
     }
 
     UnifiedModelField(
@@ -266,12 +288,20 @@ internal fun UnifiedSection(
             imageOnly = true,
             onChange = { onChange(form.copy(imageModel = it)) },
         )
-        // 语音与识别也归方舟：豆包语音的模型在这一起挑。
+        // 朗读：先选第几代豆包语音，再选模型。
+        // 2.0 是 WebSocket 双向流；3.0 支持复刻与设计音色。
         UnifiedVoiceModelField(
             label = stringResource(R.string.models_ark_model_tts),
-            value = form.ttsModel,
-            choices = dev.lily.app.settings.VoiceVendor.DOUBAO.ttsModels,
-            onChange = { onChange(form.copy(ttsModel = it)) },
+            value = form.ttsVendor.displayName,
+            choices = listOf(
+                dev.lily.app.settings.VoiceVendor.DOUBAO.displayName,
+                dev.lily.app.settings.VoiceVendor.DOUBAO3.displayName,
+            ),
+            onChange = { picked ->
+                val vendor = dev.lily.app.settings.VoiceVendor.entries
+                    .firstOrNull { it.displayName == picked } ?: form.ttsVendor
+                onChange(form.copy(ttsVendor = vendor, ttsModel = vendor.ttsModels.firstOrNull().orEmpty()))
+            },
         )
         UnifiedVoiceModelField(
             label = stringResource(R.string.models_ark_model_asr),

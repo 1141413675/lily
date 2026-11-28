@@ -27,8 +27,18 @@ enum class ProvisioningMode {
 data class UnifiedProvider(
     /** 选的服务方。 */
     val vendor: ModelVendor = ModelVendor.ARK,
-    /** 这家的 API Key。 */
+    /** 这家的 API Key（模型用；方舟的话是 `ark-` 开头那种）。 */
     val apiKey: String = "",
+    /**
+     * 语音用的 Key。
+     *
+     * 火山引擎的模型 Key（`ark-` 开头）**只对方舟内有效**，调不了豆包语音——
+     * 语音要走火山引擎 IAM 控制台创建的账号级 Key。所以这里单独填一把，
+     * 留空则不接管朗读与通话，你自己配好的那套照旧用。
+     */
+    val voiceApiKey: String = "",
+    /** 朗读用哪一代豆包语音：2.0 是 WebSocket 双向流，3.0 支持复刻与设计音色。 */
+    val ttsVendor: VoiceVendor = VoiceVendor.DOUBAO,
     /** 聊天用哪个模型。 */
     val chatModel: String = ArkCatalog.DEFAULT_CHAT_MODEL,
     /** 操作模型用哪个模型：负责看屏幕、决定下一步动作。 */
@@ -51,8 +61,11 @@ data class UnifiedProvider(
     /** 火山引擎 Secret Access Key。只在本机加密保存。 */
     val secretAccessKey: String = "",
 ) {
-    /** 填了 Key 才算配好。 */
+    /** 填了模型 Key 才算配好。 */
     val enabled: Boolean get() = apiKey.isNotBlank()
+
+    /** 填了语音 Key 才会接管朗读、识别与通话。 */
+    val voiceEnabled: Boolean get() = voiceApiKey.isNotBlank()
 
     /** 能不能调管控面接口（查官方价格与用量）。只对方舟有意义。 */
     val hasAccount: Boolean get() = accessKeyId.isNotBlank() && secretAccessKey.isNotBlank()
@@ -86,8 +99,16 @@ data class UnifiedProvider(
      */
     val looksLikeArkOnlyKey: Boolean get() = apiKey.trim().startsWith("ark-", ignoreCase = true)
 
+    /** 朗读这代语音自己的默认模型。 */
+    val ttsModelForVendor: String
+        get() = ttsModel.takeIf { it.isNotBlank() && it.startsWith("doubao-seed-tts-3") }
+            ?: ttsVendor.ttsModels.firstOrNull()
+            ?: VoiceSettings.DOUBAO_RESOURCE_ID
+
     override fun toString() =
         "UnifiedProvider(vendor=$vendor, enabled=$enabled, chatModel=$chatModel, " +
             "operatorModel=$operatorModel, imageModel=$imageModel, ttsModel=$ttsModel, " +
-            "asrModel=$asrModel, apiKey=${if (apiKey.isEmpty()) "<unset>" else "***"})"
+            "asrModel=$asrModel, ttsVendor=$ttsVendor, " +
+            "apiKey=${if (apiKey.isEmpty()) "<unset>" else "***"}, " +
+            "voiceApiKey=${if (voiceApiKey.isEmpty()) "<unset>" else "***"})"
 }

@@ -22,6 +22,7 @@ sealed class DebugCommand {
     /** Triggers one of her own abilities directly, without going through the model. */
     data class CompanionTool(val tool: String, val text: String) : DebugCommand()
 
+
     companion object {
         const val ACTION_RUN = "dev.lily.debug.RUN"
         const val ACTION_STOP = "dev.lily.debug.STOP"
