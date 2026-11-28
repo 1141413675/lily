@@ -71,8 +71,7 @@ internal fun VoiceVendorPickerSheet(
             }
         }
     }
-    val ttsOnly = filtered.filter { it.supportsTts }
-    val asrOnly = filtered.filter { !it.supportsTts && it.supportsAsr }
+    val (both, ttsOnly, asrOnly) = groupVoiceVendors(filtered)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -99,10 +98,31 @@ internal fun VoiceVendorPickerSheet(
             LazyColumn(
                 Modifier.fillMaxWidth().heightIn(max = 460.dp).padding(top = Space.md),
             ) {
+                if (both.isNotEmpty()) {
+                    item(key = "head-both") {
+                        Text(
+                            stringResource(R.string.models_voice_sheet_group_both),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.ink2,
+                            modifier = Modifier.padding(top = Space.md, bottom = Space.sm),
+                        )
+                    }
+                    items(both, key = { it.name }) { vendor ->
+                        VoiceVendorRow(
+                            vendor = vendor,
+                            selected = vendor == current,
+                            onClick = {
+                                onPick(vendor)
+                                onDismiss()
+                            },
+                        )
+                    }
+                }
                 if (ttsOnly.isNotEmpty()) {
                     item(key = "head-tts") {
                         Text(
-                            stringResource(R.string.models_voice_sheet_group_both),
+                            stringResource(R.string.models_voice_sheet_group_tts),
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = palette.ink2,
@@ -229,4 +249,20 @@ internal fun VoiceVendorEntry(
         }
         Text("›", style = MaterialTheme.typography.headlineMedium, color = palette.ink2)
     }
+}
+
+
+/**
+ * 按能力把服务方分成三组：都能做 / 只能朗读 / 只能识别。
+ *
+ * 之前把「只能朗读」也放进了「都行」那组，组标题跟内容对不上——
+ * 用户会以为豆包 3.0、MiniMax 这些也能做识别。
+ */
+internal fun groupVoiceVendors(
+    vendors: List<VoiceVendor>,
+): Triple<List<VoiceVendor>, List<VoiceVendor>, List<VoiceVendor>> {
+    val both = vendors.filter { it.supportsTts && it.supportsAsr }
+    val ttsOnly = vendors.filter { it.supportsTts && !it.supportsAsr }
+    val asrOnly = vendors.filter { !it.supportsTts && it.supportsAsr }
+    return Triple(both, ttsOnly, asrOnly)
 }

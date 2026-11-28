@@ -180,7 +180,8 @@
     <string name="models_voice_sheet_title">选择语音服务方</string>
     <string name="models_voice_sheet_search">搜索服务方，比如「Groq」</string>
     <string name="models_voice_sheet_group_both">朗读与识别都行</string>
-    <string name="models_voice_sheet_group_asr">只能做识别</string>
+    <string name="models_voice_sheet_group_tts">只能朗读</string>
+    <string name="models_voice_sheet_group_asr">只能识别</string>
     <string name="models_voice_sheet_cap_both">朗读与识别都用这家</string>
     <string name="models_voice_sheet_cap_tts">只能朗读</string>
     <string name="models_voice_sheet_none">没有匹配的服务方，换个词试试。</string>
