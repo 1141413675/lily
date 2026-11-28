@@ -206,18 +206,19 @@ data class TtsSettings(
         val picked = personaVoice.trim()
         return when (vendor) {
             VoiceVendor.DOUBAO -> {
-                val voice = picked.takeIf { dev.lily.app.persona.Voices.isDoubao(it) }
+                val voice = picked.takeIf { dev.lily.app.persona.Voices.vendorOf(it) == vendor }
                     ?: dev.lily.app.persona.Voices.doubaoDefault(gender)
                 configOf(vendor).copy(voice = voice, vendor = vendor)
             }
             VoiceVendor.DOUBAO3 -> {
-                // 3.0 的音色与 2.0 完全不通用；复刻出来的自定义 id 也要认。
-                val voice = picked.takeIf { it.isNotBlank() }
+                // 3.0 的音色与 2.0 完全不通用，硅基复刻的 `speech:` 也不行。
+                // 认不出来的 id 一律按 3.0 默认走，别把别的引擎的音色喂给它。
+                val voice = picked.takeIf { dev.lily.app.persona.Voices.vendorOf(it) == vendor }
                     ?: dev.lily.app.persona.Voices.doubao3Default(gender)
                 configOf(vendor).copy(voice = voice, vendor = vendor)
             }
             VoiceVendor.SILICONFLOW -> {
-                val voice = picked.takeIf { dev.lily.app.persona.Voices.isSilicon(it) }
+                val voice = picked.takeIf { dev.lily.app.persona.Voices.vendorOf(it) == vendor }
                     ?: dev.lily.app.persona.Voices.defaultVoice(gender)
                 configOf(vendor).copy(voice = voice, vendor = vendor)
             }

@@ -218,13 +218,14 @@ fun PersonaScreen(
             val provider = settings.tts.vendor
             val picked = persona.voice.trim()
             val current = when (provider) {
+                // 人设里存的音色只有确实属于这家引擎时才用；
+                // 换引擎后残留的旧音色（比如硅基的 speech:）会被换回这一家的默认。
                 dev.lily.app.settings.VoiceVendor.DOUBAO ->
-                    picked.takeIf { Voices.isDoubao(it) } ?: Voices.doubaoDefault(persona.gender)
+                    picked.takeIf { Voices.vendorOf(it) == provider } ?: Voices.doubaoDefault(persona.gender)
                 dev.lily.app.settings.VoiceVendor.DOUBAO3 ->
-                    // 3.0 的音色与 2.0 不通用；复刻出来的自定义 id 也算。
-                    picked.ifBlank { Voices.doubao3Default(persona.gender) }
+                    picked.takeIf { Voices.vendorOf(it) == provider } ?: Voices.doubao3Default(persona.gender)
                 dev.lily.app.settings.VoiceVendor.SILICONFLOW ->
-                    picked.takeIf { Voices.isSilicon(it) } ?: Voices.defaultVoice(persona.gender)
+                    picked.takeIf { Voices.vendorOf(it) == provider } ?: Voices.defaultVoice(persona.gender)
                 // 其它家音色 id 各不相同：人设里选的那个就用自己的，没选就用这一家的默认。
                 else -> picked.ifBlank { provider.defaultVoice }
             }
@@ -269,7 +270,7 @@ fun PersonaScreen(
             val currentSub = buildString {
                 append(Voices.of(current)?.gender?.label ?: "克隆音色")
                 append(" · ")
-                append(if (provider == dev.lily.app.settings.VoiceVendor.DOUBAO) "豆包" else "硅基")
+                append(provider.displayName)
             }
             VoicePicker(
                 female = femaleVoices,

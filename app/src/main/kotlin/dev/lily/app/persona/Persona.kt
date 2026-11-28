@@ -331,6 +331,9 @@ object Voices {
     }
 
     /** 硅基音色（含 `speech:` 克隆 uri）只能用在前者；豆包音色只能用在豆包。 */
+    /** 豆包 3.0 复刻音色的 id 前缀——由我们在申请时生成。 */
+    const val DOUBAO3_CLONE_PREFIX = "LilyVoice"
+
     fun isSilicon(id: String): Boolean = id.startsWith("FunAudioLLM/") || VoiceRouting.isClone(id)
 
     /**
@@ -339,7 +342,27 @@ object Voices {
      * 3.0 与 2.0 的 id 尾缀都是 `_uranus_bigtts`，所以要先看有没有 `_v3_`。
      */
     fun isDoubao3(id: String): Boolean =
-        id.endsWith("_v3_uranus_bigtts") || Doubao3Voices.is3(id)
+        id.startsWith(DOUBAO3_CLONE_PREFIX) ||
+            id.endsWith("_v3_uranus_bigtts") || Doubao3Voices.is3(id)
+
+    /**
+     * 这个音色属于哪家服务方？认不出来就返回 null。
+     *
+     * 豆包 3.0 复刻出来的音色 id 是我们自己生成的（`LilyVoice` + 一段随机串），
+     * 所以能从格式认出它属于 3.0；硅基的复刻音色带 `speech:` 前缀。
+     */
+    fun vendorOf(id: String): dev.lily.app.settings.VoiceVendor? {
+        val s = id.trim()
+        if (s.isEmpty()) return null
+        if (s.startsWith(dev.lily.app.voice.VoiceRouting.CLONE_PREFIX)) {
+            return dev.lily.app.settings.VoiceVendor.SILICONFLOW
+        }
+        if (s.startsWith(DOUBAO3_CLONE_PREFIX)) return dev.lily.app.settings.VoiceVendor.DOUBAO3
+        if (isDoubao3(s)) return dev.lily.app.settings.VoiceVendor.DOUBAO3
+        if (isDoubao(s)) return dev.lily.app.settings.VoiceVendor.DOUBAO
+        if (s.startsWith("FunAudioLLM/")) return dev.lily.app.settings.VoiceVendor.SILICONFLOW
+        return null
+    }
 
     /** 只认 2.0 的 `*_uranus_bigtts`：v1 的 BVxxx 音色在 2.0 下会直接报错。 */
     fun isDoubao(id: String): Boolean =
