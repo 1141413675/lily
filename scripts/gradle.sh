@@ -7,6 +7,11 @@
 #                       else ${XDG_CACHE_HOME:-~/.cache}/xiaoman/<checkout hash>/out)
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Android SDK 里的 debug keystore：固定用 ~/.android 下的那份。
+# 工具链环境常把 XDG_CONFIG_HOME 指到沙箱里，AGP 会跟着去找 $XDG_CONFIG_HOME/.android/debug.keystore，
+# 那是另一个密钥——装到手机上会报 INSTALL_FAILED_UPDATE_INCOMPATIBLE（签名对不上）。
+# 这里显式指回用户真实的 keystore，跟手机上已装的那版保持一致。
+export ANDROID_USER_HOME="${ANDROID_USER_HOME:-$HOME/.android}"
 sha1() { if command -v sha1sum >/dev/null; then sha1sum; else shasum -a 1; fi; }
 key="$(printf '%s' "$here" | sha1 | cut -c1-12)"
 toolchain="${XIAOMAN_TOOLCHAIN:-}"
