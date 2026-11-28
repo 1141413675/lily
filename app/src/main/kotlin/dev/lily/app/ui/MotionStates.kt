@@ -205,7 +205,7 @@ internal fun VoiceWaveform(
     modifier: Modifier = Modifier,
     /** 播放中：波纹依次亮起并向外推一点。 */
     playing: Boolean = false,
-    color: Color = LocalLilyPalette.current.ink3,
+    color: Color = LocalLilyPalette.current.ink2,
     size: Dp = 18.dp,
     description: String? = null,
 ) {

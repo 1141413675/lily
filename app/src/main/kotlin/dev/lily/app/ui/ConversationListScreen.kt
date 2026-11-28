@@ -183,7 +183,7 @@ private fun ConversationRow(
             Icon(
                 imageVector = Icons.AutoMirrored.Outlined.ArrowForwardIos,
                 contentDescription = null,
-                tint = palette.ink3,
+                tint = palette.ink2,
                 modifier = Modifier.size(IconSize.sm),
             )
         }
@@ -261,11 +261,11 @@ private fun GroupEntryRow(count: Int, memberIds: List<String>, onClick: () -> Un
             Text("群聊", color = palette.ink, fontSize = TypeScale.body.size, lineHeight = TypeScale.body.line)
             Text(
                 if (count == 0) "还没建群" else "$count 个群",
-                color = palette.ink3,
+                color = palette.ink2,
                 fontSize = TypeScale.bodySmall.size,
                 lineHeight = TypeScale.bodySmall.line,
             )
         }
-        Text("›", color = palette.ink3, fontSize = 18.sp)
+        Text("›", color = palette.ink2, fontSize = 18.sp)
     }
 }

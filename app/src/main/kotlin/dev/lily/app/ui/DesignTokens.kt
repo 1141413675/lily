@@ -19,6 +19,8 @@ import androidx.compose.ui.unit.sp
  * 正文统一避开纯黑，卡片不再靠描边分层，改用柔光与弱阴影。
  */
 data class LilyPalette(
+    /** 当前是不是暗色主题：暗色下卡片靠顶部内高光立边界，不用阴影。 */
+    val isDark: Boolean = false,
     val bg: Color,
     val surface: Color,
     val surface2: Color,
@@ -127,10 +129,48 @@ object DesignTokens {
 
 }
 
-/** 阴影只有两档：卡片用极弱的柔光，浮层（底栏、回到底部）稍高一点。 */
+/**
+ * 层次：卡片用一层极弱的柔光，浮层（底栏、回到底部）稍高一点。
+ *
+ * 亮色下卡片靠明度差 + 阴影浮起来，不用描边分层。
+ * 暗色下表面栈相邻层只有 1.0–1.16:1，单靠明度差分不出边界，
+ * 所以暗色额外加一道 1dp 顶部内高光（白 6%）——这是暗色唯一有效的边界手段。
+ */
 object Elevation {
     val card = 2.dp
     val floating = 3.dp
+
+    /** 暗色表面的顶部内高光：1dp、白 6%。 */
+    val darkTopHighlight = 0.06f
+
+    /**
+     * 卡片的完整阴影（亮色）。
+     *
+     * 两层低透明度叠出"浮起来一点点"的感觉，比单层 2dp 更稳、更有质感。
+     */
+    fun cardShadow(dark: Boolean = false): List<androidx.compose.ui.graphics.Shadow> =
+        if (dark) {
+            listOf(
+                androidx.compose.ui.graphics.Shadow(
+                    color = androidx.compose.ui.graphics.Color.White.copy(alpha = darkTopHighlight),
+                    offset = androidx.compose.ui.geometry.Offset(0f, -0.5f),
+                    blurRadius = 0f,
+                ),
+            )
+        } else {
+            listOf(
+                androidx.compose.ui.graphics.Shadow(
+                    color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.04f),
+                    offset = androidx.compose.ui.geometry.Offset(0f, 1f),
+                    blurRadius = 2f,
+                ),
+                androidx.compose.ui.graphics.Shadow(
+                    color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.04f),
+                    offset = androidx.compose.ui.geometry.Offset(0f, 4f),
+                    blurRadius = 12f,
+                ),
+            )
+        }
 }
 
 /**

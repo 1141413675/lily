@@ -157,7 +157,7 @@ fun LilyTheme(mode: dev.lily.app.appearance.ThemeMode = dev.lily.app.appearance.
         dev.lily.app.appearance.ThemeMode.DARK -> true
         dev.lily.app.appearance.ThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
-    val t = if (dark) DesignTokens.dark else DesignTokens.light
+    val t = (if (dark) DesignTokens.dark else DesignTokens.light).copy(isDark = dark)
     val scheme = if (dark) darkColorScheme(
         primary = t.accent, onPrimary = t.accentInk,
         primaryContainer = t.accentSoft, onPrimaryContainer = t.accentOnSoft,
@@ -185,8 +185,9 @@ fun LilyTheme(mode: dev.lily.app.appearance.ThemeMode = dev.lily.app.appearance.
             displayMedium = base.displayMedium.copy(fontFamily = LilySans),
             displaySmall = base.displaySmall.copy(fontFamily = LilySans),
             headlineLarge = base.headlineLarge.copy(fontFamily = LilySans),
-            headlineMedium = base.headlineMedium.copy(fontFamily = LilySans),
             headlineSmall = TextStyle(fontFamily = LilySans, fontSize = TypeScale.titleLarge.size, lineHeight = TypeScale.titleLarge.line, fontWeight = FontWeight.SemiBold),
+            // 17/26 这一档（字段名、分组标题）此前没有对应槽位；headlineMedium 原本没人用，给它。
+            headlineMedium = TextStyle(fontFamily = LilySans, fontSize = TypeScale.headline.size, lineHeight = TypeScale.headline.line, fontWeight = FontWeight.SemiBold),
             titleLarge = TextStyle(fontFamily = LilySans, fontSize = TypeScale.titleLarge.size, lineHeight = TypeScale.titleLarge.line, fontWeight = FontWeight.SemiBold),
             bodyLarge = TextStyle(fontFamily = LilySans, fontSize = TypeScale.titleMedium.size, lineHeight = TypeScale.body.line),
             bodyMedium = TextStyle(fontFamily = LilySans, fontSize = TypeScale.body.size, lineHeight = TypeScale.body.line),

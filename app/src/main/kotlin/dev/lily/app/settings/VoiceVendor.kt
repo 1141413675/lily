@@ -128,11 +128,11 @@ enum class VoiceVendor(
     /** 设置页里显示的 Key 提示。 */
     val keyHint: String
         get() = when (this) {
-            SILICONFLOW -> "硅基流动的 API Key（sk- 开头）"
-            DOUBAO -> "豆包语音的 API Key（控制台「API Key 管理」里取）"
-            DOUBAO3 -> "豆包语音的 API Key（3.0 的音色复刻与设计也要用它）"
-            OPENAI -> "OpenAI 的 API Key（sk- 开头）"
-            GROQ -> "Groq 的 API Key（gsk_ 开头）"
+            SILICONFLOW -> "硅基流动的密钥（sk- 开头）"
+            DOUBAO -> "豆包语音的密钥（控制台「API Key 管理」里取）"
+            DOUBAO3 -> "豆包语音的密钥（3.0 的音色复刻与设计也要用它）"
+            OPENAI -> "OpenAI 的密钥（sk- 开头）"
+            GROQ -> "Groq 的密钥（gsk_ 开头）"
             MINIMAX -> "MiniMax 的 API Key；部分账号还要填 GroupId"
             ELEVENLABS -> "ElevenLabs 的 API Key"
         }

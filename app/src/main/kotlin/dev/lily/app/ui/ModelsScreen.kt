@@ -285,24 +285,23 @@ private fun MemoryEmbeddingSection(
     onChange: (MemoryEmbeddingSettings) -> Unit,
 ) {
     // 挑一家就把地址与常用向量模型预填好；也可以自己填地址。
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        dev.lily.app.settings.ModelVendor.entries
-            .filter { it.supportsEmbedding || it == dev.lily.app.settings.ModelVendor.CUSTOM }
-            .forEach { vendor ->
-                FilterChip(
-                    selected = value.vendor == vendor,
-                    onClick = {
-                        onChange(
-                            if (vendor == dev.lily.app.settings.ModelVendor.CUSTOM) {
-                                value.copy(vendor = vendor)
-                            } else {
-                                value.preset(vendor)
-                            },
-                        )
+    // 同样做成抽屉 + 搜索：横排一排 chip 放不下，最后几家会被挤出屏幕。
+    var sheet by remember { mutableStateOf(false) }
+    ModelVendorEntry(value.vendor) { sheet = true }
+    if (sheet) {
+        EmbeddingVendorPickerSheet(
+            current = value.vendor,
+            onPick = { vendor ->
+                onChange(
+                    if (vendor == dev.lily.app.settings.ModelVendor.CUSTOM) {
+                        value.copy(vendor = vendor)
+                    } else {
+                        value.preset(vendor)
                     },
-                    label = { Text(vendor.displayName) },
                 )
-            }
+            },
+            onDismiss = { sheet = false },
+        )
     }
     SettingsRow(
         title = stringResource(R.string.models_embedding_switch),

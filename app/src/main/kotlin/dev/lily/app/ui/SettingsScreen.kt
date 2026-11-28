@@ -308,7 +308,7 @@ internal fun SettingsHomeRow(
         Icon(
             Icons.Outlined.ChevronRight,
             contentDescription = null,
-            tint = palette.ink3,
+            tint = palette.ink2,
             modifier = Modifier.size(IconSize.md),
         )
     }
@@ -363,7 +363,7 @@ internal fun SettingsGroup(title: String? = null, content: @Composable ColumnSco
         if (title != null) {
             Text(
                 title,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = palette.ink2,
                 modifier = Modifier.padding(bottom = Space.lg),
@@ -400,7 +400,7 @@ internal fun SettingsRow(
                 Text(
                     description,
                     style = MaterialTheme.typography.bodySmall,
-                    color = palette.ink3,
+                    color = palette.ink2,
                     modifier = Modifier.padding(top = Space.xs),
                 )
             }
@@ -418,9 +418,10 @@ internal fun SettingsRow(
 /** 辅助说明保持正文的换行和对比度。 */
 @Composable
 internal fun SettingsNote(text: String, modifier: Modifier = Modifier) {
+    // 设置页的放大规则：说明性文字按 body（15/24）渲染，不用 bodySmall/label。
     Text(
         text,
-        style = MaterialTheme.typography.bodySmall,
+        style = MaterialTheme.typography.bodyMedium,
         color = LocalLilyPalette.current.ink2,
         modifier = modifier.fillMaxWidth(),
     )
@@ -526,7 +527,7 @@ private fun ImageSettingsScreen(graph: AppGraph, onBack: () -> Unit) {
                         onValueChange = {
                             store.save(store.current.copy(image = store.current.image.copy(apiKey = it)))
                         },
-                        label = { Text("${stored.image.vendor.displayName} 的 API Key") },
+                        label = { Text("${stored.image.vendor.displayName} 的密钥") },
                         singleLine = true,
                         visualTransformation = if (showImageKey) VisualTransformation.None else PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
@@ -761,24 +762,27 @@ internal fun AsrSection(form: SettingsForm.AsrForm, onChange: (SettingsForm.AsrF
     }
 }
 
-/** 语音厂商的选择按钮。 */
+/**
+ * 语音厂商：做成一行入口 + 底部抽屉。
+ *
+ * 原来七家横排一行放不下（要 943dp，屏宽 350dp），
+ * 后三家会被挤出屏幕，根本点不到。抽屉 + 搜索后随便加。
+ */
 @Composable
 internal fun VoiceVendorChips(
     vendors: List<VoiceVendor>,
     current: VoiceVendor,
     onPick: (VoiceVendor) -> Unit,
 ) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(Space.sm),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        vendors.forEach { vendor ->
-            FilterChip(
-                selected = vendor == current,
-                onClick = { onPick(vendor) },
-                label = { Text(vendor.displayName) },
-            )
-        }
+    var sheet by remember { mutableStateOf(false) }
+    val known = vendors.firstOrNull { it == current } ?: current
+    VoiceVendorEntry(known) { sheet = true }
+    if (sheet) {
+        VoiceVendorPickerSheet(
+            current = current,
+            onPick = onPick,
+            onDismiss = { sheet = false },
+        )
     }
 }
 /** 模型页字段：标签单独一行放在输入框上方并留出间距，和输入框边框脱开。 */
@@ -790,7 +794,7 @@ internal fun FieldLabel(label: String, content: @Composable () -> Unit) {
     ) {
         Text(
             label,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.headlineMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         content()

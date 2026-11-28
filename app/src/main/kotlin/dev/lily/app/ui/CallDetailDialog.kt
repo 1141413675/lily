@@ -76,7 +76,7 @@ internal fun CallDetailDialog(
                         modifier = Modifier.weight(1f),
                     )
                     IconButton(onClick = onDismiss, modifier = Modifier.size(SizeTokens.touchTarget)) {
-                        Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.call_detail_close), tint = palette.ink3)
+                        Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.call_detail_close), tint = palette.ink2)
                     }
                 }
                 Column(Modifier.padding(horizontal = Space.page, vertical = Space.md)) {
@@ -98,7 +98,7 @@ internal fun CallDetailDialog(
                             stringResource(R.string.call_direction_out)
                         }) + " · " + time(log.startedAt),
                         style = MaterialTheme.typography.labelMedium,
-                        color = palette.ink3,
+                        color = palette.ink2,
                         modifier = Modifier.padding(top = 2.dp),
                     )
                     log.reason?.let {
@@ -118,7 +118,7 @@ internal fun CallDetailDialog(
                             if (outcome == CallOutcome.MISSED.name) R.string.call_detail_missed_empty else R.string.call_detail_empty,
                         ),
                         style = MaterialTheme.typography.bodySmall,
-                        color = palette.ink3,
+                        color = palette.ink2,
                         modifier = Modifier.padding(horizontal = Space.page, vertical = Space.lg),
                     )
                 } else {
@@ -142,7 +142,7 @@ internal fun CallDetailDialog(
                                     Text(
                                         " · ${time(turn.at, withDate = false)}",
                                         style = MaterialTheme.typography.labelMedium,
-                                        color = palette.ink3,
+                                        color = palette.ink2,
                                     )
                                     if (turn.audio != null) {
                                         val audio = File(turn.audio)

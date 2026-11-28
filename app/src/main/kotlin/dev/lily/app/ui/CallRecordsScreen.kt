@@ -143,7 +143,7 @@ private fun CallLogRow(log: CallLog, herName: String, onOpen: () -> Unit) {
             )
             Text(callTime(log.startedAt), style = CaptionTextStyle, color = palette.ink2)
         }
-        Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = palette.ink3, modifier = Modifier.size(IconSize.md))
+        Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = palette.ink2, modifier = Modifier.size(IconSize.md))
     }
 }
 

@@ -69,7 +69,7 @@ internal fun TrashScreen(
         Text(
             "这些人都还在，只是先住这儿。保留 15 天，到期后真正清空。",
             style = MaterialTheme.typography.bodySmall,
-            color = palette.ink3,
+            color = palette.ink2,
         )
         Spacer(Modifier.height(20.dp))
 
@@ -100,7 +100,7 @@ internal fun TrashScreen(
                     Text(
                         "还有 ${remainingDays(entry.deletedAt)} 天",
                         style = MaterialTheme.typography.bodySmall,
-                        color = palette.ink3,
+                        color = palette.ink2,
                     )
                 }
                 TextButton(onClick = { scope.launch { graph.restoreAgent(entry.id) } }) {

@@ -84,7 +84,7 @@ internal fun ChatInfoScreen(
             Text(
                 "你们之间的对话",
                 style = MaterialTheme.typography.bodySmall,
-                color = palette.ink3,
+                color = palette.ink2,
             )
             TextButton(onClick = onOpenPersona) {
                 Text("查看主页", color = palette.accent, style = MaterialTheme.typography.bodySmall)
@@ -99,13 +99,13 @@ internal fun ChatInfoScreen(
                 title = "角色设置",
                 description = "名字、说话方式、声音",
                 onClick = onOpenPersona,
-                trailing = { ForwardChevron(palette.ink3) },
+                trailing = { ForwardChevron(palette.ink2) },
             )
             SettingsRow(
                 title = "陪伴与回忆",
                 description = "关系、记忆、做梦、通话记录",
                 onClick = onOpenCompanionship,
-                trailing = { ForwardChevron(palette.ink3) },
+                trailing = { ForwardChevron(palette.ink2) },
             )
         }
 
@@ -116,7 +116,7 @@ internal fun ChatInfoScreen(
                 title = "跟随全局背景",
                 description = "在「我的 → 聊天背景」更换，对所有对话都生效",
                 onClick = onOpenAppearance,
-                trailing = { ForwardChevron(palette.ink3) },
+                trailing = { ForwardChevron(palette.ink2) },
             )
         }
 
@@ -150,7 +150,7 @@ internal fun ChatInfoScreen(
         Text(
             "删除之后，${ta}会先进「最近删除」，15 天内还能找回来。过了这 15 天，${ta}的对话、照片、记忆、关系档案和通话记录才会真正清空。",
             style = MaterialTheme.typography.bodySmall,
-            color = palette.ink3,
+            color = palette.ink2,
         )
     }
 

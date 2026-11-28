@@ -1,6 +1,8 @@
 package dev.lily.app.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -391,18 +394,50 @@ private fun UnifiedModelField(
     if (hint.isNotBlank()) SettingsNote(hint)
 
     if (selected != null) {
-        SettingsNote(selected.priceText)
-        if (selected.note.isNotBlank()) SettingsNote(selected.note)
-        val cost = selected.estimate(
-            dev.lily.app.settings.ArkModel.TYPICAL_INPUT_TOKENS,
-            dev.lily.app.settings.ArkModel.TYPICAL_OUTPUT_TOKENS,
-        )
-        SettingsNote(stringResource(R.string.models_ark_estimate, cost))
+        ModelPriceBlock(selected)
         // 操作模型必须能看图，否则它看不清屏幕，操作会一直失败。
         if (requireVision && !selected.vision) {
             SettingsNote(stringResource(R.string.models_ark_needs_vision))
         }
     } else if (value.isNotBlank()) {
         SettingsNote(stringResource(R.string.models_ark_price_unknown))
+    }
+}
+
+/**
+ * 一个模型的价格。
+ *
+ * 价格是这一屏唯一值得强调的数字，所以给它一块 `accentSoft` 底；
+ * 模型说明与单轮估算归到弱化层，跟价格分开，别挤成一坨。
+ */
+@Composable
+private fun ModelPriceBlock(model: dev.lily.app.settings.ArkModel) {
+    val palette = LocalLilyPalette.current
+    val cost = model.estimate(
+        dev.lily.app.settings.ArkModel.TYPICAL_INPUT_TOKENS,
+        dev.lily.app.settings.ArkModel.TYPICAL_OUTPUT_TOKENS,
+    )
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = Space.sm)
+            .background(palette.accentSoft, RoundedCornerShape(Radius.sm))
+            .padding(horizontal = Space.lg, vertical = Space.md),
+        verticalArrangement = Arrangement.spacedBy(Space.xs),
+    ) {
+        Text(
+            model.priceText,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = palette.accentOnSoft,
+        )
+        Text(
+            stringResource(R.string.models_ark_estimate, cost),
+            style = MaterialTheme.typography.bodySmall,
+            color = palette.accentOnSoft.copy(alpha = 0.72f),
+        )
+    }
+    if (model.note.isNotBlank()) {
+        SettingsNote(model.note, Modifier.padding(top = Space.sm))
     }
 }

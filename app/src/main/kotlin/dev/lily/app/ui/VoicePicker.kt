@@ -275,7 +275,7 @@ private fun VoiceTile(
                 Text(
                     voice.desc,
                     style = MaterialTheme.typography.labelSmall,
-                    color = palette.ink3,
+                    color = palette.ink2,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
@@ -298,7 +298,7 @@ private fun VoiceTile(
                     Icon(
                         Icons.Outlined.VolumeUp,
                         contentDescription = "试听 ${voice.name}",
-                        tint = palette.ink3,
+                        tint = palette.ink2,
                         modifier = Modifier.size(15.dp),
                     )
                 }

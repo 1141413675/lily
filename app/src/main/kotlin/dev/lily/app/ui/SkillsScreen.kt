@@ -146,7 +146,7 @@ fun SkillsScreen(graph: AppGraph, onBack: (() -> Unit)? = null) {
                                 )
                             }
                         }
-                        Text(skill.source, style = MaterialTheme.typography.labelSmall, color = palette.ink3)
+                        Text(skill.source, style = MaterialTheme.typography.labelSmall, color = palette.ink2)
                     }
                 }
             }

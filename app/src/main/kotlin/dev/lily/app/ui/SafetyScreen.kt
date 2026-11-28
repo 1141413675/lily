@@ -225,7 +225,7 @@ private fun SafetyRow(entry: SafetyEntry) {
             if (detail.isNotBlank()) {
                 Text(detail, style = MaterialTheme.typography.bodySmall, color = palette.ink2)
             }
-            Text(timeText(entry.time), style = MaterialTheme.typography.labelSmall, color = palette.ink3)
+            Text(timeText(entry.time), style = MaterialTheme.typography.labelSmall, color = palette.ink2)
         }
     }
 }

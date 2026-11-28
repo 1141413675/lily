@@ -22,7 +22,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -264,11 +264,8 @@ internal fun VoiceCloneScreen(
         }
 
         // 音色列表
-        OutlinedCard(
+        LilyCard(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(Radius.lg),
-            colors = CardDefaults.outlinedCardColors(containerColor = palette.surface),
-            border = BorderStroke(1.dp, palette.line2),
         ) {
             Column(Modifier.fillMaxWidth().padding(Space.xl), verticalArrangement = Arrangement.spacedBy(Space.sm)) {
                 Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
@@ -312,11 +309,8 @@ internal fun VoiceCloneScreen(
         VoiceDesignCard(graph, settings)
 
         // 克隆新音色
-        OutlinedCard(
+        LilyCard(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(Radius.lg),
-            colors = CardDefaults.outlinedCardColors(containerColor = palette.surface),
-            border = BorderStroke(1.dp, palette.line2),
         ) {
             Column(Modifier.fillMaxWidth().padding(Space.xl), verticalArrangement = Arrangement.spacedBy(Space.md)) {
                 Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
@@ -769,12 +763,9 @@ private fun VoiceDesignCard(graph: AppGraph, settings: AppSettings) {
     var message by remember { mutableStateOf<String?>(null) }
     var created by remember { mutableStateOf<ClonedVoiceStore.ClonedVoice?>(null) }
 
-    OutlinedCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(Radius.lg),
-        colors = CardDefaults.outlinedCardColors(containerColor = palette.surface),
-        border = BorderStroke(1.dp, palette.line2),
-    ) {
+    LilyCard(
+            modifier = Modifier.fillMaxWidth(),
+        ) {
         Column(Modifier.fillMaxWidth().padding(Space.xl), verticalArrangement = Arrangement.spacedBy(Space.md)) {
             Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                 Text("设计音色", style = MaterialTheme.typography.titleSmall)
@@ -816,7 +807,9 @@ private fun VoiceDesignCard(graph: AppGraph, settings: AppSettings) {
                 modifier = Modifier.fillMaxWidth(),
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
+                // 次按钮：这一屏已经有「生成音色」那个实心主按钮了，
+                // 一屏只能有一个实心主色（DESIGN.md §5）。
+                OutlinedButton(
                     enabled = !working && volcano.apiKey.isNotBlank() &&
                         speakerId.trim().startsWith("S_") && prompt.isNotBlank(),
                     onClick = {
@@ -852,7 +845,18 @@ private fun VoiceDesignCard(graph: AppGraph, settings: AppSettings) {
                             )
                         }
                     },
-                ) { Text(if (working) "正在设计…" else "设计音色") }
+                ) {
+                    // 瞬时状态用动效，不用句子（DESIGN.md §8）。
+                    if (working) {
+                        SpinningArc(
+                            size = 18.dp,
+                            color = palette.accent,
+                            description = "正在设计音色",
+                        )
+                    } else {
+                        Text("设计音色")
+                    }
+                }
             }
             if (message != null) {
                 Text(

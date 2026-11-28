@@ -180,14 +180,14 @@ private fun MeCard(
                     Text(
                         "点头像换照片 · 点开修改资料",
                         style = MaterialTheme.typography.labelSmall,
-                        color = palette.ink3,
+                        color = palette.ink2,
                     )
                 }
             }
             Icon(
                 Icons.Outlined.ChevronRight,
                 contentDescription = null,
-                tint = palette.ink3,
+                tint = palette.ink2,
                 modifier = Modifier.size(IconSize.md),
             )
         }
@@ -250,7 +250,7 @@ internal fun ProfileRow(
                 Text(
                     value ?: "未填",
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (value == null) palette.ink3 else palette.ink2,
+                    color = if (value == null) palette.ink2 else palette.ink2,
                     textAlign = TextAlign.End,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -261,7 +261,7 @@ internal fun ProfileRow(
                 Icon(
                     Icons.Outlined.ChevronRight,
                     contentDescription = null,
-                    tint = palette.ink3,
+                    tint = palette.ink2,
                     modifier = Modifier.size(IconSize.md),
                 )
             }
@@ -270,7 +270,7 @@ internal fun ProfileRow(
             Text(
                 hint,
                 style = MaterialTheme.typography.labelSmall,
-                color = palette.ink3,
+                color = palette.ink2,
                 modifier = Modifier.padding(start = Space.xl, end = Space.xl, bottom = Space.sm),
             )
         }

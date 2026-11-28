@@ -381,7 +381,7 @@ fun FeedScreen(
                             // 重试中：转圈说，别让按钮文字一会儿一变。
                             if (retryingLoad) {
                                 SpinningArc(
-                                    color = palette.ink3,
+                                    color = palette.ink2,
                                     size = 14.dp,
                                     strokeWidth = 2.dp,
                                     description = "正在读取动态",
@@ -410,7 +410,7 @@ fun FeedScreen(
                             Text(
                                 "发第一条，或者等${settings.persona.pronoun}先开口。",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = palette.ink3,
+                                color = palette.ink2,
                                 textAlign = TextAlign.Center,
                             )
                         }
@@ -600,7 +600,7 @@ private fun FeedShareSheet(
                         )
                         Column(Modifier.padding(start = Space.sm)) {
                             Text(authorName, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                            Text("动态", style = MaterialTheme.typography.labelSmall, color = palette.ink3)
+                            Text("动态", style = MaterialTheme.typography.labelSmall, color = palette.ink2)
                         }
                     }
                     if (preview != null) {
@@ -625,7 +625,7 @@ private fun FeedShareSheet(
             Text(
                 "发送给",
                 style = MaterialTheme.typography.labelMedium,
-                color = palette.ink3,
+                color = palette.ink2,
                 modifier = Modifier.padding(top = Space.lg, bottom = Space.xs),
             )
             Row(
@@ -644,7 +644,7 @@ private fun FeedShareSheet(
                 Icon(
                     if (selected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
                     contentDescription = if (selected) "已选择$herName" else "选择$herName",
-                    tint = if (selected) palette.accent else palette.ink3,
+                    tint = if (selected) palette.accent else palette.ink2,
                     modifier = Modifier.size(IconSize.lg),
                 )
             }
@@ -727,13 +727,13 @@ private fun FeedPostCard(
                 Text(
                     if (mine) "仅${herName}可见" else "${herName}的日常",
                     style = MaterialTheme.typography.labelSmall,
-                    color = palette.ink3,
+                    color = palette.ink2,
                 )
             }
             if (mine) {
                 Box {
                     IconButton(onClick = { menu = true }, modifier = Modifier.size(SizeTokens.touchTarget)) {
-                        Icon(Icons.Outlined.MoreHoriz, contentDescription = "更多", modifier = Modifier.size(IconSize.lg), tint = palette.ink3)
+                        Icon(Icons.Outlined.MoreHoriz, contentDescription = "更多", modifier = Modifier.size(IconSize.lg), tint = palette.ink2)
                     }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(
@@ -799,7 +799,7 @@ private fun FeedPostCard(
                         Text(
                             "${herName}赞过",
                             style = MaterialTheme.typography.labelSmall,
-                            color = palette.ink3,
+                            color = palette.ink2,
                             modifier = Modifier.padding(end = Space.xs),
                         )
                     }
@@ -899,7 +899,7 @@ private fun FeedPostCard(
                                             Icon(
                                                 Icons.Outlined.Close,
                                                 contentDescription = "取消回复",
-                                                tint = palette.ink3,
+                                                tint = palette.ink2,
                                                 modifier = Modifier.size(IconSize.md),
                                             )
                                         }
@@ -937,9 +937,9 @@ private fun FeedPostCard(
                 }
             }
             if (mine && !post.memoryChecked) {
-                Text("我在记着…", style = MaterialTheme.typography.labelSmall, color = palette.ink3)
+                Text("我在记着…", style = MaterialTheme.typography.labelSmall, color = palette.ink2)
             }
-            Text(feedTime(post.at), style = MaterialTheme.typography.labelSmall, color = palette.ink3, modifier = Modifier.padding(top = 2.dp))
+            Text(feedTime(post.at), style = MaterialTheme.typography.labelSmall, color = palette.ink2, modifier = Modifier.padding(top = 2.dp))
         }
     }
 }
@@ -1061,7 +1061,7 @@ private fun FeedThumb(path: String, modifier: Modifier, onOpen: (String) -> Unit
         if (bitmap != null) {
             Image(bitmap, contentDescription = "动态图片", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         } else {
-            Icon(Icons.Outlined.Image, contentDescription = null, tint = palette.ink3)
+            Icon(Icons.Outlined.Image, contentDescription = null, tint = palette.ink2)
         }
     }
 }
@@ -1132,14 +1132,14 @@ private fun FeedEditor(
                     decorationBox = { inner ->
                         Box {
                             if (text.isEmpty()) {
-                                Text("今天发生了什么…", style = MaterialTheme.typography.bodyLarge, color = palette.ink3)
+                                Text("今天发生了什么…", style = MaterialTheme.typography.bodyLarge, color = palette.ink2)
                             }
                             inner()
                         }
                     },
                 )
                 error?.let { FeedError(it) }
-                Text("照片 ${uris.size}/${FeedStore.MAX_IMAGES}", style = MaterialTheme.typography.labelSmall, color = palette.ink3)
+                Text("照片 ${uris.size}/${FeedStore.MAX_IMAGES}", style = MaterialTheme.typography.labelSmall, color = palette.ink2)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     // 图片和「添加」共用三列格子，最多 9 张。
                     val cells: List<Uri?> = uris.toList() +
@@ -1163,9 +1163,9 @@ private fun FeedEditor(
                                                 Icons.Outlined.AddPhotoAlternate,
                                                 contentDescription = null,
                                                 modifier = Modifier.size(20.dp),
-                                                tint = palette.ink3,
+                                                tint = palette.ink2,
                                             )
-                                            Text("加张照片", style = MaterialTheme.typography.labelSmall, color = palette.ink3)
+                                            Text("加张照片", style = MaterialTheme.typography.labelSmall, color = palette.ink2)
                                         }
                                     }
                                 } else {
@@ -1236,7 +1236,7 @@ private fun SavedPostsScreen(
                     Text(
                         "还没有收藏。\n动态里点「收藏」，只存在这台手机上，也不会通知对方。",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = palette.ink3,
+                        color = palette.ink2,
                         textAlign = TextAlign.Center,
                     )
                 }
@@ -1256,7 +1256,7 @@ private fun SavedPostsScreen(
                                 Text(
                                     "  ·  ${feedTime(item.at)}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = palette.ink3,
+                                    color = palette.ink2,
                                 )
                                 Spacer(Modifier.weight(1f))
                                 FeedAction(Icons.Filled.Bookmark, "取消收藏", palette.accent) { onRemove(item.id) }

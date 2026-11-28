@@ -318,7 +318,7 @@ private fun MemoryTimeline(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 SpinningArc(
-                    color = LocalLilyPalette.current.ink3,
+                    color = LocalLilyPalette.current.ink2,
                     size = 14.dp,
                     strokeWidth = 2.dp,
                     description = "正在构建语义索引",
@@ -367,7 +367,7 @@ private fun MemorySearch(query: String, onQueryChange: (String) -> Unit, modifie
             Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = Space.lg, end = Space.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Outlined.Search, contentDescription = null, tint = palette.ink3, modifier = Modifier.size(16.dp))
+            Icon(Icons.Outlined.Search, contentDescription = null, tint = palette.ink2, modifier = Modifier.size(16.dp))
             BasicTextField(
                 value = query,
                 onValueChange = onQueryChange,
@@ -382,7 +382,7 @@ private fun MemorySearch(query: String, onQueryChange: (String) -> Unit, modifie
                             Text(
                                 stringResource(R.string.memory_search_hint),
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = palette.ink3,
+                                color = palette.ink2,
                             )
                         }
                         inner()
@@ -395,7 +395,7 @@ private fun MemorySearch(query: String, onQueryChange: (String) -> Unit, modifie
                     Icon(
                         Icons.Outlined.Close,
                         contentDescription = stringResource(R.string.clear),
-                        tint = palette.ink3,
+                        tint = palette.ink2,
                         modifier = Modifier.size(IconSize.sm),
                     )
                 }
@@ -496,7 +496,7 @@ private fun NoteRow(note: Note, inferred: Boolean, pronoun: String, onClick: () 
                     fontSize = TypeScale.micro.size,
                     lineHeight = TypeScale.micro.line,
                 ),
-                color = palette.ink3,
+                color = palette.ink2,
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             )
         }
@@ -574,7 +574,7 @@ private fun NightEntry(count: Int, pronoun: String, onClick: () -> Unit) {
             Icon(
                 Icons.Outlined.ChevronRight,
                 contentDescription = null,
-                tint = palette.ink3,
+                tint = palette.ink2,
                 modifier = Modifier.size(IconSize.md),
             )
         }
@@ -653,7 +653,7 @@ private fun NoteDetailSheet(
                         style = MaterialTheme.typography.labelMedium,
                         color = palette.accent,
                     )
-                    Text(dateLabel(note.updatedAtMillis), style = MaterialTheme.typography.labelMedium, color = palette.ink3)
+                    Text(dateLabel(note.updatedAtMillis), style = MaterialTheme.typography.labelMedium, color = palette.ink2)
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.cancel), tint = palette.ink2)

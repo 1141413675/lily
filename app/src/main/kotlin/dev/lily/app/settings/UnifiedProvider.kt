@@ -30,15 +30,15 @@ data class UnifiedProvider(
     /** 这家的 API Key。 */
     val apiKey: String = "",
     /** 聊天用哪个模型。 */
-    val chatModel: String = "",
+    val chatModel: String = ArkCatalog.DEFAULT_CHAT_MODEL,
     /** 操作模型用哪个模型：负责看屏幕、决定下一步动作。 */
-    val operatorModel: String = "",
+    val operatorModel: String = ArkCatalog.DEFAULT_CHAT_MODEL,
     /** 发图用哪个模型；这家没有生图就留空，仍用原来的设置。 */
-    val imageModel: String = "",
+    val imageModel: String = ArkCatalog.DEFAULT_IMAGE_MODEL,
     /** 朗读用哪个模型。 */
-    val ttsModel: String = "",
+    val ttsModel: String = VoiceSettings.DOUBAO_RESOURCE_ID,
     /** 语音识别用哪个模型。 */
-    val asrModel: String = "",
+    val asrModel: String = VoiceSettings.DOUBAO_ASR_RESOURCE_ID,
     /**
      * 火山引擎 Access Key ID。
      *

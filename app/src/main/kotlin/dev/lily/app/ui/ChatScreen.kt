@@ -490,7 +490,7 @@ private fun ChatImageFeedbackRow(
         // 还在生成是过程，用转圈说；文字只留「在弄什么」这个主语。
         if (feedback is ImageRequestFeedback.Generating) {
             SpinningArc(
-                color = palette.ink3,
+                color = palette.ink2,
                 size = 14.dp,
                 strokeWidth = 2.dp,
                 description = "正在生成图片",
@@ -717,7 +717,7 @@ private fun ChatInput(
                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                                 textStyle = MaterialTheme.typography.bodyMedium,
                                 placeholder = {
-                                    Text("说点什么", style = MaterialTheme.typography.bodyMedium, color = palette.ink3)
+                                    Text("说点什么", style = MaterialTheme.typography.bodyMedium, color = palette.ink2)
                                 },
                                 minLines = 1, maxLines = 4,
                                 colors = TextFieldDefaults.colors(
@@ -1211,7 +1211,7 @@ private fun SendEffectDialog(onPick: (ScreenEffect) -> Unit, onDismiss: () -> Un
                         )
                         Text(
                             effect.hint,
-                            color = palette.ink3,
+                            color = palette.ink2,
                             fontSize = TypeScale.bodySmall.size,
                             lineHeight = TypeScale.bodySmall.line,
                         )

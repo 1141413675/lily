@@ -166,12 +166,12 @@ private fun GroupRow(graph: AppGraph, group: GroupChat, onClick: () -> Unit) {
                     append("${group.memberIds.size} 人")
                     if (group.autoNamed) append(" · 默认群名")
                 },
-                color = palette.ink3,
+                color = palette.ink2,
                 fontSize = TypeScale.bodySmall.size,
                 lineHeight = TypeScale.bodySmall.line,
             )
         }
-        Text("›", color = palette.ink3, fontSize = 18.sp)
+        Text("›", color = palette.ink2, fontSize = 18.sp)
     }
 }
 
@@ -326,7 +326,7 @@ private fun GroupRoomPage(graph: AppGraph, groupId: String, onBack: () -> Unit, 
                 )
                 Text(
                     group.memberIds.joinToString("、") { graph.agentName(it) },
-                    color = palette.ink3,
+                    color = palette.ink2,
                     fontSize = TypeScale.bodySmall.size,
                     lineHeight = TypeScale.bodySmall.line,
                     maxLines = 1,
@@ -365,7 +365,7 @@ private fun GroupRoomPage(graph: AppGraph, groupId: String, onBack: () -> Unit, 
             // 群里成员挨个说话，用三个点表示「有人在回」，跟私聊同一套动效。
             PulsingDots(
                 modifier = Modifier.padding(start = Space.page, bottom = Space.sm),
-                color = palette.ink3,
+                color = palette.ink2,
                 dotSize = 5.dp,
                 gap = 3.dp,
                 description = "正在回应",
@@ -390,7 +390,7 @@ private fun GroupRoomPage(graph: AppGraph, groupId: String, onBack: () -> Unit, 
                     maxLines = 4,
                     decorationBox = { inner ->
                         if (draft.isEmpty()) {
-                            Text("在群里说点什么", color = palette.ink3, fontSize = TypeScale.body.size, lineHeight = TypeScale.body.line)
+                            Text("在群里说点什么", color = palette.ink2, fontSize = TypeScale.body.size, lineHeight = TypeScale.body.line)
                         }
                         inner()
                     },
@@ -446,7 +446,7 @@ private fun AgentBubble(graph: AppGraph, item: ChatItem.Assistant) {
         Column {
             Text(
                 from?.let(graph::agentName)?.takeIf { it.isNotBlank() } ?: "某人",
-                color = palette.ink3,
+                color = palette.ink2,
                 fontSize = 12.sp,
                 lineHeight = 16.sp,
                 modifier = Modifier.padding(bottom = Space.xs),
@@ -565,7 +565,7 @@ private fun GroupInfoPage(graph: AppGraph, groupId: String, onBack: () -> Unit, 
                     onValueChange = { nameDraft = it.take(GroupChat.MAX_NAME) },
                     textStyle = androidx.compose.ui.text.TextStyle(color = palette.ink, fontSize = TypeScale.body.size, lineHeight = TypeScale.body.line),
                     decorationBox = { inner ->
-                        if (nameDraft.isEmpty()) Text("最多 ${GroupChat.MAX_NAME} 个字", color = palette.ink3, fontSize = TypeScale.bodySmall.size, lineHeight = TypeScale.bodySmall.line)
+                        if (nameDraft.isEmpty()) Text("最多 ${GroupChat.MAX_NAME} 个字", color = palette.ink2, fontSize = TypeScale.bodySmall.size, lineHeight = TypeScale.bodySmall.line)
                         inner()
                     },
                 )

@@ -115,7 +115,7 @@ internal fun ChatHeader(
                         Box(Modifier.size(6.dp).clip(CircleShape).background(palette.online))
                         Spacer(Modifier.width(5.dp))
                     }
-                    Text(presence, style = MaterialTheme.typography.labelMedium, color = palette.ink3, maxLines = 1)
+                    Text(presence, style = MaterialTheme.typography.labelMedium, color = palette.ink2, maxLines = 1)
                 }
             }
             HeaderCircleButton(Icons.Outlined.Call, stringResource(R.string.call_start), onCall, palette.accent, palette.accentSoft, onLongPress = onIncoming)
@@ -234,7 +234,7 @@ private fun WelcomeBody(topPadding: Dp, lastSaid: String?, onExample: (String) -
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.padding(Space.lg)) {
-                    Text("上次你说", style = MaterialTheme.typography.labelSmall, color = LocalLilyPalette.current.ink3)
+                    Text("上次你说", style = MaterialTheme.typography.labelSmall, color = LocalLilyPalette.current.ink2)
                     Text(
                         "「$lastSaid」",
                         style = MaterialTheme.typography.bodyMedium,
@@ -348,7 +348,7 @@ internal fun ChatMessage(
                     Icon(
                         Icons.Outlined.DoneAll,
                         contentDescription = "已读",
-                        tint = palette.ink3,
+                        tint = palette.ink2,
                         modifier = Modifier.size(13.dp),
                     )
                 }
@@ -434,7 +434,7 @@ internal fun DayDivider(label: String = "今天") {
     Text(
         label,
         style = MaterialTheme.typography.labelMedium,
-        color = LocalLilyPalette.current.ink3,
+        color = LocalLilyPalette.current.ink2,
         textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
     )
@@ -482,7 +482,7 @@ private fun RecalledNotice() {
     Text(
         stringResource(R.string.chat_recalled),
         style = CaptionTextStyle,
-        color = LocalLilyPalette.current.ink3,
+        color = LocalLilyPalette.current.ink2,
         textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
     )
@@ -759,7 +759,7 @@ private fun FeedShareBubble(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text("动态", style = MaterialTheme.typography.labelSmall, color = palette.ink3)
+                    Text("动态", style = MaterialTheme.typography.labelSmall, color = palette.ink2)
                 }
             }
             item.images.firstOrNull()?.let { path ->
@@ -775,7 +775,7 @@ private fun FeedShareBubble(
                     if (bitmap != null) {
                         Image(bitmap, "动态图片", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     } else {
-                        Icon(Icons.Outlined.Image, null, tint = palette.ink3)
+                        Icon(Icons.Outlined.Image, null, tint = palette.ink2)
                     }
                     if (item.images.size > 1) {
                         Surface(

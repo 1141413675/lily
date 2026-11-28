@@ -1,7 +1,7 @@
 # Lily Design System（原生设计系统 v1）
 
 > 本文件是 Lily Android 端的视觉基线，**由项目自身的 `app/src/main/kotlin/dev/lily/app/ui/DesignTokens.kt` 导出**，
-> 与 `docs/ui-design-lily.md`（设计审计与原则）配套。
+> 与 `docs/ui-design-xiaoman.md`（设计审计与原则）配套。
 > 所有取值必须能在 `DesignTokens.kt` 里找到对应 token，不允许在本文件里另造数值。
 > 引用写法：`token 名（值）`。
 
@@ -28,7 +28,7 @@
 | `surfaceLow` | `#FAFAFA` | 卡片底 |
 | `ink` | `#121212` | 正文主（17:1+） |
 | `ink2` | `#737373` | 次要文字、值 |
-| `ink3` | `#A8A8A8` | 时间、来源、极次要说明（≥4.5:1） |
+| `ink3` | `#A8A8A8` | **仅装饰**：分隔线、背景块、边框。不承载可读文字（对白仅 2.38:1） |
 | `line` | `#DBDBDB` | 分割线 1dp |
 | `line2` | `#C7C7C7` | 强分割、未选中描边 |
 | `accent` | `#6E4D8F` | 主按钮、选中态、字标、关键数值 |
@@ -50,6 +50,8 @@
 `bubbleUser #2A2135`、`bubbleAgent #1A1A1A`、`online #B08BD0`、`danger #E0736B`。
 
 暗色**不用阴影立边界**，改用 1dp 顶部内高光（白 6%）。
+暗色表面栈相邻层只有 1.00–1.16:1，明度差分不出边界——这道内高光是暗色唯一有效的边界手段，
+`LilyCard` 已实现（`Elevation.darkTopHighlight`）。
 
 ## 3. 字体
 
@@ -62,15 +64,19 @@
 | `headline` | 17 / 26 | 卡片主标题、字段名、角色名 | 600 |
 | `body` | 15 / 24 | 正文、设置行标签 | 400 |
 | `bodySmall` | 13 / 20 | 副标题、说明 | 400 |
-| `label` | 11.5 / 16 | 分组标题、标签、时间 | 500 |
-| `micro` | 10.5 / 15 | 角标 | 500 |
+| `label` | 12.5 / 17 | 按钮、chip、计数 | 500 |
+| `micro` | 11 / 16 | 角标（仅装饰） | 500 |
 
 禁止：中文 300 及以下字重（安卓发虚）；一屏内出现 3 种以上字号；
-`ink` 以下再出现第 4 种文字色（弱化只走 `ink2 → ink3`）。
+`ink` 以下再出现第 4 种文字色。
+
+**可读文字只有两级**：`ink`（正文）与 `ink2`（弱化正文，4.74:1 亮 / 8.83:1 暗）。
+`ink3` 退回纯装饰——它对白只有 2.38:1，撑不住可读文字。
+（外部三家 Notion / ElevenLabs / Cal.com 也都是两级文字色；三级的只有 Lily。）
 
 **设置页放大规则（本轮新增）**：面向「没有 API Key 常识」的普通用户时，
 说明性文字不得使用 `bodySmall`/`label`，统一按 `body`（15/24）渲染；一屏字号上限放宽到 3 档
-（`title 22` + `headline 17` + `body 15`）。这是对 §4.3「一屏 3 档」的**唯一例外**，只作用于设置类页面。
+（`title 22` + `headline 17` + `body 15`）。这是对 §3「一屏 3 档」的**唯一例外**，只作用于设置类页面。
 
 ## 4. 间距与圆角
 
@@ -83,12 +89,13 @@
 
 ## 5. 组件
 
-- 卡片：`surfaceLow` 底 + `Radius.lg 16`，不描边，`Elevation.card 2dp`
+- 卡片：`surfaceLow` 底 + `Radius.lg 16`，**不描边**；用 `LilyCard` 统一，
+  亮色一层柔和落影，暗色一道 1dp 白 6% 内高光（`Elevation.darkTopHighlight`）
 - 输入框：`surface` 底，`Radius.sm 10`，聚焦用 `accent` 描边
 - 主按钮：`accent` 实心 + `accentInk` 字 + 胶囊/12 圆角，**每屏唯一**
 - 次按钮：`surface2` 底 + `ink` 字
 - 选中态：`accentSoft` 底 + `accentOnSoft` 字，或 `accent` 描边
-- 分组标题：`bodySmall` + SemiBold + `ink2`（放大规则下用 `headline` + `ink2`）
+- 分组标题：放大规则下用 `headline 17` + SemiBold + `ink2`（非设置页才用 `bodySmall`）
 - 图标四档：`sm 16` / `md 18` / `lg 20` / `nav 24`；线宽统一 1.5dp；触控热区 ≥48dp
 - 动效：`Motion.fast 140` / `base 180` / `slow 240` / `press 90`；缓动 `CubicBezier(0.2, 0, 0, 1)`
 
@@ -105,7 +112,9 @@
 - 不要在控件上出现紫族以外的彩色
 - 不要用描边给卡片分层
 - 不要在一屏塞两个实心主色按钮
-- 不要把 `Base URL` / `Model` / `Temperature` / `Embedding` 这类工程术语直接抛给普通用户
+- 不要把 `Base URL` / `Model` / `Temperature` / `Embedding` / `API Key` /
+  `Resource ID` / `Access Key` 这类工程术语直接抛给普通用户。
+  说法：`接口地址` / `模型` / `密钥` / `模型版本` / `访问密钥`
 
 ## 7. 服务方选择（厂商列表）
 
@@ -129,6 +138,9 @@
   「本机服务不需要 Key，留空即可」；`ModelSettings.configured` 对本机厂商放宽 Key 校验。
 - 服务方数量会继续增长，**新增服务商只改 `ModelVendors.kt` 的枚举**，
   选中器、搜索、分组、Key 可选性都从枚举派生，不在 UI 里写死名单。
+
+**语音服务方用同一种做法**：底部抽屉 + 搜索（`VoiceVendorPickerSheet`），
+不要横排一排 chip——七家要 943dp，390dp 屏只放得下四家，后面几家被挤出屏幕点不到。
 
 ## 8. 状态用动效，不用句子
 
@@ -169,6 +181,14 @@
 
 判定见 `ChatTimeline.awaitingReply()`：从「我最后一条消息」往后看，
 只要她已经开口（文字 / 语音 / 图片 / 抛给我的问题），就说明不用再等。
+
+## 8.1 外部标尺
+
+设计审计除本文件外，还拿三份外部品牌设计系统当第二把标尺（只读，不覆盖本文件）：
+`outputs/design-ref/elevenlabs.md`（主）、`notion.md`、`cal.md`。
+
+它们主要管本文件管不到的维度：文字对比度、卡片层次、暗色边界。
+结论已并入上文（文字两级、卡片多层阴影、暗色内高光）。
 
 ## 9. 私聊里她的话没有头像
 

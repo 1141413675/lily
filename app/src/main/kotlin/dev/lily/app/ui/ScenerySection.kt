@@ -91,12 +91,12 @@ internal fun ScenerySection(store: dev.lily.app.media.SceneryStore, pronoun: Str
             Text(
                 if (items.isEmpty()) "未使用" else "${items.size} 张",
                 style = MaterialTheme.typography.labelSmall,
-                color = LocalLilyPalette.current.ink3,
+                color = LocalLilyPalette.current.ink2,
             )
             Icon(
                 if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
                 contentDescription = null,
-                tint = LocalLilyPalette.current.ink3,
+                tint = LocalLilyPalette.current.ink2,
                 modifier = Modifier.size(IconSize.md),
             )
         }
@@ -104,7 +104,7 @@ internal fun ScenerySection(store: dev.lily.app.media.SceneryStore, pronoun: Str
         Text(
             "只在没有 Key 或生成失败时兜底，平时不会用到；空着也没关系。",
             style = MaterialTheme.typography.bodySmall,
-            color = LocalLilyPalette.current.ink3,
+            color = LocalLilyPalette.current.ink2,
         )
         OutlinedTextField(
             value = place,
@@ -119,7 +119,7 @@ internal fun ScenerySection(store: dev.lily.app.media.SceneryStore, pronoun: Str
             Text(
                 if (items.isEmpty()) "" else "${items.size} 张 · ${store.places().size} 个地点",
                 style = MaterialTheme.typography.labelSmall,
-                color = LocalLilyPalette.current.ink3,
+                color = LocalLilyPalette.current.ink2,
                 modifier = Modifier.padding(start = Space.md),
             )
         }
@@ -156,14 +156,14 @@ internal fun ScenerySection(store: dev.lily.app.media.SceneryStore, pronoun: Str
                             Text(
                                 "点一下改地点或删除",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = LocalLilyPalette.current.ink3,
+                                color = LocalLilyPalette.current.ink2,
                             )
                         }
                         IconButton(onClick = { pendingRemove = s }) {
                             Icon(
                                 Icons.Outlined.Delete,
                                 "删除这张图",
-                                tint = LocalLilyPalette.current.ink3,
+                                tint = LocalLilyPalette.current.ink2,
                                 modifier = Modifier.size(18.dp),
                             )
                         }
@@ -174,7 +174,7 @@ internal fun ScenerySection(store: dev.lily.app.media.SceneryStore, pronoun: Str
         Text(
             "只存本机，不联网；删除只影响本机图库。",
             style = MaterialTheme.typography.labelSmall,
-            color = LocalLilyPalette.current.ink3,
+            color = LocalLilyPalette.current.ink2,
         )
         }
     }

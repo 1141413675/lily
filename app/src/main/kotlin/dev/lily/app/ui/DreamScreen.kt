@@ -183,7 +183,7 @@ internal fun DreamScreen(conversation: AppGraph.Conversation, onBack: () -> Unit
                             Text(
                                 stringResource(R.string.dream_night_note),
                                 style = MaterialTheme.typography.labelMedium,
-                                color = LocalLilyPalette.current.ink3,
+                                color = LocalLilyPalette.current.ink2,
                                 modifier = Modifier.padding(top = Space.md),
                             )
                         }
@@ -278,14 +278,14 @@ private fun DreamResultCard(item: DreamItem, onWrong: () -> Unit) {
                         fontSize = TypeScale.micro.size,
                         lineHeight = TypeScale.micro.line,
                     ),
-                    color = palette.ink3,
+                    color = palette.ink2,
                     modifier = Modifier.weight(1f),
                 )
                 Box(Modifier.tapTarget().clickable(onClick = onWrong), contentAlignment = Alignment.CenterEnd) {
                     Text(
                         stringResource(R.string.dream_night_wrong),
                         style = MaterialTheme.typography.labelMedium,
-                        color = palette.ink3,
+                        color = palette.ink2,
                     )
                 }
             }

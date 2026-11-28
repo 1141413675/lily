@@ -273,7 +273,7 @@ data class AsrSettings(
                 else -> buildList {
                     if (current.baseUrl.isBlank()) add("地址")
                     if (current.model.isBlank()) add("模型")
-                    if (current.apiKey.isBlank()) add("API Key")
+                    if (current.apiKey.isBlank()) add("密钥")
                 }
             }
         }
@@ -488,13 +488,13 @@ data class SettingsForm(
     data class UnifiedForm(
         val vendor: ModelVendor = ModelVendor.ARK,
         val apiKey: String = "",
-        val chatModel: String = "",
-        val operatorModel: String = "",
-        val imageModel: String = "",
+        val chatModel: String = ArkCatalog.DEFAULT_CHAT_MODEL,
+        val operatorModel: String = ArkCatalog.DEFAULT_CHAT_MODEL,
+        val imageModel: String = ArkCatalog.DEFAULT_IMAGE_MODEL,
         /** 朗读用哪个模型。 */
-        val ttsModel: String = "",
+        val ttsModel: String = VoiceSettings.DOUBAO_RESOURCE_ID,
         /** 语音识别用哪个模型。 */
-        val asrModel: String = "",
+        val asrModel: String = VoiceSettings.DOUBAO_ASR_RESOURCE_ID,
         /** 火山引擎 Access Key ID：用来调管控面（查官方价格与官方用量）。 */
         val accessKeyId: String = "",
         /** 火山引擎 Secret Access Key。 */

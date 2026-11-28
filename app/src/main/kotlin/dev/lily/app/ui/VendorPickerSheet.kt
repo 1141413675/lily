@@ -107,7 +107,7 @@ internal fun VendorPickerSheet(
                             stringResource(kindLabel(kind)),
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = palette.ink3,
+                            color = palette.ink2,
                             modifier = Modifier.padding(top = Space.md, bottom = Space.sm),
                         )
                     }
@@ -158,7 +158,7 @@ private fun VendorRow(vendor: ModelVendor, selected: Boolean, onClick: () -> Uni
                 Text(
                     vendor.baseUrl,
                     style = MaterialTheme.typography.bodySmall,
-                    color = palette.ink3,
+                    color = palette.ink2,
                     modifier = Modifier.padding(top = 2.dp),
                 )
             }
