@@ -221,6 +221,36 @@ class AgentSession(
         logUtterance("user", message)
     }
 
+    /**
+     * 重新生成：删掉她那条回复，用同一句话再问一次。
+     *
+     * 她在等你回答问题时不能重摇——那会把提问一起丢掉。
+     */
+    suspend fun regenerate(): Boolean {
+        if (_question.value != null) return false
+        val items = _items.value
+        val userIndex = items.indexOfLast { it is ChatItem.User && !it.recalled }
+        if (userIndex < 0) return false
+        val user = items[userIndex] as ChatItem.User
+        val agent = agent() ?: return false
+        // 找她最后那条回复来删，而不是「用户消息之后的回复」——
+        // 提交时是先起 agent 再记用户消息，回复偶尔会排在用户消息前面。
+        val replyIndex = items.indexOfLast {
+            it is ChatItem.Assistant || it is ChatItem.AssistantVoice || it is ChatItem.AssistantImage
+        }
+        _items.update { list ->
+            list.filterIndexed { index, item ->
+                if (index == replyIndex) return@filterIndexed false
+                // 顺带去掉这一轮之后的错误提示。
+                if (index > userIndex && item is ChatItem.Error) return@filterIndexed false
+                true
+            }
+        }
+        // 上一轮也从模型的上下文里去掉，否则它会看见两版答案。
+        runCatching { agent.forgetTurn(user.text) }
+        return launch(null) { agent.handle(user.text, listener, stopSignal) }
+    }
+
     /** 给一条消息贴上表情，或在同一处再点一次取消；表情只在本机会话里，不发给模型。 */
     fun react(id: Long, emoji: String?) {
         _items.update { list ->

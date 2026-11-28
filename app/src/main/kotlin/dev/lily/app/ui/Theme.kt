@@ -13,6 +13,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -231,6 +232,21 @@ fun Modifier.pressClick(
     enabled: Boolean = true,
     pressedScale: Float = 0.92f,
     onClick: () -> Unit,
+): Modifier = pressClickable(enabled, pressedScale, onClick = onClick)
+
+/**
+ * 按下有缩放反馈的点击；带长按时也走同一套缩放。
+ *
+ * 长按用来露出「收藏 / 删除」这类不常用但不能没有的操作——
+ * 微信、QQ 都是在会话列表上长按出菜单。
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun Modifier.pressClickable(
+    enabled: Boolean = true,
+    pressedScale: Float = 0.92f,
+    onClick: () -> Unit = {},
+    onLongClick: (() -> Unit)? = null,
 ): Modifier {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
@@ -240,10 +256,11 @@ fun Modifier.pressClick(
         label = "pressClick",
     )
     return graphicsLayer { scaleX = scale; scaleY = scale }
-        .clickable(
+        .combinedClickable(
             interactionSource = source,
             indication = LocalIndication.current,
             enabled = enabled,
+            onLongClick = onLongClick,
             onClick = onClick,
         )
 }

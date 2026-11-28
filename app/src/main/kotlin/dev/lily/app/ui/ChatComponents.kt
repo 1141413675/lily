@@ -306,6 +306,8 @@ internal fun ChatMessage(
     onReact: ((String?) -> Unit)? = null,
     /** 仅自己发的文字消息可撤回。 */
     onRecall: (() -> Unit)? = null,
+    /** 重新生成她的这条回复。 */
+    onRegenerate: (() -> Unit)? = null,
     /** 一组里的最后一条才带 6dp 尾角；同组中间四条角一致。 */
     groupEnd: Boolean = true,
     /** 只有真正新到的那条才做入场；历史消息跟随页面转场，不逐条再动一次。 */
@@ -373,6 +375,7 @@ internal fun ChatMessage(
                 reaction = item.reaction,
                 onReply = onReply?.let { cb -> { cb(ChatItem.Quote(false, item.text)) } },
                 onReact = onReact,
+                onRegenerate = onRegenerate,
             ) { mod ->
                 Surface(color = palette.bubbleAgent, contentColor = palette.bubbleAgentInk,
                     shape = RoundedCornerShape(
@@ -401,7 +404,7 @@ internal fun ChatMessage(
                     }
                 }
             }
-            VoiceBubble(item.id, item.file, item.durationMs, mine = false, player)
+            VoiceBubble(item.id, item.file, item.durationMs, mine = false, player, onRegenerate = onRegenerate)
         }
         is ChatItem.Question -> NoticeCard(if (item.takeover) "你来弄一下" else "再多说一点", item.text, false)
         // 失败只说一句人话，不给失败伪造她的气泡；重试在输入区重新发一次。
@@ -498,6 +501,7 @@ private fun CopyableBubble(
     onReply: (() -> Unit)? = null,
     onReact: ((String?) -> Unit)? = null,
     onRecall: (() -> Unit)? = null,
+    onRegenerate: (() -> Unit)? = null,
     bubble: @Composable (Modifier) -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -525,6 +529,7 @@ private fun CopyableBubble(
                 onReply = onReply,
                 onReact = onReact,
                 onRecall = if (mine && onRecall != null) ({ confirmRecall = true }) else null,
+                onRegenerate = if (!mine) onRegenerate else null,
             )
         }
     }
@@ -549,6 +554,7 @@ private fun MessageMenu(
     onReply: (() -> Unit)?,
     onReact: ((String?) -> Unit)?,
     onRecall: (() -> Unit)?,
+    onRegenerate: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     DropdownMenu(
@@ -598,6 +604,12 @@ private fun MessageMenu(
         onReply?.let { reply ->
             MenuAction(Icons.AutoMirrored.Outlined.Reply, "回复") {
                 reply()
+                onDismiss()
+            }
+        }
+        onRegenerate?.let { regenerate ->
+            MenuAction(Icons.Outlined.Refresh, "重新生成") {
+                regenerate()
                 onDismiss()
             }
         }
@@ -672,13 +684,23 @@ private fun ReactionPill(emoji: String, alignment: Alignment.Horizontal) {
 
 /** 微信式语音气泡：只显示秒数与播放状态，点一下播放/停止；气泡里不带文字。 */
 @Composable
-private fun VoiceBubble(id: Long, path: String, durationMs: Int, mine: Boolean, player: AudioPlayer) {
+private fun VoiceBubble(
+    id: Long,
+    path: String,
+    durationMs: Int,
+    mine: Boolean,
+    player: AudioPlayer,
+    onRegenerate: (() -> Unit)? = null,
+) {
+    var menu by remember { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
     val palette = LocalLilyPalette.current
     val playingId by player.playingId.collectAsState()
     val playing = playingId == id
     val ready = path.isNotBlank()
     val seconds = maxOf(1, durationMs / 1000)
     val width = (112f + minOf(seconds, 60) * 2.2f).coerceAtMost(250f).dp
+    Box {
     Surface(
         color = if (mine) palette.bubbleUser else palette.bubbleAgent,
         contentColor = if (mine) palette.bubbleUserInk else palette.bubbleAgentInk,
@@ -702,6 +724,32 @@ private fun VoiceBubble(id: Long, path: String, durationMs: Int, mine: Boolean, 
             )
             Spacer(Modifier.weight(1f))
             VoiceStatus(ready = ready, seconds = seconds, playing = playing)
+        }
+    }
+        // 语音回复也要能重新摇一次——否则用语音回复时就找不到这个入口了。
+        if (onRegenerate != null) {
+            Box(
+                Modifier.pointerInput(Unit) {
+                    detectTapGestures(onLongPress = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        menu = true
+                    })
+                },
+            ) {
+                DropdownMenu(
+                    expanded = menu,
+                    onDismissRequest = { menu = false },
+                    shape = RoundedCornerShape(Radius.md),
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 0.dp,
+                    shadowElevation = 8.dp,
+                ) {
+                    MenuAction(Icons.Outlined.Refresh, "重新生成") {
+                        onRegenerate()
+                        menu = false
+                    }
+                }
+            }
         }
     }
 }

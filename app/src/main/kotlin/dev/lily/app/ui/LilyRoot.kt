@@ -328,14 +328,20 @@ fun LilyRoot(graph: AppGraph) {
                                         graph.conversation(AgentDirectory.PRIMARY_ID)?.let { primary ->
                                             add(ConversationListEntry(
                                                 primary.id, primarySettings.persona.nameOr(appName), primary.portrait, primary.session,
+                                                starred = primaryState.starred,
                                             ))
                                         }
                                     }
                                     addedAgents.filter { it.deletedAt == null }.forEach { profile ->
                                         val role = checkNotNull(graph.conversation(profile.id))
-                                        add(ConversationListEntry(role.id, profile.persona.nameOr(appName), role.portrait, role.session))
+                                        add(ConversationListEntry(
+                                            role.id, profile.persona.nameOr(appName), role.portrait, role.session,
+                                            starred = profile.starred,
+                                        ))
                                     }
                                 }
+                                // 收藏的排在最前面，其余保持原来的顺序。
+                                .let { list -> list.sortedByDescending { it.starred } }
                                 ConversationListScreen(
                                     graph,
                                     conversations = roster,

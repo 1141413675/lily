@@ -16,7 +16,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForwardIos
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,6 +68,8 @@ internal data class ConversationListEntry(
     val name: String,
     val portrait: PortraitStore,
     val session: AgentSession,
+    /** 收藏：排在最前面，并留一个记号。 */
+    val starred: Boolean = false,
 )
 
 @Composable
@@ -135,6 +140,7 @@ private fun ConversationRow(
 ) {
     val palette = LocalLilyPalette.current
     val context = LocalContext.current
+    var menu by remember { mutableStateOf(false) }
     val items by entry.session.items.collectAsStateWithLifecycle()
     val preview = remember(items, context) {
         items.asReversed().firstNotNullOfOrNull { item ->
@@ -157,7 +163,8 @@ private fun ConversationRow(
     Column {
         Row(
             modifier = Modifier.fillMaxWidth().heightIn(min = 76.dp)
-                .semantics { role = Role.Button }.pressClick(pressedScale = 0.98f, onClick = onOpen)
+                .semantics { role = Role.Button }
+                .pressClickable(pressedScale = 0.98f, onClick = onOpen, onLongClick = { menu = true })
                 .padding(horizontal = Space.page, vertical = Space.lg),
             horizontalArrangement = Arrangement.spacedBy(Space.lg),
             verticalAlignment = Alignment.CenterVertically,
@@ -180,6 +187,14 @@ private fun ConversationRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+            if (entry.starred) {
+                Icon(
+                    imageVector = Icons.Outlined.Star,
+                    contentDescription = stringResource(R.string.chat_list_starred),
+                    tint = palette.accent,
+                    modifier = Modifier.size(IconSize.md),
+                )
+            }
             Icon(
                 imageVector = Icons.AutoMirrored.Outlined.ArrowForwardIos,
                 contentDescription = null,
@@ -190,6 +205,42 @@ private fun ConversationRow(
         HorizontalDivider(
             modifier = Modifier.padding(start = Space.page + 52.dp + Space.lg, end = Space.page),
             color = palette.line,
+        )
+        if (menu) {
+            // 长按出来的菜单：收藏与删除放在一处，不用再往二级页里翻。
+            ConversationRowMenu(
+                starred = entry.starred,
+                onStar = {
+                    menu = false
+                    graph.agentDirectory.setStarred(entry.id, !entry.starred)
+                },
+                onDelete = {
+                    menu = false
+                    graph.agentDirectory.trash(entry.id)
+                },
+                onDismiss = { menu = false },
+            )
+        }
+    }
+}
+
+/** 长按会话弹出的菜单：收藏 / 删除。 */
+@Composable
+private fun ConversationRowMenu(
+    starred: Boolean,
+    onStar: () -> Unit,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalLilyPalette.current
+    DropdownMenu(expanded = true, onDismissRequest = onDismiss) {
+        DropdownMenuItem(
+            text = { Text(stringResource(if (starred) R.string.chat_list_unstar else R.string.chat_list_star)) },
+            onClick = onStar,
+        )
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.chat_list_delete), color = palette.danger) },
+            onClick = onDelete,
         )
     }
 }

@@ -1,5 +1,13 @@
 package dev.lily.app.ui
 
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -60,31 +68,122 @@ internal fun ProvisioningSection(
     mode: ProvisioningMode,
     onMode: (ProvisioningMode) -> Unit,
 ) {
+    var sheet by remember { mutableStateOf(false) }
+    val palette = LocalLilyPalette.current
     SettingsNote(stringResource(R.string.models_provisioning_hint))
+    // 和其它服务方选择一样：一行入口 + 底部抽屉，形态统一。
     Row(
-        horizontalArrangement = Arrangement.spacedBy(Space.sm),
-        modifier = Modifier.fillMaxWidth(),
+        Modifier
+            .fillMaxWidth()
+            .background(palette.surfaceLow, RoundedCornerShape(Radius.md))
+            .clickable { sheet = true }
+            .padding(horizontal = Space.xl, vertical = Space.lg),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        FilterChip(
-            selected = mode == ProvisioningMode.UNIFIED,
-            onClick = { onMode(ProvisioningMode.UNIFIED) },
-            label = { Text(stringResource(R.string.models_provisioning_unified)) },
-        )
-        FilterChip(
-            selected = mode == ProvisioningMode.CUSTOM,
-            onClick = { onMode(ProvisioningMode.CUSTOM) },
-            label = { Text(stringResource(R.string.models_provisioning_custom)) },
+        Column(Modifier.weight(1f)) {
+            Text(
+                stringResource(
+                    if (mode == ProvisioningMode.UNIFIED) {
+                        R.string.models_provisioning_unified
+                    } else {
+                        R.string.models_provisioning_custom
+                    },
+                ),
+                style = MaterialTheme.typography.headlineMedium,
+                color = palette.ink,
+            )
+            Text(
+                stringResource(
+                    if (mode == ProvisioningMode.UNIFIED) {
+                        R.string.models_provisioning_unified_hint
+                    } else {
+                        R.string.models_provisioning_custom_hint
+                    },
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.ink2,
+            )
+        }
+        Text("›", style = MaterialTheme.typography.headlineMedium, color = palette.ink2)
+    }
+    if (sheet) {
+        ProvisioningPickerSheet(
+            current = mode,
+            onPick = {
+                onMode(it)
+                sheet = false
+            },
+            onDismiss = { sheet = false },
         )
     }
-    SettingsNote(
-        stringResource(
-            if (mode == ProvisioningMode.UNIFIED) {
-                R.string.models_provisioning_unified_hint
-            } else {
-                R.string.models_provisioning_custom_hint
-            },
-        ),
-    )
+}
+
+/** 选接法的抽屉：两种，各带一句说明。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ProvisioningPickerSheet(
+    current: ProvisioningMode,
+    onPick: (ProvisioningMode) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalLilyPalette.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = palette.bg,
+    ) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = Space.page)) {
+            Text(
+                stringResource(R.string.models_provisioning_sheet_title),
+                style = MaterialTheme.typography.titleLarge,
+                color = palette.ink,
+                modifier = Modifier.padding(bottom = Space.md),
+            )
+            ProvisioningMode.entries.forEach { mode ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { onPick(mode) }
+                        .padding(vertical = Space.md),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            stringResource(
+                                if (mode == ProvisioningMode.UNIFIED) {
+                                    R.string.models_provisioning_unified
+                                } else {
+                                    R.string.models_provisioning_custom
+                                },
+                            ),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = palette.ink,
+                        )
+                        Text(
+                            stringResource(
+                                if (mode == ProvisioningMode.UNIFIED) {
+                                    R.string.models_provisioning_unified_hint
+                                } else {
+                                    R.string.models_provisioning_custom_hint
+                                },
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.ink2,
+                        )
+                    }
+                    if (mode == current) {
+                        Icon(
+                            Icons.Outlined.Check,
+                            contentDescription = stringResource(R.string.models_vendor_selected),
+                            tint = palette.accent,
+                            modifier = Modifier.size(IconSize.lg),
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 /**

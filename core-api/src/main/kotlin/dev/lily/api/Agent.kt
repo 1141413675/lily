@@ -69,4 +69,12 @@ interface Agent {
 
     /** Runs one phone task directly (used by the developer CLI and skill tests). */
     suspend fun runPhoneTask(goal: String, skillName: String?, listener: AgentListener, stop: StopSignal): AgentEvent.PhoneTaskFinished
+
+    /**
+     * 把上一轮从对话历史里删掉：用户那句话与她紧接着的回复一起删。
+     *
+     * 「重新生成」用它——否则同一句话再问一次时，模型会同时看到旧回复和新回复，
+     * 容易顺着旧答案往下写，就不是"重新生成"了。
+     */
+    suspend fun forgetTurn(userMessage: String)
 }

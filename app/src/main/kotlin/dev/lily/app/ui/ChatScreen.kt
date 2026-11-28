@@ -338,6 +338,14 @@ internal fun ChatScreen(
                                     onRecall = (row.item as? ChatItem.User)?.let { user ->
                                         { session.recall(user.id) }
                                     },
+                                    // 「重新生成」只挂在她的消息上：用户自己的话重发没有意义。
+                                    onRegenerate = if (row.item is ChatItem.Assistant ||
+                                        row.item is ChatItem.AssistantVoice
+                                    ) {
+                                        { scope.launch { session.regenerate() } }
+                                    } else {
+                                        null
+                                    },
                                     groupEnd = !sameNext,
                                     animateEnter = row.item.id > enterFromId,
                                 )

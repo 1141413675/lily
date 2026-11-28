@@ -51,6 +51,13 @@ class AgentSessionTest {
             gate.await()
             throw IllegalStateException("boom")
         }
+
+        /** 假 Agent 不记历史，记一下被忘掉的话就好。 */
+        val forgotten = mutableListOf<String>()
+
+        override suspend fun forgetTurn(userMessage: String) {
+            forgotten += userMessage
+        }
     }
 
     @Test fun `debug run without models still ends with terminal events`() = runTest(UnconfinedTestDispatcher()) {

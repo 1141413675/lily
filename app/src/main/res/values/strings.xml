@@ -133,6 +133,7 @@
     <string name="models_vendor_key_hint">先选服务方，再只填它的密钥；地址与常用模型已经填好。</string>
     <string name="models_provisioning_title">模型接法</string>
     <string name="models_provisioning_hint">模型怎么接？下面这一栏决定后面显示哪些设置。</string>
+    <string name="models_provisioning_sheet_title">选择接法</string>
     <string name="models_provisioning_unified">一体化</string>
     <string name="models_provisioning_custom">自定义</string>
     <string name="models_provisioning_unified_hint">挑一个服务方，一个密钥打通它的全部模型。适合火山方舟这种「一个账号什么都有」的。</string>
@@ -142,6 +143,10 @@
     <string name="models_unified_api_key">密钥</string>
     <string name="models_unified_key_hint">填这个服务方的 密钥，下面的模型都从它那儿挑。</string>
     <string name="models_unified_no_image_hint">这一家没有生图模型，发图仍按原来的设置来。</string>
+    <string name="chat_list_star">收藏这个会话</string>
+    <string name="chat_list_unstar">取消收藏</string>
+    <string name="chat_list_starred">已收藏</string>
+    <string name="chat_list_delete">删除这个会话</string>
     <string name="models_ark_title">火山方舟一体</string>
     <string name="models_ark_hint">一个密钥打通多项能力。下面选好模型与价格，她就能用起来。其它厂商仍按各自的设置单独配置。</string>
     <string name="models_ark_key">火山引擎密钥</string>

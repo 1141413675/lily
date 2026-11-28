@@ -345,6 +345,31 @@ class LilyAgent(
         }
     }
 
+    /**
+     * 重新生成：把上一轮（用户那句话 + 她紧接着的回复）一起从历史里删掉。
+     *
+     * 只删用户那句不够——她那句还在，模型重答时就会看见两版答案，
+     * 很容易沿着旧答案往下写。
+     */
+    override suspend fun forgetTurn(userMessage: String) {
+        val message = userMessage.trim()
+        if (message.isEmpty()) return
+        historyLock.withLock {
+            val index = history.indexOfLast { it.role == ChatRole.USER && it.text == message }
+            if (index >= 0) {
+                history.removeAt(index)
+                // 紧跟其后的那条助手回复也删掉。
+                if (index < history.size && history[index].role == ChatRole.ASSISTANT) {
+                    history.removeAt(index)
+                }
+            }
+            val line = "用户：" + message.replace('\n', ' ').take(SUMMARY_LINE_CHARS)
+            val kept = earlier.toString().lines().filterNot { it == line }
+            earlier.setLength(0)
+            earlier.append(kept.joinToString("\n"))
+        }
+    }
+
     /** 用户撤回了一条消息：把它从对话历史里删掉，后面的请求不再带上这句话。 */
     suspend fun forget(userMessage: String) {
         val message = userMessage.trim()

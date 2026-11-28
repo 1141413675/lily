@@ -38,6 +38,8 @@ data class AgentProfile(
     val deletedAt: Long? = null,
     /** 拉黑：她的主动消息、来电、做梦推送都停掉，但历史与我的发言都还在。 */
     val blocked: Boolean = false,
+    /** 收藏：排在会话列表最前面，并留一个记号。 */
+    val starred: Boolean = false,
 ) {
     fun effectiveSettings(shared: AppSettings): AppSettings {
         val roleVoice = persona.voice.trim()
@@ -70,13 +72,39 @@ class AgentDirectory internal constructor(private val file: File) {
      * —— 她的设定住在 settings，索引里没有她的记录，所以标记单独存一份。
      */
     @Serializable
-    data class PrimaryState(val deletedAt: Long? = null, val blocked: Boolean = false)
+    data class PrimaryState(
+        val deletedAt: Long? = null,
+        val blocked: Boolean = false,
+        /** 收藏：排在会话列表最前面，并留一个记号。 */
+        val starred: Boolean = false,
+    )
 
     private val primaryFile = File(file.parentFile, "primary-state.json")
     private val _primary = MutableStateFlow(loadPrimary())
     val primary: StateFlow<PrimaryState> = _primary.asStateFlow()
 
     fun primaryState(): PrimaryState = _primary.value
+
+    /**
+     * 收藏或取消收藏一个会话。
+     *
+     * 默认角色和别的角色一样能收藏——她不该在"收藏"这件事上低一等。
+     */
+    @Synchronized
+    fun setStarred(id: String, starred: Boolean): Boolean {
+        if (id == PRIMARY_ID) {
+            val state = _primary.value
+            if (state.starred == starred) return true
+            return savePrimary(state.copy(starred = starred))
+        }
+        val existing = find(id) ?: return false
+        if (existing.starred == starred) return true
+        return replace(existing.copy(starred = starred))
+    }
+
+    /** 某个会话当前是不是收藏着。 */
+    fun starred(id: String): Boolean =
+        if (id == PRIMARY_ID) _primary.value.starred else find(id)?.starred == true
 
     fun find(id: String): AgentProfile? = _agents.value.firstOrNull { it.id == id }
 
