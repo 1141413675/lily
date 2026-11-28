@@ -10,6 +10,15 @@ object ReplyGuard {
     /** 呈现标记与富文本标签不该出现在气泡里。 */
     private val TAGS = Regex("""\[(语音|文字|voice|text|laughter)]""", RegexOption.IGNORE_CASE)
 
+    /**
+     * 唱歌标记：`[[sing:情绪]]`。
+     *
+     * 语音路径认它并渲染成歌词气泡；文字路径没有唱歌的呈现方式，
+     * 所以只把标记这一行剥掉、歌词当普通文字留下——不能让它原样显示给用户，
+     * 也不能让它进记忆（她会"记住"自己说过这串标记，之后复读）。
+     */
+    private val SING_TAG = Regex("""\[\[sing:[^\]\r\n]*]]""")
+
     /** 只匹配提示词/技能说明的特征片段，避免误伤正常聊天。 */
     private val LEAK = listOf(
         "你叫「",
@@ -26,7 +35,7 @@ object ReplyGuard {
     private val HEADING = Regex("""^\s*#{1,6}\s""")
 
     fun sanitize(raw: String): String {
-        val stripped = TAGS.replace(raw, "")
+        val stripped = SING_TAG.replace(TAGS.replace(raw, ""), "")
         val kept = stripped.lineSequence().filterNot { line ->
             val text = line.trim()
             text.isEmpty() || HEADING.containsMatchIn(text) || LEAK.any { it in text }
