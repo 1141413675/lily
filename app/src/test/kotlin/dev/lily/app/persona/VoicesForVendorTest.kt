@@ -36,6 +36,13 @@ class VoicesForVendorTest {
         assertTrue(ids2.none { it in ids3 }, "2.0 与 3.0 的音色 id 不能重叠")
     }
 
+    @Test fun `a doubao3 voice can be found by id`() {
+        // 人设页的「当前音色」靠这个显示名字和性别；漏查 3.0 就会显示成一串原始 id。
+        val v = Voices.of(Doubao3Voices.FEMALE.first().id)
+        assertEquals(Doubao3Voices.FEMALE.first().id, v?.id)
+        assertEquals(Doubao3Voices.FEMALE.first().label, v?.label)
+    }
+
     @Test fun `siliconflow gives the cosyvoice voices`() {
         val (female, male) = Voices.forVendor(VoiceVendor.SILICONFLOW)
         assertTrue(female.all { it.id.startsWith("FunAudioLLM/") })

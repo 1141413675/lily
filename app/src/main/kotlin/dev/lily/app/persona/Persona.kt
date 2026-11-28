@@ -371,7 +371,16 @@ object Voices {
     /** 实际用于合成的音色：显式选择优先，留空时按性别默认。 */
     fun effective(voice: String, gender: Gender): String = voice.trim().ifBlank { defaultVoice(gender) }
 
-    fun of(id: String): VoiceOption? = ALL.firstOrNull { it.id == id } ?: DOUBAO.firstOrNull { it.id == id }
+    /**
+     * 按 id 找到这条音色。
+     *
+     * 三份清单都要查——豆包 3.0 的 67 条不在 [ALL]/[DOUBAO] 里，
+     * 漏了的话 3.0 音色在人设页只会显示一串原始 id。
+     */
+    fun of(id: String): VoiceOption? =
+        ALL.firstOrNull { it.id == id }
+            ?: DOUBAO.firstOrNull { it.id == id }
+            ?: Doubao3Voices.ALL.firstOrNull { it.id == id }
 
     fun label(id: String): String = of(id)?.label ?: id.substringAfterLast(':').ifBlank { "默认" }
 
