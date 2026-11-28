@@ -247,6 +247,21 @@ enum class ModelVendor(
     /** 支持向量化的厂商。 */
     val supportsEmbedding: Boolean get() = embeddingModels.isNotEmpty()
 
+    /**
+     * 这一家常用的生图模型；空列表表示它没有 OpenAI 风格的生图接口。
+     *
+     * 一体化接法只接管这一家真能生图的——否则会把别家的模型名发到不认的接口上。
+     */
+    val imageModels: List<String>
+        get() = when (this) {
+            OPENAI -> listOf("gpt-image-1")
+            ARK -> ArkCatalog.imageModels.map { it.id }
+            else -> emptyList()
+        }
+
+    /** 这一家能不能生图。 */
+    val supportsImage: Boolean get() = imageModels.isNotEmpty()
+
     /** 该厂商标注的 Key 提示；自定义或有地址但没有提示时退回通用文案。 */
     val keyHintText: String get() = keyHint.ifBlank { "该厂商的 API Key" }
 

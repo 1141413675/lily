@@ -305,7 +305,13 @@ data class ImageSettings(
     /** 这一家的 Key；留空就沿用聊天那家的。 */
     val apiKey: String = "",
 ) {
-    val effectiveModel: String get() = model.trim().ifBlank { DEFAULT_MODEL }
+    /**
+     * 实际发的生图模型。
+     *
+     * 留空时按**发图厂商**取默认——发图厂商是 OpenAI 却发方舟的模型名，接口会拒。
+     */
+    val effectiveModel: String
+        get() = model.trim().ifBlank { vendor.imageModels.firstOrNull() ?: DEFAULT_MODEL }
 
     /** 生图用的地址：跟着厂商走，两家都是 OpenAI 风格的 `/images/generations`。 */
     val effectiveBaseUrl: String get() = vendor.baseUrl
@@ -493,7 +499,7 @@ data class SettingsForm(
         val voiceApiKey: String = "",
         val chatModel: String = ArkCatalog.DEFAULT_CHAT_MODEL,
         val operatorModel: String = ArkCatalog.DEFAULT_CHAT_MODEL,
-        val imageModel: String = ArkCatalog.DEFAULT_IMAGE_MODEL,
+        val imageModel: String = "",
         /** 朗读用哪一代豆包语音。 */
         val ttsVendor: VoiceVendor = VoiceVendor.DOUBAO,
         /** 朗读用哪个模型。 */
@@ -738,7 +744,18 @@ data class SettingsForm(
         var realtime = realtime
         if (u.chatModel.isNotBlank()) chat = ModelForm.of(u.chatSettings())
         if (u.operatorModel.isNotBlank()) operator = ModelForm.of(u.operatorSettings())
-        if (u.imageModel.isNotBlank()) image = image.copy(model = u.imageModel)
+        // 发图只在服务方真能生图时才接管：别家没有这个接口，把模型名发过去
+        // 只会失败；而用户自己在「发图」页配好的那套（有独立厂商与密钥）是能用的。
+        if (u.supportsImage) {
+            val imageModel = u.effectiveImageModel
+            if (imageModel.isNotBlank()) {
+                image = image.copy(
+                    model = imageModel,
+                    vendor = u.vendor,
+                    apiKey = u.apiKey,
+                )
+            }
+        }
         if (u.isVolcano && u.voiceEnabled) {
             // 语音走火山引擎 IAM 的账号级 Key——方舟的 `ark-` Key 调不了豆包语音。
             // 语音 Key 没填就不接管，你自己配好的朗读与通话照旧用。

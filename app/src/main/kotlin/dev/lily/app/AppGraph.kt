@@ -280,8 +280,11 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
             post = { session.postAssistantImage(it) },
             generate = { prompt, reference ->
                 val current = settings()
-                // 生图用哪家由「发图」页决定；没单独填 Key 就沿用聊天那家的。
-                val key = current.image.apiKey.ifBlank { current.chat.apiKey }
+                // 生图用哪家由「发图」页决定；只有**发图厂商就是聊天厂商**时，
+                // 才沿用聊天那家的 Key——否则会把别家的 Key 发到不认的接口上。
+                val key = current.image.apiKey.ifBlank {
+                    if (current.image.vendor == current.chat.vendor) current.chat.apiKey else ""
+                }
                 if (key.isBlank()) {
                     null
                 } else {

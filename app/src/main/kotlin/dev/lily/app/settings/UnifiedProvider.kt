@@ -43,8 +43,13 @@ data class UnifiedProvider(
     val chatModel: String = ArkCatalog.DEFAULT_CHAT_MODEL,
     /** 操作模型用哪个模型：负责看屏幕、决定下一步动作。 */
     val operatorModel: String = ArkCatalog.DEFAULT_CHAT_MODEL,
-    /** 发图用哪个模型；这家没有生图就留空，仍用原来的设置。 */
-    val imageModel: String = ArkCatalog.DEFAULT_IMAGE_MODEL,
+    /**
+     * 发图用哪个模型；留空就按服务方自己的默认来。
+     *
+     * 这家没有生图接口时（大多数聚合平台都没有），发图仍归「发图」页自己那套，
+     * 不能拿别家的模型名去发。
+     */
+    val imageModel: String = "",
     /** 朗读用哪个模型。 */
     val ttsModel: String = VoiceSettings.DOUBAO_RESOURCE_ID,
     /** 语音识别用哪个模型。 */
@@ -98,6 +103,18 @@ data class UnifiedProvider(
      * 这种 Key 时，设置页要提醒一句，否则会白等一场认证失败。
      */
     val looksLikeArkOnlyKey: Boolean get() = apiKey.trim().startsWith("ark-", ignoreCase = true)
+
+    /** 这一家能不能生图。 */
+    val supportsImage: Boolean get() = vendor.supportsImage
+
+    /** 实际要发的生图模型：没挑就用这家自己的第一个。 */
+    val effectiveImageModel: String
+        get() = imageModel.takeIf { it.isNotBlank() }
+            ?: vendor.imageModels.firstOrNull()
+            ?: ""
+
+    /** 语音密钥填成了方舟密钥——那把钥匙调不了豆包语音。 */
+    val voiceKeyLooksArkOnly: Boolean get() = voiceApiKey.trim().startsWith("ark-", ignoreCase = true)
 
     /** 朗读这代语音自己的默认模型。 */
     val ttsModelForVendor: String

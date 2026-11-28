@@ -516,7 +516,11 @@ private fun ImageSettingsScreen(graph: AppGraph, onBack: () -> Unit) {
                 if (arkDrivesImage) {
                     SettingsNote("发图模型由「模型与接口」里的「火山方舟一体」接管，这里改不了。")
                 } else {
-                    SettingsNote("默认 ${ImageSettings.DEFAULT_MODEL}；留空也会回退到这个默认值。")
+                    SettingsNote("默认 ${stored.image.vendor.imageModels.firstOrNull() ?: ImageSettings.DEFAULT_MODEL}；留空也会回退到这个默认值。")
+                    // 发图与聊天不是同一家时，不能拿聊天的密钥去发——会认证失败。
+                    if (stored.image.apiKey.isBlank() && stored.image.vendor != stored.chat.vendor) {
+                        SettingsNote("发图和聊天用的不是同一家，请在下面单独填发图的密钥；留空会拿不到密钥。")
+                    }
                 }
             }
             if (!arkDrivesImage) {
@@ -965,6 +969,10 @@ internal fun TtsSection(form: SettingsForm.TtsForm, onChange: (SettingsForm.TtsF
     VoiceSection(current) { onChange(form.withVendor(form.vendor, it)) }
     SettingsNote(form.vendor.keyHint)
     SettingsNote(stringResource(R.string.models_voice_hint))
+    // 方舟的密钥调不了豆包语音——填错了这里就直接说，别等认证失败。
+    if (current.apiKey.trim().startsWith("ark-", ignoreCase = true)) {
+        SettingsNote(stringResource(R.string.models_unified_voice_key_ark_only))
+    }
 }
 /** 单行 URL 显示不下时，提供一个复制完整地址的入口。 */
 @Composable

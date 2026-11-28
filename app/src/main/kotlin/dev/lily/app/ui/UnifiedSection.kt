@@ -263,6 +263,9 @@ internal fun UnifiedSection(
             modifier = Modifier.fillMaxWidth(),
         )
         SettingsNote(stringResource(R.string.models_unified_voice_key_hint))
+        if (provider.voiceKeyLooksArkOnly) {
+            SettingsNote(stringResource(R.string.models_unified_voice_key_ark_only))
+        }
     }
 
     UnifiedModelField(
@@ -280,15 +283,22 @@ internal fun UnifiedSection(
         requireVision = true,
         onChange = { onChange(form.copy(operatorModel = it)) },
     )
-    if (form.vendor == ModelVendor.ARK) {
+    // 发图：只有服务方真有这个接口才在这里挑。
+    if (provider.supportsImage) {
         UnifiedModelField(
             label = stringResource(R.string.models_ark_model_image),
-            value = form.imageModel,
+            value = form.imageModel.ifBlank { provider.effectiveImageModel },
             vendor = form.vendor,
             imageOnly = true,
             onChange = { onChange(form.copy(imageModel = it)) },
         )
-        // 朗读：先选第几代豆包语音，再选模型。
+    } else {
+        SettingsNote(stringResource(R.string.models_unified_no_image_hint))
+    }
+
+    // 朗读与识别只有火山方舟带豆包语音；挑别家时语音仍归「语音朗读」那边管。
+    if (form.vendor == ModelVendor.ARK) {
+        // 先选第几代豆包语音，再选模型。
         // 2.0 是 WebSocket 双向流；3.0 支持复刻与设计音色。
         UnifiedVoiceModelField(
             label = stringResource(R.string.models_ark_model_tts),
@@ -309,8 +319,6 @@ internal fun UnifiedSection(
             choices = dev.lily.app.settings.VoiceVendor.DOUBAO.asrModels,
             onChange = { onChange(form.copy(asrModel = it)) },
         )
-    } else {
-        SettingsNote(stringResource(R.string.models_unified_no_image_hint))
     }
 
     if (form.vendor == ModelVendor.ARK) {
