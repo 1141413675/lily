@@ -40,6 +40,9 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
             putVendors("operator", stored.operatorVendors)
             putVoiceConfigs("asr", stored.asr.byVendor)
             putVoiceConfigs("tts", stored.tts.byVendor)
+            // 当前选的是哪家——少了这两个，重启后语音服务方会退回默认那家。
+            putString(ASR_PROVIDER, stored.asr.vendor.name)
+            putString(TTS_PROVIDER, stored.tts.vendor.name)
             putString(REALTIME + BASE_URL, stored.realtime.baseUrl)
             putVoice(REALTIME, stored.realtime)
             putBoolean(REALTIME_ENABLED, stored.realtimeEnabled)
