@@ -352,6 +352,22 @@ object Voices {
 
     fun label(id: String): String = of(id)?.label ?: id.substringAfterLast(':').ifBlank { "默认" }
 
+    /**
+     * 某一家服务方的音色：女声一批、男声一批。
+     *
+     * 豆包 2.0 与 3.0 的音色 id 完全不同（`zh_female_..._uranus_bigtts` 对
+     * `multi_female_..._v3_uranus_bigtts`），混用会直接报错，所以按厂商分开取。
+     */
+    fun forVendor(vendor: dev.lily.app.settings.VoiceVendor): Pair<List<VoiceOption>, List<VoiceOption>> =
+        when (vendor) {
+            dev.lily.app.settings.VoiceVendor.DOUBAO -> DOUBAO_FEMALE to DOUBAO_MALE
+            dev.lily.app.settings.VoiceVendor.DOUBAO3 -> Doubao3Voices.FEMALE to Doubao3Voices.MALE
+            dev.lily.app.settings.VoiceVendor.SILICONFLOW -> FEMALE to MALE
+            // 其它家（OpenAI、Groq、MiniMax、ElevenLabs）音色 id 各不相同，
+            // 这里先给通用的两批；要精确选择得由厂商自己的清单来。
+            else -> FEMALE to MALE
+        }
+
     fun forGender(gender: Gender): List<VoiceOption> = when (gender) {
         Gender.FEMALE -> FEMALE
         Gender.MALE -> MALE

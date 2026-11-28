@@ -257,16 +257,7 @@ fun PersonaScreen(
                 )
             }
             // 当前音色：抬成一张大卡，一眼看到现在用的是哪一个。
-            val femaleVoices = when (provider) {
-                dev.lily.app.settings.VoiceVendor.DOUBAO -> Voices.DOUBAO_FEMALE
-                dev.lily.app.settings.VoiceVendor.DOUBAO3 -> Doubao3Voices.FEMALE
-                else -> Voices.FEMALE
-            }
-            val maleVoices = when (provider) {
-                dev.lily.app.settings.VoiceVendor.DOUBAO -> Voices.DOUBAO_MALE
-                dev.lily.app.settings.VoiceVendor.DOUBAO3 -> Doubao3Voices.MALE
-                else -> Voices.MALE
-            }
+            val (femaleVoices, maleVoices) = Voices.forVendor(provider)
             // 克隆音色只给能用它的那家引擎看：硅基的 speech: uri 在豆包里合成不了，
             // 火山 3.0 的 speaker_id 在 2.0 里也用不了。混在一起只会让人选了个坏音色。
             val cloneVoices = clones
