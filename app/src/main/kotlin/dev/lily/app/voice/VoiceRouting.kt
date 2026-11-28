@@ -13,8 +13,9 @@ object VoiceRouting {
     /**
      * [voice] 能否直接交给 [baseUrl] 对应的实时通话通道。空值表示沿用通道默认音色。
      *
-     * 豆包 3.0 的 S2S 音色与豆包 TTS 2.0 是同一套 `*_uranus_bigtts` id，所以人设里选的音色
-     * 可以直接用于全双工；克隆音色（`speech:` 前缀）只有 SiliconFlow 认。
+     * 豆包 S2S 的音色与豆包 TTS 2.0 是同一套 `*_uranus_bigtts` id，所以人设里选的音色
+     * 可以直接用于全双工；克隆音色（`speech:` 前缀）只有 SiliconFlow 认；
+     * 豆包 TTS 3.0 的音色（`*_v3_uranus_bigtts`）是第三套体系，全双工同样不认。
      */
     fun realtimeSupports(baseUrl: String, voice: String): Boolean {
         val id = voice.trim()
@@ -22,6 +23,9 @@ object VoiceRouting {
         val url = baseUrl.trim().lowercase()
         return when {
             isClone(id) -> "siliconflow" in url
+            // 豆包 TTS 3.0 的音色是另一套体系（`multi_xxx_v3_uranus_bigtts`），
+            // 实时通道不认——虽然它同样以 `_uranus_bigtts` 结尾，得先排掉。
+            "_v3_uranus_bigtts" in id -> false
             "openspeech" in url -> id.endsWith("_uranus_bigtts") || id.startsWith("ICL_uranus_")
             else -> true
         }

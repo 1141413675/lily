@@ -267,7 +267,11 @@ fun PersonaScreen(
                 dev.lily.app.settings.VoiceVendor.DOUBAO3 -> Doubao3Voices.MALE
                 else -> Voices.MALE
             }
-            val cloneVoices = clones.map { PickerVoice(it.uri, it.name, null) }
+            // 克隆音色只给能用它的那家引擎看：硅基的 speech: uri 在豆包里合成不了，
+            // 火山 3.0 的 speaker_id 在 2.0 里也用不了。混在一起只会让人选了个坏音色。
+            val cloneVoices = clones
+                .filter { it.vendor == provider }
+                .map { PickerVoice(it.uri, it.name, null) }
             val currentName = Voices.of(current)?.label?.substringBeforeLast(" ")
                 ?: cloneVoices.firstOrNull { it.id == current }?.name
                 ?: Voices.label(current)

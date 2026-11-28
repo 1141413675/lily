@@ -30,6 +30,15 @@ class VoiceRoutingTest {
         assertTrue(VoiceRouting.realtimeSupports(ark, ""))
     }
 
+    @Test fun doubaoTts3VoicesAreNotAcceptedByTheRealtimeChannel() {
+        val ark = VoiceSettings.DEFAULT_REALTIME_BASE_URL
+        // 3.0 的音色是第三套体系：它同样以 _uranus_bigtts 结尾，容易被误判成可用。
+        assertFalse(VoiceRouting.realtimeSupports(ark, "multi_female_tuanzi_v3_uranus_bigtts"))
+        assertFalse(VoiceRouting.realtimeSupports(ark, "multi_male_m191_v3_uranus_bigtts"))
+        // 火山 3.0 复刻出来的自定义音色同样不认。
+        assertFalse(VoiceRouting.realtimeSupports(ark, "LilyVoice1a2b3c4d"))
+    }
+
     @Test fun unknownChannelsAcceptProviderVoices() {
         assertTrue(VoiceRouting.realtimeSupports("https://example.com/v1", "FunAudioLLM/CosyVoice2-0.5B:alex"))
     }
