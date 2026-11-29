@@ -294,7 +294,9 @@ fun LilySwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?) {
             checkedTrackColor = MaterialTheme.colorScheme.primary,
             uncheckedThumbColor = palette.ink2,
             uncheckedTrackColor = palette.surface2,
-            uncheckedBorderColor = palette.ink3.copy(alpha = 0.65f),
+            // §2：line2 的用途就是「未选中描边」。叠 alpha 后边界几乎看不见，
+            // 外部标尺一致要求边界用实色发丝线。
+            uncheckedBorderColor = palette.line2,
         ),
     )
 }

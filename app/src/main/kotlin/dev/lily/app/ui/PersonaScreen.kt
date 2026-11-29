@@ -166,7 +166,7 @@ fun PersonaScreen(
                 colors = CardDefaults.cardColors(containerColor = palette.accentSoft),
             ) {
                 Column(Modifier.padding(Space.lg)) {
-                    Text(stringResource(R.string.persona_voice_migrated), style = MaterialTheme.typography.bodySmall)
+                    Text(stringResource(R.string.persona_voice_migrated), style = MaterialTheme.typography.bodyMedium)
                     TextButton(onClick = { graph.settings.clearVoiceNotice() }) {
                         Text(stringResource(R.string.persona_voice_migrated_ok))
                     }
@@ -186,7 +186,7 @@ fun PersonaScreen(
             }
             Text(
                 stringResource(R.string.settings_emoji_hint),
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -201,7 +201,7 @@ fun PersonaScreen(
             if (isPrimary) {
                 Text(
                     "新动态会参考这些生活设定，时间按手机时区计算。",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -233,7 +233,7 @@ fun PersonaScreen(
             if (currentGender != null && persona.gender != Gender.UNSPECIFIED && currentGender != persona.gender) {
                 Text(
                     stringResource(R.string.persona_voice_group_changed, currentGender.label),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.error,
                 )
                 TextButton(
@@ -253,7 +253,7 @@ fun PersonaScreen(
             ) {
                 Text(
                     "克隆音色用于朗读、语音消息与免提通话；实时通话仍用 TA 自己的音色。",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -310,7 +310,7 @@ fun PersonaScreen(
                     Text("语速", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                     Text(
                         String.format(java.util.Locale.ROOT, "%.1f×", speed),
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -329,9 +329,9 @@ fun PersonaScreen(
                     },
                 )
                 Row(Modifier.fillMaxWidth()) {
-                    Text("0.8×", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("0.8×", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.weight(1f))
-                    Text("1.2×", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("1.2×", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             if (onOpenVoiceClone != null) {
@@ -341,17 +341,17 @@ fun PersonaScreen(
             }
             Text(
                 stringResource(R.string.persona_voice_hint),
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            hint?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+            hint?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
         }
 
         if (onOpenRelation != null) {
             PersonaCard("关系档案") {
                 Text(
                     "共同经历、未完成的话题、习惯打卡与边界，都在关系档案里。",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 TextButton(onClick = onOpenRelation, modifier = Modifier.tapTarget()) { Text("打开关系档案") }
@@ -406,17 +406,13 @@ fun PersonaScreen(
 @Composable
 private fun PersonaCard(title: String, content: @Composable () -> Unit) {
     val palette = LocalLilyPalette.current
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(Radius.lg),
-        color = palette.surface,
-        border = BorderStroke(1.dp, palette.line2),
-    ) {
+    // §5：卡片走 LilyCard（surfaceLow 底 + Radius.lg + 不描边 + 暗色内高光）。
+    LilyCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             Modifier.fillMaxWidth().padding(Space.xl),
             verticalArrangement = Arrangement.spacedBy(Space.sm),
         ) {
-            Text(title, style = MaterialTheme.typography.titleSmall, color = palette.ink)
+            Text(title, style = MaterialTheme.typography.headlineMedium, color = palette.ink)
             content()
         }
     }

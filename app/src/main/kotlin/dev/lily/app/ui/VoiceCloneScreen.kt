@@ -255,10 +255,10 @@ internal fun VoiceCloneScreen(
     SettingsSubpage("声音克隆", onBack) {
         BackHandler(enabled = step == CloneStep.RECORDING) { discardSample() }
         Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-            Text("声音", style = MaterialTheme.typography.titleSmall, color = palette.ink)
+            Text("声音", style = MaterialTheme.typography.headlineMedium, color = palette.ink)
             Text(
                 "一男一女两个默认音色；克隆样本只用来生成音色，生成后本机不留副本。",
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = palette.ink2,
             )
         }
@@ -269,10 +269,10 @@ internal fun VoiceCloneScreen(
         ) {
             Column(Modifier.fillMaxWidth().padding(Space.xl), verticalArrangement = Arrangement.spacedBy(Space.sm)) {
                 Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-                    Text("音色列表", style = MaterialTheme.typography.titleSmall)
+                    Text("音色列表", style = MaterialTheme.typography.headlineMedium)
                     Text(
                         "朗读与通话共用",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = palette.ink2,
                     )
                 }
@@ -299,7 +299,7 @@ internal fun VoiceCloneScreen(
                 }
                 Text(
                     "「设为默认」会同时替换朗读音色；仍然只有一个声音。",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -314,14 +314,14 @@ internal fun VoiceCloneScreen(
         ) {
             Column(Modifier.fillMaxWidth().padding(Space.xl), verticalArrangement = Arrangement.spacedBy(Space.md)) {
                 Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-                    Text("克隆新音色", style = MaterialTheme.typography.titleSmall)
+                    Text("克隆新音色", style = MaterialTheme.typography.headlineMedium)
                     Text(
                         if (cloneVendor == dev.lily.app.settings.VoiceVendor.DOUBAO3) {
                             "10–60 秒 · 火山方舟 3.0 训练出的音色只有 3.0 的引擎能用"
                         } else {
                             "8–30 秒 · 8–10 秒效果最好"
                         },
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = palette.ink2,
                     )
                 }
@@ -391,11 +391,11 @@ internal fun VoiceCloneScreen(
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         advice?.let {
-                            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
                         }
                         Text(
                             "克隆只应该有你一个人的声音；多人说话或背景人声会被一起学进去。",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -411,7 +411,7 @@ internal fun VoiceCloneScreen(
                     CloneStep.NAMING -> {
                         Text(
                             "给这个声音起个名字；生成后样本从本机删除。",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         LilyTextField(
@@ -425,12 +425,12 @@ internal fun VoiceCloneScreen(
                             Checkbox(checked = consent, onCheckedChange = { consent = it })
                             Text(
                                 "这段样本是我本人的声音；不用于仿冒他人或公众人物。",
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodyMedium,
                             )
                         }
                         Text(
                             "样本只用于生成音色；生成后本机不留副本。删除克隆音色时会同时删除云端音色与本机记录。",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         val ready = if (cloneVendor == dev.lily.app.settings.VoiceVendor.DOUBAO3) {
@@ -441,11 +441,11 @@ internal fun VoiceCloneScreen(
                         if (!ready) {
                             Text(
                                 if (cloneVendor == dev.lily.app.settings.VoiceVendor.DOUBAO3) {
-                                    "还没有填豆包 3.0 的 API Key；去「模型与接口 → 语音」里填上才能训练音色。"
+                                    "还没有填豆包 3.0 的密钥；去「模型与接口 → 语音」里填上才能训练音色。"
                                 } else {
-                                    "还没有配置语音朗读（Base URL / 模型 / Key），生成通道先接好，配好 Key 才能用。"
+                                    "还没有配置语音朗读（接口地址 / 模型 / 密钥），生成通道先接好，配好密钥才能用。"
                                 },
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.error,
                             )
                         }
@@ -519,7 +519,7 @@ internal fun VoiceCloneScreen(
                         )
                         Text(
                             "可以在上面的列表里设为默认；朗读与通话仍然共用一个声音。",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -537,19 +537,19 @@ internal fun VoiceCloneScreen(
                         }
                     }
                 }
-                error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-                notice?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+                error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+                notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary) }
             }
         }
 
         Text(
             "样本仅用于生成音色 · 删除克隆会一起删云端音色与本机记录",
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
             "朗读与语音消息是合成语音，不是真人录音。禁止仿冒他人或公众人物。",
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -636,7 +636,7 @@ private fun StepChips(step: CloneStep) {
             val done = order.indexOf(active) > i
             Text(
                 "${i + 1} ${s.label}",
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = when {
                     on -> MaterialTheme.colorScheme.onPrimaryContainer
                     done -> MaterialTheme.colorScheme.primary
@@ -662,7 +662,7 @@ private fun SamplePrompt() {
         )
         Text(
             "用平时的语速读一遍；环境安静一点，8–30 秒都可以，8–10 秒效果最好。",
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -684,7 +684,7 @@ private fun VoiceRow(
     ) {
         Column(Modifier.weight(1f)) {
             Text(name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-            Text(desc, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(desc, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (current) {
             Text(
@@ -768,24 +768,25 @@ private fun VoiceDesignCard(graph: AppGraph, settings: AppSettings) {
         ) {
         Column(Modifier.fillMaxWidth().padding(Space.xl), verticalArrangement = Arrangement.spacedBy(Space.md)) {
             Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-                Text("设计音色", style = MaterialTheme.typography.titleSmall)
+                Text("设计音色", style = MaterialTheme.typography.headlineMedium)
                 Text(
                     "不用录音：写一句描述，或用一张角色图，火山给你造一个声音。",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = palette.ink2,
                 )
             }
             if (volcano.apiKey.isBlank()) {
                 Text(
-                    "还没有填豆包 3.0 的 API Key；去「模型与接口 → 语音」里选「豆包 3.0」并填上 Key。",
-                    style = MaterialTheme.typography.bodySmall,
+                    "还没有填豆包 3.0 的密钥；去「模型与接口 → 语音」里选「豆包 3.0」并填上密钥。",
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.error,
                 )
             }
             LilyTextField(
                 value = speakerId,
                 onValueChange = { speakerId = it },
-                label = { Text("预付费音色 ID（S_ 开头）") },
+                // §6 / §13：原始 id 是工程术语，用户不需要看。
+                label = { Text("预付费音色编号") },
                 placeholder = { Text("S_xxxxx") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
@@ -861,14 +862,14 @@ private fun VoiceDesignCard(graph: AppGraph, settings: AppSettings) {
             if (message != null) {
                 Text(
                     message!!,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             if (created != null) {
                 Text(
                     "已保存「${created?.name.orEmpty()}」；可以在上面的列表里设为默认。",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

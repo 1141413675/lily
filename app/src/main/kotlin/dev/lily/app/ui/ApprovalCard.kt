@@ -40,7 +40,7 @@ internal fun ApprovalCard(pending: PendingApproval, session: AgentSession) {
     Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.large,
         modifier = Modifier.fillMaxWidth().padding(Space.lg).semantics { liveRegion = LiveRegionMode.Assertive }) {
         Column(Modifier.padding(Space.xl), verticalArrangement = Arrangement.spacedBy(Space.md)) {
-            Text("要我继续吗？", style = MaterialTheme.typography.titleSmall)
+            Text("要我继续吗？", style = MaterialTheme.typography.headlineMedium)
             Text(pending.request.prompt, style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.heightIn(max = 110.dp).verticalScroll(rememberScrollState()))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.md)) {
@@ -54,7 +54,7 @@ internal fun ApprovalCard(pending: PendingApproval, session: AgentSession) {
                 }
             } else {
                 TextButton(onClick = { more = true }, enabled = !responding, contentPadding = PaddingValues(0.dp)) {
-                    Text("更多选择", style = MaterialTheme.typography.labelSmall)
+                    Text("更多选择", style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }

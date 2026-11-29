@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 
 /**
  * 卡片：`surfaceLow` 底 + `Radius.lg` + **不描边**，靠明度差与阴影浮起来。
@@ -39,31 +40,29 @@ internal fun LilyCard(
             .then(
                 if (palette.isDark) {
                     Modifier
-                        .shadow(
-                            elevation = 6.dp,
-                            shape = shape,
-                            ambientColor = Color.Transparent,
-                            spotColor = Color.Black.copy(alpha = 0.5f),
-                        )
-                        // 1dp 白 6% 的内高光：暗色里唯一能看出边界的办法。
+                        // §2：暗色不用阴影立边界（明度差分不出边界，阴影也看不见）。
+                        // 1dp 白 6% 的**顶部**内高光是暗色唯一有效的边界手段。
                         .drawBehind {
-                            val radius = Radius.lg.toPx()
-                            val path = Path().apply {
-                                addRoundRect(
-                                    RoundRect(
-                                        left = 0.5f,
-                                        top = 0.5f,
-                                        right = size.width - 0.5f,
-                                        bottom = size.height - 0.5f,
-                                        cornerRadius = CornerRadius(radius, radius),
-                                    ),
+                            // 只画顶部一条：规范说的是「顶部内高光」，绕一圈会变成描边。
+                            clipRect(top = 0f, bottom = 2.dp.toPx()) {
+                                val radius = 16.dp.toPx()
+                                val path = Path().apply {
+                                    addRoundRect(
+                                        RoundRect(
+                                            left = 0.5f,
+                                            top = 0.5f,
+                                            right = size.width - 0.5f,
+                                            bottom = size.height - 0.5f,
+                                            cornerRadius = CornerRadius(radius, radius),
+                                        ),
+                                    )
+                                }
+                                drawPath(
+                                    path = path,
+                                    color = Color.White.copy(alpha = Elevation.darkTopHighlight),
+                                    style = Stroke(width = 1f),
                                 )
                             }
-                            drawPath(
-                                path = path,
-                                color = Color.White.copy(alpha = Elevation.darkTopHighlight),
-                                style = Stroke(width = 1f),
-                            )
                         }
                 } else {
                     Modifier.shadow(

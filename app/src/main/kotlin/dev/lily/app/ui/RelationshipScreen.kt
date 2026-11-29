@@ -127,7 +127,7 @@ internal fun RelationshipScreen(conversation: AppGraph.Conversation, onBack: () 
                 )
                 Text(
                     stringResource(R.string.us_subtitle, settings.persona.nameOr(stringResource(R.string.app_name)), settings.persona.pronoun),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = LocalLilyPalette.current.ink2,
                 )
             }
@@ -187,14 +187,14 @@ private fun ProfileCard(relationship: Relationship, vm: RelationshipViewModel) {
                 ) {
                     Text(
                         Relationship.moodLabel(relationship.mood),
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                     )
                 }
                 if (relationship.moodBasis.isNotBlank()) {
                     Text(
                         " · ${relationship.moodBasis}",
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(start = 6.dp),
                     )
@@ -209,7 +209,7 @@ private fun ProfileCard(relationship: Relationship, vm: RelationshipViewModel) {
             } else {
                 Text(
                     stringResource(R.string.relation_next, RelationshipTiers.requirementFor(next)),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -220,7 +220,7 @@ private fun ProfileCard(relationship: Relationship, vm: RelationshipViewModel) {
         if (relationship.tier < RelationshipTiers.NAMES.lastIndex) {
             Text(
                 "走近会让称呼更亲近，${RelationshipTiers.name(next)}之后主动找你的次数也会多一点。",
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -234,7 +234,7 @@ private fun Stat(value: String, label: String, modifier: Modifier = Modifier) {
         Text(value, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
         Text(
             label,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium,
             color = LocalLilyPalette.current.ink2,
             textAlign = TextAlign.Center,
         )
@@ -248,7 +248,7 @@ private fun SharedCard(relationship: Relationship, vm: RelationshipViewModel) {
     SectionCard(stringResource(R.string.relation_shared)) {
         Text(
             stringResource(R.string.relation_shared_hint),
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         AddRow(draft, { draft = it }, stringResource(R.string.relation_shared_hint)) {
@@ -296,7 +296,7 @@ private fun TopicCard(relationship: Relationship, vm: RelationshipViewModel) {
                         }
                     }
                     if (meta.isNotEmpty()) {
-                        Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(meta, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 IconButton(onClick = { pending = topic }) {
@@ -337,7 +337,7 @@ private fun HabitRow(habit: Habit, vm: RelationshipViewModel) {
             Text(habit.name, style = MaterialTheme.typography.bodyMedium)
             Text(
                 habit.lastDoneOn ?: stringResource(R.string.relation_never_done),
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -365,7 +365,7 @@ private fun ProactiveCard(config: RelationSettings, vm: RelationshipViewModel, s
     SectionCard(stringResource(R.string.relation_proactive)) {
         Text(
             stringResource(R.string.relation_proactive_hint),
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -415,11 +415,11 @@ private fun ProactiveCard(config: RelationSettings, vm: RelationshipViewModel, s
         }
         Text(
             stringResource(R.string.relation_quiet_hint),
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (!form.valid) {
-            Text(stringResource(R.string.relation_invalid), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.relation_invalid), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedButton(enabled = parsed != null, onClick = {
@@ -434,11 +434,11 @@ private fun ProactiveCard(config: RelationSettings, vm: RelationshipViewModel, s
             }, modifier = Modifier.tapTarget()) { Text(stringResource(R.string.relation_check_now)) }
         }
         if (saveFailed) InlineError("保存失败，请重试。")
-        if (saved) Text(stringResource(R.string.relation_saved), style = MaterialTheme.typography.bodySmall)
+        if (saved) Text(stringResource(R.string.relation_saved), style = MaterialTheme.typography.bodyMedium)
         if (checked) {
             Text(
                 stringResource(R.string.relation_checked),
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -458,7 +458,7 @@ private fun BoundaryCard(relationship: Relationship, config: RelationSettings, v
         )
         Text(
             stringResource(R.string.relation_overreach),
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
@@ -486,20 +486,23 @@ private fun BoundaryCard(relationship: Relationship, config: RelationSettings, v
 
 @Composable
 private fun SectionCard(title: String, emphasized: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
-    val palette = LocalLilyPalette.current
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(Radius.lg),
-        color = if (emphasized) palette.accentSoft else palette.surface,
-        border = BorderStroke(1.dp, palette.line2),
-    ) {
+    // §5：卡片不描边分层。强调态用 accentSoft 底，其余走 LilyCard
+    //（surfaceLow 底 + Radius.lg + 暗色 1dp 内高光）。
+    val body: @Composable () -> Unit = {
         Column(
             Modifier.fillMaxWidth().padding(Space.xl),
             verticalArrangement = Arrangement.spacedBy(Space.sm),
-        ) {
-            Text(title, style = MaterialTheme.typography.titleSmall, color = palette.ink)
-            content()
-        }
+            content = content,
+        )
+    }
+    if (emphasized) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(Radius.lg),
+            color = LocalLilyPalette.current.accentSoft,
+        ) { body() }
+    } else {
+        LilyCard(modifier = Modifier.fillMaxWidth()) { body() }
     }
 }
 
@@ -509,7 +512,7 @@ private fun AddRow(value: String, onChange: (String) -> Unit, hint: String, onAd
         LilyTextField(
             value = value,
             onValueChange = onChange,
-            placeholder = { Text(hint, style = MaterialTheme.typography.bodySmall) },
+            placeholder = { Text(hint, style = MaterialTheme.typography.bodyMedium) },
             singleLine = true,
             modifier = Modifier.weight(1f),
         )

@@ -472,11 +472,9 @@ private fun CallCaptions(state: CallState, name: String) {
     val reply = state.reply?.takeIf { it.isNotBlank() && it != "(语音回复)" && it != "（语音回复）" }
     val heard = state.heard?.takeIf { it.isNotBlank() }
     val showReply = reply != null && (state.phase == CallState.Phase.SPEAKING || heard == null)
-    Surface(
+    // §5：卡片走 LilyCard（不描边分层）。
+    LilyCard(
         modifier = Modifier.fillMaxWidth().padding(horizontal = Space.xl, vertical = Space.sm),
-        color = palette.surface,
-        border = BorderStroke(1.dp, palette.line),
-        shape = RoundedCornerShape(Radius.md),
     ) {
         Column(Modifier.padding(Space.md).semantics { liveRegion = LiveRegionMode.Polite }) {
             Text(if (showReply) name else if (heard != null) "你" else "字幕", style = MaterialTheme.typography.labelMedium)

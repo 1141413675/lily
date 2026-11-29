@@ -83,11 +83,12 @@ internal fun ChatInfoScreen(
             Spacer(Modifier.height(Space.xs))
             Text(
                 "你们之间的对话",
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = palette.ink2,
             )
             TextButton(onClick = onOpenPersona) {
-                Text("查看主页", color = palette.accent, style = MaterialTheme.typography.bodySmall)
+                // §3：可读文字只有 ink / ink2 两级，accent 不承载正文。
+                Text("查看主页", color = palette.ink2, style = MaterialTheme.typography.bodyMedium)
             }
         }
 
@@ -149,7 +150,7 @@ internal fun ChatInfoScreen(
         Spacer(Modifier.height(Space.lg))
         Text(
             "删除之后，${ta}会先进「最近删除」，15 天内还能找回来。过了这 15 天，${ta}的对话、照片、记忆、关系档案和通话记录才会真正清空。",
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium,
             color = palette.ink2,
         )
     }

@@ -225,7 +225,7 @@ internal fun MemoryScreen(
     val indexStatus = if (embedding.active) {
         when {
             indexing -> null
-            progress.unavailable -> "向量服务暂时不可用，仍可用关键词查找"
+            progress.unavailable -> "语义检索暂时不可用，仍可用关键词查找"
             progress.total == 0 -> "有新记忆后会建立语义索引"
             else -> "语义索引 · ${progress.indexed}/${progress.total} 段"
         }
@@ -652,7 +652,8 @@ private fun NoteDetailSheet(
                     Text(
                         stringResource(if (inferred) R.string.memory_source_her else R.string.memory_source_user, pronoun),
                         style = MaterialTheme.typography.labelMedium,
-                        color = palette.accent,
+                        // §3：来源是弱化正文，用 ink2。
+                        color = palette.ink2,
                     )
                     Text(dateLabel(note.updatedAtMillis), style = MaterialTheme.typography.labelMedium, color = palette.ink2)
                 }

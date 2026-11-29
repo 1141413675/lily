@@ -673,7 +673,6 @@ private fun ReactionPill(emoji: String, alignment: Alignment.Horizontal) {
         Surface(
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, LocalLilyPalette.current.line),
             modifier = Modifier.padding(top = 2.dp)
                 .graphicsLayer { scaleX = scale.value; scaleY = scale.value },
         ) {
@@ -704,9 +703,11 @@ private fun VoiceBubble(
     Surface(
         color = if (mine) palette.bubbleUser else palette.bubbleAgent,
         contentColor = if (mine) palette.bubbleUserInk else palette.bubbleAgentInk,
-        // 语音气泡整体更圆：22dp 主圆角，只保留一个 8dp 的尾角。
-        shape = if (mine) RoundedCornerShape(Radius.voiceBubble, Radius.voiceBubble, Radius.voiceTail, Radius.voiceBubble)
-        else RoundedCornerShape(Radius.voiceTail, Radius.voiceBubble, Radius.voiceBubble, Radius.voiceBubble),
+        // §10：两侧用同一样式——主圆角 22dp，只留一个 8dp 尾角，尾角都在下侧、
+        // 落在靠近对方的那一边，靠「气泡靠哪边」区分谁说的。
+        // 之前我的在右下、她的在左上，上下反着，两条根本不是同一种东西。
+        shape = if (mine) RoundedCornerShape(Radius.voiceBubble, Radius.voiceBubble, Radius.voiceBubble, Radius.voiceTail)
+        else RoundedCornerShape(Radius.voiceBubble, Radius.voiceTail, Radius.voiceBubble, Radius.voiceBubble),
         onClick = { if (ready) player.toggle(id, File(path)) },
         modifier = Modifier.width(width),
     ) {
@@ -786,12 +787,8 @@ private fun FeedShareBubble(
     onOpenImage: (String) -> Unit,
 ) {
     val palette = LocalLilyPalette.current
-    Surface(
-        color = palette.surface,
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, palette.line),
-        modifier = Modifier.width(252.dp),
-    ) {
+    // §5：卡片走 LilyCard（不描边分层）。
+    LilyCard(modifier = Modifier.width(252.dp)) {
         Column(Modifier.fillMaxWidth()) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),

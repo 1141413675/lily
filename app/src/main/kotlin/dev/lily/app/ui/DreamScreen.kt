@@ -164,7 +164,8 @@ internal fun DreamScreen(conversation: AppGraph.Conversation, onBack: () -> Unit
                                 stringResource(R.string.dream_night_date, nightDate(latest.date)),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = LocalLilyPalette.current.accent,
+                                // §3：日期是次要文字，用 ink2。
+                                color = LocalLilyPalette.current.ink2,
                                 modifier = Modifier.padding(top = Space.md),
                             )
                             Text(

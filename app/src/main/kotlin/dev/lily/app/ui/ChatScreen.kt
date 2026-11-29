@@ -1088,15 +1088,8 @@ internal fun ChatBackgroundLayer(a: AppearanceSettings) {
             ChatBackdrop.XIAOMAN -> LilyBackdrop()
             ChatBackdrop.GLOW -> GlowBackdrop()
         }
-        // 顶部一层极淡的主色雾，头像与名字更“浮”起来，不压正文。
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    0f to MaterialTheme.colorScheme.primary.copy(alpha = 0.07f),
-                    420f to Color.Transparent,
-                ),
-            ),
-        )
+        // §1：不再无条件叠一层主色渐变雾——大面积渐变是明令禁止的装饰，
+        // 它还会削弱顶栏文字的对比度。背景由用户自己选，界面不再加料。
     }
 }
 

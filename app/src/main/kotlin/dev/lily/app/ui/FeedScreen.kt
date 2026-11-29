@@ -582,10 +582,8 @@ private fun FeedShareSheet(
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Surface(
-                color = palette.surface,
-                shape = RoundedCornerShape(Radius.lg),
-                border = BorderStroke(1.dp, palette.line),
+            // §5：卡片走 LilyCard（不描边分层）。
+            LilyCard(
                 modifier = Modifier.fillMaxWidth().padding(top = Space.lg),
             ) {
                 Column(Modifier.fillMaxWidth()) {
