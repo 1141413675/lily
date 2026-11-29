@@ -7,6 +7,7 @@ import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -1008,6 +1009,7 @@ internal fun VoiceTestButton(config: SettingsForm.VoiceForm, enabled: Boolean = 
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     TextButton(
+        modifier = Modifier.tapTarget(),
         enabled = !testing && enabled,
         onClick = {
             testing = true
@@ -1028,12 +1030,14 @@ internal fun VoiceTestButton(config: SettingsForm.VoiceForm, enabled: Boolean = 
             }
         },
     ) {
-        Text(
-            if (testing) stringResource(R.string.models_unified_voice_testing)
-            else stringResource(R.string.models_unified_voice_test),
-        )
+        if (testing) {
+            // §8：状态用动效，不用句子。读屏仍靠 contentDescription 说明。
+            PulsingDots(description = stringResource(R.string.models_unified_voice_testing))
+        } else {
+            Text(stringResource(R.string.models_unified_voice_test))
+        }
     }
-    result?.let { SettingsNote(it) }
+    result?.let { VoiceTestResult(it) }
 }
 
 /**
@@ -1049,13 +1053,38 @@ internal fun VolcCapabilityCheck(
     onCheck: () -> Unit,
 ) {
     TextButton(
+        modifier = Modifier.tapTarget(),
         enabled = !checking && voiceKey.isNotBlank(),
         onClick = onCheck,
     ) {
-        Text(
-            if (checking) stringResource(R.string.models_unified_voice_testing)
-            else stringResource(R.string.models_unified_capability_check),
-        )
+        if (checking) {
+            PulsingDots(description = stringResource(R.string.models_unified_voice_testing))
+        } else {
+            Text(stringResource(R.string.models_unified_capability_check))
+        }
+    }
+}
+
+/** 测试结果：失败要看得见，别和成功一样都是灰字。 */
+@Composable
+private fun VoiceTestResult(text: String) {
+    val palette = LocalLilyPalette.current
+    val failed = text.contains("失败") || text.contains("错误") || text.contains("异常")
+    if (failed) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .background(palette.errorContainer, RoundedCornerShape(Radius.sm))
+                .padding(horizontal = Space.md, vertical = Space.sm),
+        ) {
+            Text(
+                text,
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.onErrorContainer,
+            )
+        }
+    } else {
+        SettingsNote(text)
     }
 }
 
@@ -1078,6 +1107,7 @@ internal fun AsrTestButton(asr: SettingsForm.AsrForm, enabled: Boolean = true) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     TextButton(
+        modifier = Modifier.tapTarget(),
         enabled = !testing && enabled,
         onClick = {
             testing = true
@@ -1106,12 +1136,13 @@ internal fun AsrTestButton(asr: SettingsForm.AsrForm, enabled: Boolean = true) {
             }
         },
     ) {
-        Text(
-            if (testing) stringResource(R.string.models_unified_voice_testing)
-            else stringResource(R.string.models_unified_asr_test),
-        )
+        if (testing) {
+            PulsingDots(description = stringResource(R.string.models_unified_voice_testing))
+        } else {
+            Text(stringResource(R.string.models_unified_asr_test))
+        }
     }
-    result?.let { SettingsNote(it) }
+    result?.let { VoiceTestResult(it) }
 }
 
 /** 最近一次通话录下的用户语音（u-*.wav）；没有就返回 null。 */

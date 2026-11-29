@@ -168,6 +168,9 @@
     <string name="models_unified_voice_test">测试语音</string>
     <string name="models_unified_asr_test">测试识别</string>
     <string name="models_unified_capability_check">体检</string>
+    <string name="models_model_sheet_title">选模型</string>
+    <string name="models_model_search_hint">搜模型名</string>
+    <string name="models_model_sheet_empty">没有匹配的模型</string>
     <string name="settings_more_info">更多信息</string>
     <string name="models_unified_voice_testing">测试中…</string>
     <string name="models_unified_voice_test_ok">语音正常，收到 %1$d 字节音频。</string>
@@ -197,7 +200,7 @@
     <string name="models_ark_account_hint">想看官方实时价格与官方账单口径的用量，需要再填一份火山引擎的访问密钥。模型调用仍然用上面的密钥，两者是两套凭证。主账号的访问密钥权限很大，建议开一个只有这些权限的子账号。</string>
     <string name="models_ark_account_expand">想看官方实时价格？填火山引擎账号凭证（可选）</string>
     <string name="models_ark_account_collapse">收起官方凭证</string>
-    <string name="models_ark_access_key_id">访问密钥 ID</string>
+    <string name="models_ark_access_key_id">访问密钥</string>
     <string name="models_ark_secret_access_key">访问密钥</string>
     <string name="models_ark_refresh_price">刷新官方价格</string>
     <string name="models_ark_refreshing">正在拉取…</string>

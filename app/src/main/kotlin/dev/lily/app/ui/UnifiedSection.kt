@@ -201,6 +201,11 @@ internal fun UnifiedSection(
 ) {
     var vendorMenu by remember { mutableStateOf(false) }
     var showKey by remember { mutableStateOf(false) }
+    // 模型选择走底部抽屉（DESIGN.md §7）：模型有二十来个，
+    // 下拉菜单既长又难找，还会被窗口高度裁掉一半。
+    var picking by remember { mutableStateOf<dev.lily.app.settings.ModelPurpose?>(null) }
+    var pickingVoice by remember { mutableStateOf(false) }
+    var pickingAsr by remember { mutableStateOf(false) }
     var capabilityChecking by remember { mutableStateOf(false) }
     var capabilityResults by remember { mutableStateOf<List<dev.lily.app.voice.VolcCapability.Result>?>(null) }
     val provider = form.toSettings()
@@ -372,6 +377,7 @@ internal fun UnifiedSection(
         vendor = form.vendor,
         purpose = dev.lily.app.settings.ModelPurpose.CHAT,
         onChange = { onChange(form.copy(chatModel = it)) },
+        onPick = { picking = dev.lily.app.settings.ModelPurpose.CHAT },
     )
     UnifiedModelField(
         label = stringResource(R.string.models_ark_model_operator),
@@ -380,8 +386,70 @@ internal fun UnifiedSection(
         vendor = form.vendor,
         purpose = dev.lily.app.settings.ModelPurpose.OPERATOR,
         onChange = { onChange(form.copy(operatorModel = it)) },
+        onPick = { picking = dev.lily.app.settings.ModelPurpose.OPERATOR },
     )
     // 发图：只有服务方真有这个接口才在这里挑。
+    // 识别版本抽屉：1.0 / 2.0 两套资源，分别开通。
+    if (pickingAsr) {
+        VoiceVersionSheet(
+            current = form.asrModel,
+            choices = dev.lily.app.settings.VoiceVendor.DOUBAO.asrModels,
+            labelOf = { voiceModelLabel(it) },
+            onPick = { onChange(form.copy(asrModel = it)) },
+            onDismiss = { pickingAsr = false },
+        )
+    }
+
+    // 朗读版本抽屉：2.0 / 3.0 两代，音色体系不同，切换时自动换音色。
+    if (pickingVoice) {
+        val choices = listOf(
+            dev.lily.app.settings.VoiceVendor.DOUBAO.displayName,
+            dev.lily.app.settings.VoiceVendor.DOUBAO3.displayName,
+        )
+        VoiceVersionSheet(
+            current = form.ttsVendor.displayName,
+            choices = choices,
+            labelOf = { it },
+            onPick = { picked ->
+                val vendor = dev.lily.app.settings.VoiceVendor.entries
+                    .firstOrNull { it.displayName == picked } ?: form.ttsVendor
+                onChange(form.copy(ttsVendor = vendor, ttsModel = vendor.ttsModels.firstOrNull().orEmpty()))
+            },
+            onDismiss = { pickingVoice = false },
+        )
+    }
+
+    // 模型选择抽屉：按用途列出对应候选，带搜索框。
+    picking?.let { purpose ->
+        val models = remember(purpose, form.vendor) {
+            if (form.vendor == ModelVendor.ARK) {
+                ArkCatalog.modelsFor(purpose)
+            } else {
+                form.vendor.modelsFor(purpose).mapNotNull { ArkCatalog.byId(it) }
+            }
+        }
+        val current = when (purpose) {
+            dev.lily.app.settings.ModelPurpose.CHAT -> form.chatModel
+            dev.lily.app.settings.ModelPurpose.OPERATOR -> form.operatorModel
+            dev.lily.app.settings.ModelPurpose.IMAGE -> form.imageModel
+            else -> ""
+        }
+        ModelPickerSheet(
+            purpose = purpose,
+            current = current,
+            models = models,
+            onPick = { id ->
+                when (purpose) {
+                    dev.lily.app.settings.ModelPurpose.CHAT -> onChange(form.copy(chatModel = id))
+                    dev.lily.app.settings.ModelPurpose.OPERATOR -> onChange(form.copy(operatorModel = id))
+                    dev.lily.app.settings.ModelPurpose.IMAGE -> onChange(form.copy(imageModel = id))
+                    else -> Unit
+                }
+            },
+            onDismiss = { picking = null },
+        )
+    }
+
     if (provider.supportsImage) {
         UnifiedModelField(
             label = stringResource(R.string.models_ark_model_image),
@@ -412,6 +480,7 @@ internal fun UnifiedSection(
                     .firstOrNull { it.displayName == picked } ?: form.ttsVendor
                 onChange(form.copy(ttsVendor = vendor, ttsModel = vendor.ttsModels.firstOrNull().orEmpty()))
             },
+            onPick = { pickingVoice = true },
         )
         UnifiedVoiceModelField(
             label = stringResource(R.string.models_ark_model_asr),
@@ -419,6 +488,7 @@ internal fun UnifiedSection(
             hint = stringResource(R.string.models_purpose_asr),
             choices = dev.lily.app.settings.VoiceVendor.DOUBAO.asrModels,
             onChange = { onChange(form.copy(asrModel = it)) },
+            onPick = { pickingAsr = true },
         )
     }
 
@@ -548,15 +618,14 @@ private fun UnifiedVoiceModelField(
     hint: String = "",
     choices: List<String>,
     onChange: (String) -> Unit,
+    onPick: () -> Unit = {},
 ) {
     CompactPickerRow(
         label = label,
         value = voiceModelLabel(value),
         hint = hint,
-        choices = choices,
-        onChoiceLabel = { voiceModelLabel(it) },
-        choiceDetail = { it },
-        onChange = onChange,
+        hasChoices = choices.isNotEmpty(),
+        onClick = onPick,
     )
 }
 
@@ -592,6 +661,7 @@ private fun UnifiedModelField(
     purpose: dev.lily.app.settings.ModelPurpose,
     hint: String = "",
     onChange: (String) -> Unit,
+    onPick: () -> Unit = {},
 ) {
     val context = LocalContext.current
     // 候选按用途分流：聊天列聊天的，发图列生图的，操作只列能看图的。
@@ -611,20 +681,8 @@ private fun UnifiedModelField(
         value = selected?.displayName ?: value,
         price = selected?.priceShortText.orEmpty(),
         hint = hint,
-        choices = choices,
-        onChoiceLabel = { id -> ArkCatalog.byId(id)?.displayName ?: id },
-        choiceDetail = { id ->
-            val m = ArkCatalog.byId(id) ?: return@CompactPickerRow ""
-            buildString {
-                append(m.id)
-                if (m.priceText.isNotBlank()) append(" · ").append(m.priceText)
-                // 这一项能不能干这个用途，说清楚，别让用户自己猜。
-                if (purpose == dev.lily.app.settings.ModelPurpose.OPERATOR && !m.vision) {
-                    append(" · ").append(context.getString(R.string.models_ark_text_only))
-                }
-            }
-        },
-        onChange = onChange,
+        hasChoices = choices.isNotEmpty(),
+        onClick = onPick,
     )
     // 操作模型必须能看图，否则它看不清屏幕，操作会一直失败。
     if (needsVision) {
