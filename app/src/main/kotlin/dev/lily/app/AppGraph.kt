@@ -121,8 +121,41 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
      *
      * 存在本机。她每次说完话都会收一条进候选池，
      * 下个会话挑几条当示范——这是让语气变稳最省事的一招。
+     *
+     * **每个角色一份**：小安的示范里混进 Momo 的口气，她的语气就会跑偏。
+     * 所以池子按角色分开存（`<files>/agents/<id>/style-samples.json`），
+     * 删掉一个角色，他的示例也跟着一起没。
      */
-    val styleSamples by lazy { dev.lily.app.style.StyleSampleStore(File(app.filesDir, "style-samples.json")) }
+    private val styleSampleStores = java.util.concurrent.ConcurrentHashMap<String, dev.lily.app.style.StyleSampleStore>()
+
+    /**
+     * 这个角色的少样本池。同一个 id 永远是同一个实例——
+     * 页面上看到的和说话时收集的得是同一份数据。
+     */
+    internal fun styleSamplesFor(agentId: String): dev.lily.app.style.StyleSampleStore =
+        styleSampleStores.computeIfAbsent(agentId) { id ->
+            if (id == AgentDirectory.PRIMARY_ID) migrateLegacyStyleSamples()
+            dev.lily.app.style.StyleSampleStore(File(app.filesDir, "agents/$id/style-samples.json"))
+        }
+
+    /**
+     * 老版本把所有角色的示例混在一个文件里（`<files>/style-samples.json`）。
+     *
+     * 那份数据没法再拆回各人身上，就整体交给默认角色——
+     * 至少不丢，也不至于让别的角色学到不属于她的口气。
+     */
+    private fun migrateLegacyStyleSamples() {
+        val legacy = File(app.filesDir, "style-samples.json")
+        if (!legacy.isFile) return
+        val target = File(app.filesDir, "agents/${AgentDirectory.PRIMARY_ID}/style-samples.json")
+        if (!target.isFile) {
+            target.parentFile?.mkdirs()
+            if (!legacy.renameTo(target)) {
+                // 挪不动就抄一份，原件留着不动，不冒险丢数据。
+                runCatching { target.writeText(legacy.readText()) }
+            }
+        }
+    }
 
     /** 手机上的日程：系统日历。 */
     val calendar by lazy { dev.lily.app.device.SystemCalendarSource(app) }
@@ -490,7 +523,7 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
         if (!current.configured) return null
         val key = current.copy(memoryEmbedding = MemoryEmbeddingSettings()) to mcpSettings.current
         cachedAgent?.let { (k, agent) -> if (k == key) return agent }
-        val agent = newAgent(current, session, checkNotNull(conversation(AgentDirectory.PRIMARY_ID)).memorySearch, relationship, sentinel, mcpFor(key.second), primary = true)
+        val agent = newAgent(current, session, checkNotNull(conversation(AgentDirectory.PRIMARY_ID)).memorySearch, relationship, sentinel, mcpFor(key.second), AgentDirectory.PRIMARY_ID, primary = true)
         cachedAgent = key to agent
         return agent
     }
@@ -502,8 +535,12 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
         relationship: RelationshipStore,
         sentinel: PolicySentinel,
         tools: McpToolProvider?,
+        agentId: String,
         primary: Boolean,
-    ): Agent = LilyAgent(
+    ): Agent {
+        // 少样本池是这个角色自己的：她的示范里只有她说过的话。
+        val samples = styleSamplesFor(agentId)
+        return LilyAgent(
             chat = llm.create(
                 current.chat.toModelConfig(ModelRole.CHAT).copy(
                     // 按人设长度收紧硬上限：偏短句 350、偏细腻 700；正常回复远低于上限，只挡超长输出。
@@ -564,9 +601,9 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
                 if (it.isEmpty()) "没搜到「$query」"
                 else "搜到这些：\n${dev.lily.device.SongPicker.describeWithLinks(it)}"
             } },            // 少样本：会话开始时选定一次，之后不变——一变前缀缓存就废，语气也跟着漂。
-            styleSamples = styleSamples.selected(),
-            // 她说完话收一条进候选池，供下个会话用。
-            styleSampleCollector = { user, reply -> styleSamples.collect(user, reply) },
+            styleSamples = samples.selected(),
+            // 她说完话收一条进候选池，供下个会话用——收进她自己的池子。
+            styleSampleCollector = { user, reply -> samples.collect(user, reply) },
             // 她在放什么歌——只有用户提到时才提，别每轮都报歌名。
             nowPlayingContext = {
                 val now = media.nowPlaying()
@@ -577,6 +614,7 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
                 }
             },
         )
+    }
 
     /** 把 agent 的日程查询翻译成一句能直接读的答案。 */
     private suspend fun calendarQueryText(scope: String): String {
@@ -719,6 +757,8 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
         if (id == AgentDirectory.PRIMARY_ID) return purgePrimary()
         if (!agentDirectory.remove(id)) return false
         otherConversations.remove(id)
+        // 她的示例池也跟着走：人没了，语气也不该留着。
+        styleSampleStores.remove(id)
         runCatching { File(app.filesDir, "agents/$id").deleteRecursively() }
         runCatching { File(externalRoot, "agents/$id").deleteRecursively() }
         runCatching { File(app.filesDir, "memory-vectors/$id.bin").delete() }
@@ -737,6 +777,7 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
         runCatching { File(app.filesDir, "agents/${AgentDirectory.PRIMARY_ID}").deleteRecursively() }
         runCatching { File(externalRoot, "agents/${AgentDirectory.PRIMARY_ID}").deleteRecursively() }
         runCatching { File(app.filesDir, "memory-vectors/${AgentDirectory.PRIMARY_ID}.bin").delete() }
+        styleSampleStores.remove(AgentDirectory.PRIMARY_ID)
         runCatching { File(app.filesDir, "photos").deleteRecursively() }
         runCatching { File(app.filesDir, "images").deleteRecursively() }
         runCatching { File(app.filesDir, "calls").deleteRecursively() }
@@ -937,7 +978,7 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
             if (!current.configured) return null
             val key = current.copy(memoryEmbedding = MemoryEmbeddingSettings())
             cached?.let { (previous, agent) -> if (previous == key) return agent }
-            return newAgent(current, session, memorySearch, relationship, sentinel, tools = null, primary = false).also {
+            return newAgent(current, session, memorySearch, relationship, sentinel, tools = null, agentId = id, primary = false).also {
                 cached = key to it
             }
         }

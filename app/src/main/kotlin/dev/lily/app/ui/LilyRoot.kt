@@ -84,6 +84,8 @@ fun LilyRoot(graph: AppGraph) {
     var roleHomeFor by rememberSaveable { mutableStateOf<String?>(null) }
     /** 角色专属聊天背景页：为哪个角色打开。 */
     var agentBackgroundFor by rememberSaveable { mutableStateOf<String?>(null) }
+    /** 角色专属的语气示例页：为哪个角色打开。 */
+    var styleSamplesFor by rememberSaveable { mutableStateOf<String?>(null) }
     var editorId by rememberSaveable { mutableStateOf<String?>(null) }
     var editorPage by rememberSaveable { mutableStateOf(AgentEditorPage.PERSONA) }
     var dreamBackPage by rememberSaveable { mutableStateOf(AgentEditorPage.COMPANIONSHIP) }
@@ -119,6 +121,7 @@ fun LilyRoot(graph: AppGraph) {
         conversationId = null
         editorId = null
         memoryFocus = null
+        styleSamplesFor = null
         tab = next
     }
 
@@ -128,6 +131,7 @@ fun LilyRoot(graph: AppGraph) {
         editorId = null
         memoryFocus = null
         chatInfoOpen = false
+        styleSamplesFor = null
     }
 
     fun openEditor(id: String, page: AgentEditorPage = AgentEditorPage.PERSONA) {
@@ -299,6 +303,15 @@ fun LilyRoot(graph: AppGraph) {
                                         conversationId = agentBackgroundFor!!,
                                         onBack = { agentBackgroundFor = null },
                                     )
+                                } else if (styleSamplesFor != null) {
+                                    // 语气示例按角色分开：这一页只管这一个角色的池子。
+                                    graph.conversation(styleSamplesFor!!)?.let { role ->
+                                        StyleSamplesScreen(
+                                            graph,
+                                            conversation = role,
+                                            onBack = { styleSamplesFor = null },
+                                        )
+                                    }
                                 } else if (chatInfoOpen) {
                                     ChatInfoScreen(
                                         graph,
@@ -315,6 +328,10 @@ fun LilyRoot(graph: AppGraph) {
                                         onOpenAppearance = {
                                             chatInfoOpen = false
                                             agentBackgroundFor = conversation.id
+                                        },
+                                        onOpenStyleSamples = {
+                                            chatInfoOpen = false
+                                            styleSamplesFor = conversation.id
                                         },
                                         onDeleted = {
                                             chatInfoOpen = false

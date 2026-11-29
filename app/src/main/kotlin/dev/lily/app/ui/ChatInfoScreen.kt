@@ -52,6 +52,7 @@ internal fun ChatInfoScreen(
     onOpenPersona: () -> Unit,
     onOpenCompanionship: () -> Unit,
     onOpenAppearance: () -> Unit,
+    onOpenStyleSamples: () -> Unit,
     onDeleted: () -> Unit,
 ) {
     val palette = LocalLilyPalette.current
@@ -138,6 +139,13 @@ internal fun ChatInfoScreen(
                 onClick = onOpenCompanionship,
                 trailing = { ForwardChevron(palette.ink2) },
             )
+            // 语气示例是**每个角色自己**的：她学的示范只来自她自己说过的话。
+            SettingsRow(
+                title = stringResource(R.string.style_samples_entry),
+                description = stringResource(R.string.style_samples_entry_desc, ta),
+                onClick = onOpenStyleSamples,
+                trailing = { ForwardChevron(palette.ink2) },
+            )
         }
 
         Spacer(Modifier.height(Radius.lg * 2))
@@ -217,7 +225,7 @@ internal fun ChatInfoScreen(
 
 /** 行尾的右箭头，与对话列表同一颗。 */
 @Composable
-private fun ForwardChevron(tint: androidx.compose.ui.graphics.Color) {
+internal fun ForwardChevron(tint: androidx.compose.ui.graphics.Color) {
     Icon(
         Icons.AutoMirrored.Outlined.ArrowForwardIos,
         contentDescription = null,

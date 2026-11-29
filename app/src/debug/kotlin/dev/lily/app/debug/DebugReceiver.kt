@@ -128,7 +128,7 @@ class DebugReceiver : BroadcastReceiver() {
                 kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
                     val out = StringBuilder()
                     runCatching {
-                        val store = graph.styleSamples
+                        val store = graph.styleSamplesFor(dev.lily.app.persona.AgentDirectory.PRIMARY_ID)
                         store.collect("在吗", "在的，你说。")
                         store.collect("今天好累", "那先歇会儿，别硬撑。")
                         store.collect("吃了吗", "还没，正想着问你呢。")
