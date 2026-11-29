@@ -90,6 +90,7 @@ internal fun ChatInfoScreen(
                 // §3：可读文字只有 ink / ink2 两级，accent 不承载正文。
                 Text("查看主页", color = palette.ink2, style = MaterialTheme.typography.bodyMedium)
             }
+
         }
 
         HorizontalDivider(color = palette.line)

@@ -80,6 +80,8 @@ fun LilyRoot(graph: AppGraph) {
     var conversationId by rememberSaveable { mutableStateOf<String?>(null) }
     /** 聊天页右上「···」进入的聊天信息页；只对当前打开的对话有效。 */
     var chatInfoOpen by rememberSaveable { mutableStateOf(false) }
+    /** 角色主页：为哪个角色打开。 */
+    var roleHomeFor by rememberSaveable { mutableStateOf<String?>(null) }
     /** 角色专属聊天背景页：为哪个角色打开。 */
     var agentBackgroundFor by rememberSaveable { mutableStateOf<String?>(null) }
     var editorId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -284,7 +286,14 @@ fun LilyRoot(graph: AppGraph) {
                             }
                         } else when (tab) {
                             Tab.CHAT -> if (conversation != null) {
-                                if (agentBackgroundFor != null) {
+                                if (roleHomeFor != null) {
+                                    RoleHomeScreen(
+                                        graph,
+                                        conversationId = roleHomeFor!!,
+                                        onBack = { roleHomeFor = null },
+                                        onOpenChat = { roleHomeFor = null },
+                                    )
+                                } else if (agentBackgroundFor != null) {
                                     AgentBackgroundScreen(
                                         graph,
                                         conversationId = agentBackgroundFor!!,
@@ -297,7 +306,7 @@ fun LilyRoot(graph: AppGraph) {
                                         onBack = { chatInfoOpen = false },
                                         onOpenPersona = {
                                             chatInfoOpen = false
-                                            openEditor(conversation.id)
+                                            roleHomeFor = conversation.id
                                         },
                                         onOpenCompanionship = {
                                             chatInfoOpen = false

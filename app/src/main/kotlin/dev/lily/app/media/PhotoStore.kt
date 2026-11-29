@@ -22,4 +22,22 @@ class PhotoStore(private val dir: File) {
 
     /** 删除一条聊天照片（设置里清空或删除消息时用）。 */
     fun delete(path: String): Boolean = path.isNotBlank() && File(path).delete()
+
+    /**
+     * 这个角色的全部照片，按拍摄时间从新到旧。
+     *
+     * 主页的照片墙用它；文件名带随机段，所以按修改时间排才准。
+     */
+    fun list(): List<String> {
+        if (!dir.isDirectory) return emptyList()
+        return dir.listFiles()
+            ?.filter { it.isFile && it.extension.lowercase() in IMAGE_EXTENSIONS }
+            ?.sortedByDescending { it.lastModified() }
+            ?.map { it.absolutePath }
+            ?: emptyList()
+    }
+
+    private companion object {
+        val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "heic")
+    }
 }
