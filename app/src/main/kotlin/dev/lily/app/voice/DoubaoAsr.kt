@@ -11,6 +11,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import okhttp3.Response as HttpResponse
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -37,7 +38,9 @@ import java.util.zip.GZIPOutputStream
 internal object DoubaoAsr {
 
     const val DEFAULT_BASE_URL = "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async"
-    const val DEFAULT_RESOURCE_ID = "volc.seedasr.sauc.duration"
+    // 默认用「豆包流式语音识别模型 1.0 · 小时版」——这是现在推荐的那代；
+    // 用户若只开通了 2.0，transcribeFile 会自动换过去重试。
+    const val DEFAULT_RESOURCE_ID = "volc.bigasr.sauc.duration"
 
     /** 官方消息类型。 */
     object Msg {
@@ -61,7 +64,8 @@ internal object DoubaoAsr {
     private const val COMPRESSION_GZIP = 1
 
     private const val CONNECT_TIMEOUT_MS = 8_000L
-    private const val FINISH_TIMEOUT_MS = 10_000L
+    // 大模型 ASR 从建连到出字经常要十几秒，10 秒太紧，会把慢响应误报成失败。
+    private const val FINISH_TIMEOUT_MS = 30_000L
 
     /** 合成文件转写时每包 100ms（16k × 2 字节 × 0.1s）。 */
     private const val CHUNK_BYTES = 3_200
@@ -125,7 +129,10 @@ internal object DoubaoAsr {
         last: Boolean = false,
     ): ByteArray {
         val flags = if (last) Flag.NEG_SEQUENCE else Flag.POS_SEQUENCE
-        val seq = if (last) -kotlin.math.max(kotlin.math.abs(sequence), 1) else sequence
+        // 最后一包用负序号，收尾包本身也占一个序号：-(已用最大序号 + 1)。
+        // 直接写 -sequence 会比服务端期望的少 1，服务端会回
+        // `autoAssignedSequence (-N-1) mismatch sequence in request (-N)`。
+        val seq = if (last) -(kotlin.math.abs(sequence) + 1) else sequence
         val header = byteArrayOf(
             ((PROTOCOL_VERSION shl 4) or HEADER_WORDS).toByte(),
             ((Msg.AUDIO_ONLY_REQUEST shl 4) or flags).toByte(),
@@ -191,6 +198,9 @@ internal object DoubaoAsr {
             ?: body?.trim()?.lineSequence()?.firstOrNull()?.take(200)?.ifBlank { null }
         val status = code?.takeIf { it in 100..599 }
         val api = ApiErrors.explain(status, body, "豆包语音识别")
+        // 服务端说「这个资源没授权」：Key 是好的，只是没开通/没关联这项服务。
+        val notGranted = body?.contains("not granted", ignoreCase = true) == true ||
+            detail?.contains("not granted", ignoreCase = true) == true
         return buildString {
             append("语音识别失败")
             if (code != null) {
@@ -204,7 +214,12 @@ internal object DoubaoAsr {
             } else if (api.advice.isNotBlank()) {
                 append('：')
             }
-            if (api.advice.isNotBlank()) append(api.advice)
+            if (notGranted) {
+                append("这把 Key 没有开通语音识别服务的权限。到火山引擎「语音技术控制台」开通语音识别，")
+                append("并确认这把 Key 关联到了该服务；同一把 Key 开通朗读或实时对话，不代表也开通了识别。")
+            } else if (api.advice.isNotBlank()) {
+                append(api.advice)
+            }
         }
     }
 
@@ -231,11 +246,56 @@ internal object DoubaoAsr {
         return Session(config)
     }
 
+    /**
+     * 语音识别的资源 ID 候选。
+     *
+     * 火山把「流式语音识别模型 1.0」和「2.0」做成**分别开通、分别授权**的两套资源：
+     * 用户只开了其中一套，用错的那套就会收到 403 `requested resource not granted`。
+     * 所以按顺序都试一遍，403 是立即返回的，试错几乎不花时间。
+     */
+    private val resourceIdCandidates = listOf(
+        "volc.bigasr.sauc.duration",   // 豆包流式语音识别模型 1.0 · 小时版
+        "volc.seedasr.sauc.duration",   // 豆包流式语音识别模型 2.0 · 小时版
+        "volc.bigasr.sauc.concurrent",  // 豆包流式语音识别模型 1.0 · 并发版
+        "volc.seedasr.sauc.concurrent", // 豆包流式语音识别模型 2.0 · 并发版
+    )
+
     /** 把一段完整录音（wav / 裸 PCM）当成一次流式请求发完，返回最终文本。 */
-    fun transcribeFile(config: VoiceSettings, audio: File): String {
+    suspend fun transcribeFile(config: VoiceSettings, audio: File): String {
         if (!audio.isFile) throw error("语音识别失败：录音文件不存在。")
         val pcm = pcmData(audio.readBytes())
         if (pcm.isEmpty()) throw error("语音识别失败：录音里没有音频数据。")
+        // 先用配置里的那个；被拒了就换其余候选再试。
+        val configured = config.resourceId.trim()
+        val ordered = buildList {
+            if (configured.isNotBlank()) add(configured)
+            addAll(resourceIdCandidates.filter { it != configured })
+        }
+        var lastError: Throwable? = null
+        for (resourceId in ordered) {
+            try {
+                return transcribeOnce(config.copy(resourceId = resourceId), pcm)
+            } catch (e: Exception) {
+                lastError = e
+                // 只有「这个资源没授权」才值得换别的；其它错误（网络、录音坏了）换也没用。
+                if (!isResourceNotGranted(e)) throw e
+            }
+        }
+        // 流式（sauc）整套都没授权：改走录音文件识别（auc）——
+        // 那是另一套资源，用户常常只开通了其中一套。
+        val auc = runCatching { DoubaoAuc.transcribe(config, audio) }
+        auc.getOrNull()?.takeIf { it.isNotBlank() }?.let { return it }
+        throw lastError ?: error("语音识别失败：没有可用的资源 ID。")
+    }
+
+    /** 服务端说这个 resource id 没授权——换一代资源 ID 才有可能通。 */
+    private fun isResourceNotGranted(e: Throwable): Boolean {
+        val text = generateSequence(e) { it.cause }.mapNotNull { it.message }.joinToString(" ")
+        return text.contains("not granted", ignoreCase = true) ||
+            text.contains("resource_id", ignoreCase = true)
+    }
+
+    private fun transcribeOnce(config: VoiceSettings, pcm: ByteArray): String {
         val session = open(config)
         try {
             var offset = 0
@@ -258,7 +318,14 @@ internal object DoubaoAsr {
 
         @Volatile private var socket: WebSocket? = null
         @Volatile private var closed = false
-        private var sequence = 0
+        @Volatile private var opened = false
+        @Volatile private var framesReceived = 0
+        /**
+         * 客户端包序号。**从 1 开始**——序号 1 已经被 full request 占了，
+         * 音频包必须接着 2 走；和 full request 撞号，服务端会回
+         * `autoAssignedSequence (2) mismatch sequence in request (1)`。
+         */
+        private var sequence = 1
         private var failureQueued = false
 
         init {
@@ -309,7 +376,13 @@ internal object DoubaoAsr {
                     }
                 }
                 if (text.isBlank() && !final) {
-                    throw error("语音识别超时：豆包没有在 ${timeoutMs / 1000} 秒内返回结果。")
+                    // 说清楚到底卡在哪一步，别只丢一句「超时」。
+                    val where = when {
+                        !opened -> "连接都没建起来"
+                        framesReceived == 0 -> "连上了但服务端一个包都没回"
+                        else -> "服务端回了 $framesReceived 帧但没有最终结果"
+                    }
+                    throw error("语音识别超时：$where（等了 ${timeoutMs / 1000} 秒）。")
                 }
                 return text
             } finally {
@@ -322,9 +395,13 @@ internal object DoubaoAsr {
             close()
         }
 
+        override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) {
+            opened = true
+        }
+
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
             runCatching { parseFrame(bytes.toByteArray()) }
-                .onSuccess { queue.put(it) }
+                .onSuccess { framesReceived += 1; queue.put(it) }
                 .onFailure { Log.w(TAG, "doubao asr: bad frame ${it.message}") }
         }
 
@@ -334,7 +411,11 @@ internal object DoubaoAsr {
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: HttpResponse?) {
             val body = runCatching { response?.body?.string() }.getOrNull()
-            val detail = body?.takeIf { it.isNotBlank() } ?: "连接已断开：${t.message ?: "网络异常"}"
+            val detail = body?.takeIf { it.isNotBlank() } ?: when {
+                t is java.net.UnknownHostException ->
+                    "连不上火山语音的服务器（域名解析失败）。多半是当前 Wi-Fi/网络的 DNS 抖了，换个网络或重试一次。"
+                else -> "连接已断开：${t.message ?: "网络异常"}"
+            }
             fail(detail, response?.code)
         }
 

@@ -302,6 +302,24 @@ internal fun UnifiedSection(
                     resourceId = if (form.ttsVendor == VoiceVendor.DOUBAO) provider.ttsModelForVendor else "",
                 ),
             )
+            // 识别是另一条接口、另一个资源，密钥通不通要单独验。
+            AsrTestButton(
+                SettingsForm.AsrForm(
+                    vendor = VoiceVendor.DOUBAO,
+                    byVendor = mapOf(
+                        VoiceVendor.DOUBAO to SettingsForm.VoiceForm(
+                            baseUrl = dev.lily.app.settings.VoiceSettings.DOUBAO_ASR_BASE_URL,
+                            model = provider.asrModel.ifBlank {
+                                dev.lily.app.settings.VoiceSettings.DOUBAO_ASR_RESOURCE_ID
+                            },
+                            apiKey = effectiveVoiceKey,
+                            resourceId = provider.asrModel.ifBlank {
+                                dev.lily.app.settings.VoiceSettings.DOUBAO_ASR_RESOURCE_ID
+                            },
+                        ),
+                    ),
+                ),
+            )
         }
     }
 

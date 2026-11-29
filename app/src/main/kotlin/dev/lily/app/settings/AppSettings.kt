@@ -148,7 +148,8 @@ data class VoiceSettings(
 
         /** 豆包流式语音识别 2.0（大模型双向流式），地址固定，不用旧 v2 的 AppID/Cluster。 */
         const val DOUBAO_ASR_BASE_URL = "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async"
-        const val DOUBAO_ASR_RESOURCE_ID = "volc.seedasr.sauc.duration"
+        // 豆包流式语音识别模型 1.0 · 小时版（2.0 是旧的一代，授权是分开的）。
+        const val DOUBAO_ASR_RESOURCE_ID = "volc.bigasr.sauc.duration"
 
         /**
          * 豆包实时语音模型 3.0（Seeduplex）全双工端点。

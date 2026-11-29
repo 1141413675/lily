@@ -1035,6 +1035,64 @@ internal fun VoiceTestButton(config: SettingsForm.VoiceForm) {
     }
     result?.let { SettingsNote(it) }
 }
+
+/**
+ * 「测试识别」：拿最近一次通话录下的用户语音去跑一遍识别。
+ *
+ * 用已有录音而不是现录，不用麦克风权限、不打扰用户；
+ * 识别走的是跟「按住说话」完全一样的链路，报错原因也就完全一致。
+ */
+@Composable
+internal fun AsrTestButton(asr: SettingsForm.AsrForm) {
+    var testing by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    TextButton(
+        enabled = !testing,
+        onClick = {
+            testing = true
+            result = null
+            scope.launch {
+                val outcome = runCatching {
+                    val sample = latestUserRecording(context)
+                        ?: error("没有可用的录音：先打一次语音通话，或在聊天页按住说一次话。")
+                    val text = dev.lily.app.voice.VoiceApi().transcribe(
+                        asr.toSettings(),
+                        sample,
+                    )
+                    if (text.isBlank()) "识别失败：没有识别出内容。" else "识别成功：$text"
+                }
+                testing = false
+                result = outcome.fold(
+                    onSuccess = { it },
+                    onFailure = { it.message ?: it.javaClass.simpleName },
+                )
+                // 真机日志常常读不到，把结果落盘，方便排查。
+                runCatching {
+                    context.filesDir.resolve("asr-test.txt").writeText(
+                        "${result.orEmpty()}\n",
+                    )
+                }
+            }
+        },
+    ) {
+        Text(
+            if (testing) stringResource(R.string.models_unified_voice_testing)
+            else stringResource(R.string.models_unified_asr_test),
+        )
+    }
+    result?.let { SettingsNote(it) }
+}
+
+/** 最近一次通话录下的用户语音（u-*.wav）；没有就返回 null。 */
+private fun latestUserRecording(context: android.content.Context): java.io.File? {
+    val calls = context.filesDir.resolve("calls")
+    val newest = calls.listFiles()?.filter { it.isDirectory }?.maxByOrNull { it.name } ?: return null
+    return newest.listFiles()
+        ?.filter { it.isFile && it.name.startsWith("u-") && it.name.endsWith(".wav") }
+        ?.maxByOrNull { it.name }
+}
 /** 单行 URL 显示不下时，提供一个复制完整地址的入口。 */
 @Composable
 private fun CopyUrlButton(url: String, context: android.content.Context) {

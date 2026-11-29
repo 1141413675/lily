@@ -57,6 +57,48 @@ class DebugReceiver : BroadcastReceiver() {
                 }.getOrNull()
                 Log.i(TAG, "debug: canPostPromotedNotifications=$allowed")
             }
+            DebugCommand.AsrTest -> {
+                // 真机日志常常读不到，把服务端原始原因写文件，adb 直接取。
+                val appContext = context.applicationContext
+                val settings = graph.settings.current
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    val out = StringBuilder()
+                    val asr = settings.asr
+                    out.append("vendor=${asr.vendor}\n")
+                    out.append("baseUrl=${asr.active.baseUrl}\n")
+                    out.append("resourceId=${asr.resourceId}\n")
+                    out.append("apiKeyLen=${asr.active.apiKey.length}\n")
+                    out.append("apiKeyArk=${asr.active.apiKey.startsWith("ark-", true)}\n")
+                    // DNS 与两条 WebSocket 端点的对比：卡在哪一步一目了然。
+                    runCatching {
+                        val t0 = System.currentTimeMillis()
+                        val addrs = java.net.InetAddress.getAllByName("openspeech.bytedance.com")
+                        out.append("dnsMs=${System.currentTimeMillis() - t0}\n")
+                        addrs.forEach { out.append("dns=${it.hostAddress} (${it.javaClass.simpleName})\n") }
+                    }.onFailure { out.append("dns-ERROR: ${it.message}\n") }
+
+                    val sample = appContext.filesDir.resolve("calls").listFiles()
+                        ?.filter { it.isDirectory }?.maxByOrNull { it.name }
+                        ?.listFiles()?.filter { it.isFile && it.name.startsWith("u-") && it.name.endsWith(".wav") }
+                        ?.maxByOrNull { it.name }
+                    out.append("sample=${sample?.name}\n")
+                    if (sample == null) {
+                        out.append("RESULT: 没有可用的录音\n")
+                    } else {
+                        try {
+                            val text = dev.lily.app.voice.VoiceApi().transcribe(asr, sample)
+                            out.append("RESULT: $text\n")
+                        } catch (e: Exception) {
+                            out.append("RESULT-ERROR: ${e.javaClass.simpleName}: ${e.message}\n")
+                            e.stackTrace.take(8).forEach { out.append("  at $it\n") }
+                        }
+                    }
+                    runCatching {
+                        appContext.filesDir.resolve("asr-test.txt").writeText(out.toString())
+                    }
+                    Log.i(TAG, "debug: asr test done")
+                }
+            }
             is DebugCommand.CompanionTool -> {
                 // 直接触发她的一项能力，用来验证「她能主动发图 / 发动态」这条链路。
                 val pending = goAsync()

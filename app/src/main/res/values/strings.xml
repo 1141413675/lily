@@ -163,6 +163,7 @@
     <string name="models_unified_voice_key_where">到语音技术控制台创建</string>
     <string name="models_unified_voice_key_need_one">上面那把 ark- 开头的密钥只管方舟模型，调不了语音。在上面填一把语音控制台的密钥，这里就会出现「测试语音」。</string>
     <string name="models_unified_voice_test">测试语音</string>
+    <string name="models_unified_asr_test">测试识别</string>
     <string name="models_unified_voice_testing">测试中…</string>
     <string name="models_unified_voice_test_ok">语音正常，收到 %1$d 字节音频。</string>
     <string name="models_unified_voice_test_fail">语音测试失败：%1$s</string>

@@ -22,7 +22,8 @@ sealed class DebugCommand {
     /** Triggers one of her own abilities directly, without going through the model. */
     data class CompanionTool(val tool: String, val text: String) : DebugCommand()
 
-    /** 用真实的朗读链路测一次，把结果写文件。 */
+    /** 用真实的识别链路测一次，把服务端原始原因写文件。 */
+    data object AsrTest : DebugCommand()
 
     /** 探一次实时通道的建连，把服务端真实原因写文件。 */
 
@@ -34,6 +35,7 @@ sealed class DebugCommand {
         const val ACTION_SAY = "dev.lily.debug.SAY"
         const val ACTION_CALL_NOTIFICATION = "dev.lily.debug.CALL_NOTIFICATION"
         const val ACTION_COMPANION_TOOL = "dev.lily.debug.COMPANION_TOOL"
+        const val ACTION_ASR_TEST = "dev.lily.debug.ASR_TEST"
         const val EXTRA_TEXT = "text"
         const val EXTRA_GOAL = "goal"
         const val EXTRA_SKILL = "skill"
@@ -51,6 +53,7 @@ sealed class DebugCommand {
             ACTION_RELOAD_SKILLS -> ReloadSkills
             ACTION_SAY -> extra(EXTRA_TEXT)?.trim()?.takeIf { it.isNotEmpty() }?.let(::Say)
             ACTION_CALL_NOTIFICATION -> CallNotification
+            ACTION_ASR_TEST -> AsrTest
             ACTION_COMPANION_TOOL -> extra(EXTRA_TOOL)?.trim()?.takeIf { it.isNotEmpty() }
                 ?.let { CompanionTool(it, extra(EXTRA_TEXT).orEmpty()) }
             else -> null

@@ -83,9 +83,11 @@ class DoubaoAsrTest {
         assertEquals(3, int32(third, 4))
 
         val last = DoubaoAsr.audioPacket(3, pcm, last = true)
-        // 最后一包 flags 3，序号取负数。
+        // 最后一包 flags 3，序号取负数；收尾包本身也占一个序号，
+        // 所以是 -(已用最大序号 + 1)：服务端会回
+        // `autoAssignedSequence (-N-1) mismatch sequence in request (-N)` 来纠正写错的版本。
         assertEquals(0x23, last[1].toInt() and 0xFF)
-        assertEquals(-3, int32(last, 4))
+        assertEquals(-4, int32(last, 4))
         // 没录到任何音频时也要能收尾：负序号从 -1 开始。
         assertEquals(-1, int32(DoubaoAsr.audioPacket(0, ByteArray(0), last = true), 4))
     }
