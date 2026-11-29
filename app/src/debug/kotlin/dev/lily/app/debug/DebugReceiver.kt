@@ -123,6 +123,25 @@ class DebugReceiver : BroadcastReceiver() {
                     }
                 }
             }
+            DebugCommand.Style -> {
+                val appContext = context.applicationContext
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    val out = StringBuilder()
+                    runCatching {
+                        val store = graph.styleSamples
+                        store.collect("在吗", "在的，你说。")
+                        store.collect("今天好累", "那先歇会儿，别硬撑。")
+                        store.collect("吃了吗", "还没，正想着问你呢。")
+                        store.collect("讲个笑话", "我不太会讲笑话，但我可以听你说。")
+                        out.append("candidates=${store.candidates.value.size}\n")
+                        out.append("--- selected ---\n")
+                        store.selected().forEach { out.append("Q: ${it.user}\nA: ${it.reply}\n") }
+                    }.onFailure { out.append("ERROR: ${it.message}\n") }
+                    runCatching {
+                        appContext.filesDir.resolve("style-test.txt").writeText(out.toString())
+                    }
+                }
+            }
             DebugCommand.Media -> {
                 val appContext = context.applicationContext
                 kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {

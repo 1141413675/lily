@@ -37,6 +37,9 @@ sealed class DebugCommand {
     /** 读一次音乐状态，把结果写文件。 */
     data object Media : DebugCommand()
 
+    /** 灌几条少样本，看挑选结果。 */
+    data object Style : DebugCommand()
+
     /** 探一次实时通道的建连，把服务端真实原因写文件。 */
 
 
@@ -52,6 +55,7 @@ sealed class DebugCommand {
         const val ACTION_HEALTH = "dev.lily.debug.HEALTH"
         const val ACTION_CALENDAR = "dev.lily.debug.CALENDAR"
         const val ACTION_MEDIA = "dev.lily.debug.MEDIA"
+        const val ACTION_STYLE = "dev.lily.debug.STYLE"
         const val EXTRA_TEXT = "text"
         const val EXTRA_GOAL = "goal"
         const val EXTRA_SKILL = "skill"
@@ -74,6 +78,7 @@ sealed class DebugCommand {
             ACTION_HEALTH -> Health
             ACTION_CALENDAR -> Calendar
             ACTION_MEDIA -> Media
+            ACTION_STYLE -> Style
             ACTION_COMPANION_TOOL -> extra(EXTRA_TOOL)?.trim()?.takeIf { it.isNotEmpty() }
                 ?.let { CompanionTool(it, extra(EXTRA_TEXT).orEmpty()) }
             else -> null

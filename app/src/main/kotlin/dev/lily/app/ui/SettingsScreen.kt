@@ -117,6 +117,7 @@ fun SettingsScreen(
     var services by remember { mutableStateOf(false) }
     var healthPage by remember { mutableStateOf(false) }
     var devicePage by remember { mutableStateOf(false) }
+    var styleSamplesPage by remember { mutableStateOf(false) }
     var models by remember { mutableStateOf(false) }
     var appearancePage by remember { mutableStateOf(false) }
     var imagePage by remember { mutableStateOf(false) }
@@ -127,6 +128,9 @@ fun SettingsScreen(
     // 无障碍服务是「她能操作手机」的前提：这里给一个能直达系统开关的入口。
     val context = LocalContext.current
     var accessibilityOn by remember { mutableStateOf(accessibilityEnabled(context)) }
+    // 攒了多少条语气示例。
+    val styleSampleList by graph.styleSamples.candidates.collectAsStateWithLifecycle()
+    val styleSampleCount = styleSampleList.size
     // 日历授权状态：没授权就说没授权，别含糊。
     var deviceStatus by remember { mutableStateOf("未授权") }
     LaunchedEffect(Unit) {
@@ -155,7 +159,7 @@ fun SettingsScreen(
     }
     val subpage = models || skills || services || safety || healthPage ||
         appearancePage || imagePage || dialoguePage || storagePage || profilePage ||
-        devicePage ||
+        devicePage || styleSamplesPage ||
         trashPage
     LaunchedEffect(subpage) { onSubpageChange(subpage) }
     DisposableEffect(Unit) { onDispose { onSubpageChange(false) } }
@@ -173,6 +177,10 @@ fun SettingsScreen(
     }
     if (safety) {
         SubpageEnter { SafetyScreen(graph, onBack = { safety = false }) }
+        return
+    }
+    if (styleSamplesPage) {
+        SubpageEnter { StyleSamplesScreen(graph, onBack = { styleSamplesPage = false }) }
         return
     }
     if (devicePage) {
@@ -276,6 +284,10 @@ fun SettingsScreen(
                     stringResource(R.string.settings_device_entry), Icons.Outlined.CalendarMonth,
                     deviceStatus,
                 ) { devicePage = true }
+                SettingsHomeRow(
+                    stringResource(R.string.style_samples_title), Icons.AutoMirrored.Outlined.Chat,
+                    "${styleSampleCount} 条",
+                ) { styleSamplesPage = true }
                 SettingsHomeRow(stringResource(R.string.settings_safety_entry), Icons.Outlined.Shield) {
                     safety = true
                 }

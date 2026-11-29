@@ -77,12 +77,24 @@ class LilyAgent(
      */
     private val healthContext: suspend () -> String = { "" },
     /**
+     * 少样本示例：她自己说过的话。
+     *
+     * 放在**会话开始时选定**，不每轮变——一变前缀缓存就废，语气也跟着漂。
+     */
+    private val styleSamples: List<StyleSample> = emptyList(),
+    /**
      * 每轮注入的日程小节。
      *
      * 她得先看见日程才能主动关心（「你待会儿有会，别忘了」），
      * 所以这跟健康数据一样是每轮注入，不是等被问才查。
      */
     private val scheduleContext: suspend () -> String = { "" },
+    /**
+     * 把这一轮收进少样本候选池。
+     *
+     * 采集失败不能影响对话——它只是个可选的增强。
+     */
+    private val styleSampleCollector: (suspend (String, String) -> Unit)? = null,
     /**
      * 每轮注入的「现在在放什么歌」。
      *
@@ -134,13 +146,23 @@ class LilyAgent(
             val system = ChatMessage.system(
                 systemPrompt(userMessage, hasExternalTools = toolSpecs.size > builtIn.size, earlier = earlierSummary),
             )
+            // 少样本在最前面：它们就是「她平时怎么说话」的示范，
+            // 放在真实历史之前，模型才会先照着示例的语气起头。
+            val examples = if (styleSamples.isEmpty()) {
+                emptyList()
+            } else {
+                styleSamples.flatMap { it.toMessages() }
+            }
             val turn = mutableListOf(ChatMessage.user(userMessage))
             var lastText: String? = null
             var finalText: String? = null
             for (round in 0..MAX_TOOL_ROUNDS) {
                 val offerTools = round < MAX_TOOL_ROUNDS
                 val response = chat.complete(
-                    ChatRequest(listOf(system) + past + turn, tools = if (offerTools) toolSpecs else emptyList()),
+                    ChatRequest(
+                        listOf(system) + examples + past + turn,
+                        tools = if (offerTools) toolSpecs else emptyList(),
+                    ),
                 )
                 val text = response.text.trim()
                 if (response.toolCalls.isEmpty() || !offerTools) {
@@ -161,7 +183,12 @@ class LilyAgent(
                 guardReply(text, taskId, system, past, turn, emit)
             }
             if (!answer.isNullOrEmpty()) emit(AgentEvent.Reply(taskId, answer))
-            remember(userMessage, answer?.takeIf { it.isNotEmpty() } ?: lastText)
+            val finalReply = answer?.takeIf { it.isNotEmpty() } ?: lastText
+            remember(userMessage, finalReply)
+            // 收进候选池，供下个会话挑少样本用。
+            if (!finalReply.isNullOrBlank()) {
+                quietly("") { styleSampleCollector?.invoke(userMessage, finalReply) }
+            }
         } catch (e: LlmException) {
             emit(AgentEvent.Failed(taskId, Prompts.llmFailed(e)))
         }
@@ -367,6 +394,11 @@ class LilyAgent(
         }
     }
 
+    /**
+     * 记下这一轮，顺带把她的回复收进少样本候选池。
+     *
+     * 收的是**她刚说出口的话**——比从别处抄模板更准，示范出来的语气就是她的语气。
+     */
     private suspend fun remember(userMessage: String, reply: String?) = historyLock.withLock {
         history.addLast(ChatMessage.user(userMessage))
         if (!reply.isNullOrBlank()) history.addLast(ChatMessage.assistant(reply))

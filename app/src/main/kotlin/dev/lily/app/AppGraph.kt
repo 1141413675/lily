@@ -116,6 +116,14 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
      */
     val health by lazy { dev.lily.app.health.HealthService(app) }
 
+    /**
+     * 少样本示例库：她过去说过的话。
+     *
+     * 存在本机。她每次说完话都会收一条进候选池，
+     * 下个会话挑几条当示范——这是让语气变稳最省事的一招。
+     */
+    val styleSamples by lazy { dev.lily.app.style.StyleSampleStore(File(app.filesDir, "style-samples.json")) }
+
     /** 手机上的日程：系统日历。 */
     val calendar by lazy { dev.lily.app.device.SystemCalendarSource(app) }
 
@@ -533,6 +541,10 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
             scheduleContext = { scheduleContextText() },
             // 音乐控制：她能放歌，也能停。
             mediaControl = { action -> mediaControlText(action) },
+            // 少样本：会话开始时选定一次，之后不变——一变前缀缓存就废，语气也跟着漂。
+            styleSamples = styleSamples.selected(),
+            // 她说完话收一条进候选池，供下个会话用。
+            styleSampleCollector = { user, reply -> styleSamples.collect(user, reply) },
             // 她在放什么歌——只有用户提到时才提，别每轮都报歌名。
             nowPlayingContext = {
                 val now = media.nowPlaying()
