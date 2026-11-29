@@ -43,6 +43,10 @@ internal class ChatTools(
     private val calendarQuery: (suspend (scope: String) -> String)? = null,
     /** 控制音乐播放；null 表示这台设备不能控制。 */
     private val mediaControl: (suspend (action: String) -> String)? = null,
+    /** 点歌：搜到并播；null 表示这台设备不能点歌。 */
+    private val playSong: (suspend (query: String) -> String)? = null,
+    /** 搜歌但不播；null 表示这台设备不能搜歌。 */
+    private val searchSong: (suspend (query: String) -> String)? = null,
 ) {
     /**
      * 这一轮里已经用过的「身体」能力。
@@ -71,8 +75,17 @@ internal class ChatTools(
                 ?: error("这里还读不到健康数据，请告诉用户先在设置里接上健康数据")
             AgentTools.CALENDAR_QUERY -> calendarQuery?.let { calendar(args, it) }
                 ?: error("这里还读不到日历，请告诉用户先在设置里授权读取日历")
-            AgentTools.MEDIA_CONTROL -> mediaControl?.let { media(args, it) }
-                ?: error("这里还控制不了手机上的音乐")
+            AgentTools.MEDIA_CONTROL -> {
+                if (mediaControl == null && playSong == null) {
+                    error("这里还控制不了手机上的音乐")
+                }
+                media(
+                    args,
+                    control = mediaControl ?: { "这里还控制不了手机上的音乐" },
+                    playSong = playSong ?: { "这里还不能点歌" },
+                    searchSong = searchSong ?: { "这里还不能搜歌" },
+                )
+            }
             else -> external(call, taskId, emit)
         }
     } catch (e: CancellationException) {
@@ -102,9 +115,24 @@ internal class ChatTools(
     private suspend fun media(
         args: JsonObject,
         control: suspend (String) -> String,
+        playSong: suspend (String) -> String,
+        searchSong: suspend (String) -> String,
     ): String {
         val action = args["action"]?.let { (it as? JsonPrimitive)?.content }?.trim().orEmpty()
         if (action.isEmpty()) throw ToolArgumentException("缺少 action")
+        // 点歌和搜歌都要带歌名
+        if (action.equals("play_song", ignoreCase = true) ||
+            action.equals("search_song", ignoreCase = true)
+        ) {
+            val query = args["query"]?.let { (it as? JsonPrimitive)?.content }?.trim().orEmpty()
+            if (query.isEmpty()) throw ToolArgumentException("缺少 query（要搜的歌名）")
+            val text = if (action.equals("play_song", ignoreCase = true)) {
+                playSong(query)
+            } else {
+                searchSong(query)
+            }
+            return buildJsonObject { put("result", text) }.toString()
+        }
         return buildJsonObject { put("result", control(action)) }.toString()
     }
 

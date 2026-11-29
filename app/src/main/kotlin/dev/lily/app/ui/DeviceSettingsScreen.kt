@@ -100,6 +100,7 @@ internal fun DeviceSettingsScreen(graph: AppGraph, onBack: () -> Unit) {
                     )
                 },
             )
+            SettingsNote(stringResource(R.string.settings_device_song_desc))
         }
     }
 }

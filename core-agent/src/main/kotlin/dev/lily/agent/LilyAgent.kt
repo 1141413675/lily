@@ -69,6 +69,10 @@ class LilyAgent(
     private val calendarQuery: (suspend (scope: String) -> String)? = null,
     /** 控制音乐播放；null 表示这台设备不能控制。 */
     private val mediaControl: (suspend (action: String) -> String)? = null,
+    /** 点歌：搜到并播。null 表示这台设备不能点歌。 */
+    private val playSong: (suspend (query: String) -> String)? = null,
+    /** 搜歌但不播。 */
+    private val searchSong: (suspend (query: String) -> String)? = null,
     /**
      * 每轮注入的健康小节。
      *
@@ -136,6 +140,8 @@ class LilyAgent(
             healthQuery = healthQuery,
             calendarQuery = calendarQuery,
             mediaControl = mediaControl,
+            playSong = playSong,
+            searchSong = searchSong,
             phoneTask = { goal, skill -> runPhoneTask(goal, skill, listener, stop) },
         )
         try {
@@ -243,7 +249,7 @@ class LilyAgent(
             // 没接健康数据就不出现在清单里，她也就不会假装读得到。
             AgentTools.HEALTH_QUERY -> healthQuery != null
             AgentTools.CALENDAR_QUERY -> calendarQuery != null
-            AgentTools.MEDIA_CONTROL -> mediaControl != null
+            AgentTools.MEDIA_CONTROL -> mediaControl != null || playSong != null
             else -> true
         }
     }
@@ -331,6 +337,10 @@ class LilyAgent(
         // 在听什么歌：只在真放着的时候才有内容。
         val nowPlaying = quietly("") { nowPlayingContext() }.trim()
         if (nowPlaying.isNotEmpty()) append("\n\n").append(nowPlaying)
+        // 点歌的规矩跟着音乐能力一起给——她得知道播的是试听片段。
+        if (playSong != null || searchSong != null) {
+            append("\n\n").append(Prompts.SONG_RULES)
+        }
         // 健康小节紧跟时间：她先知道「现在是几号」，再看「今天走了多少步」。
         val health = quietly("") { healthContext() }.trim()
         if (health.isNotEmpty()) {

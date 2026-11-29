@@ -34,10 +34,15 @@ object AgentTools {
         ),
         ToolSpec(
             MEDIA_CONTROL,
-            "控制手机上的音乐播放（继续/暂停/下一首/上一首）。她放歌、你说别放了时用。",
+            "控制手机上的音乐播放（继续/暂停/下一首/上一首），或者按歌名点歌。她放歌、你说别放了时用。",
             schema(
                 listOf("action"),
-                "action" to str("play 播放、pause 暂停、toggle 播放暂停切换、next 下一首、previous 上一首、now 现在在放什么"),
+                "action" to str(
+                    "play 播放、pause 暂停、toggle 播放暂停切换、next 下一首、previous 上一首、" +
+                        "now 现在在放什么、" +
+                        "play_song 点歌（要带 query）、search_song 只搜不播（要带 query）",
+                ),
+                "query" to str("要点或要搜的歌名，可以带歌手，比如「稻香 周杰伦」"),
             ),
         ),
         ToolSpec(

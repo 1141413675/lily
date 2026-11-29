@@ -97,6 +97,7 @@ dependencies {
     debugImplementation(libs.compose.ui.tooling)
 
     testImplementation(libs.kotlin.test)
+    testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.robolectric)
     // 仅测试期：JVM 渲染 Compose 截图（不进入 APK、不引入运行时依赖）。

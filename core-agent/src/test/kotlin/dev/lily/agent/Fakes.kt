@@ -175,6 +175,12 @@ class Harness(
     val healthQuery: (suspend (metric: String, date: String?) -> String)? = null,
     /** 每轮注入的健康小节。 */
     val healthContext: suspend () -> String = { "" },
+    /** 音乐控制：null 表示这台设备不能控制。 */
+    val mediaControl: (suspend (action: String) -> String)? = null,
+    /** 点歌：null 表示这台设备不能点歌。 */
+    val playSong: (suspend (query: String) -> String)? = null,
+    /** 搜歌但不播。 */
+    val searchSong: (suspend (query: String) -> String)? = null,
 ) {
     private var ids = 0
     val safetyAudit = mutableListOf<dev.lily.api.SafetyBlock>()
@@ -196,6 +202,9 @@ class Harness(
         postDynamic = postDynamic,
         healthQuery = healthQuery,
         healthContext = healthContext,
+        mediaControl = mediaControl,
+        playSong = playSong,
+        searchSong = searchSong,
     )
     val events = Events()
     val stop = Stop()

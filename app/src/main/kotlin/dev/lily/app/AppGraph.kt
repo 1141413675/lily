@@ -130,6 +130,14 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
     /** 音乐播放控制：媒体键 + MediaSession。 */
     val media by lazy { dev.lily.app.device.MediaControl(app) }
 
+    /** 点歌：搜歌、挑歌、播试听片段。 */
+    val songs by lazy {
+        dev.lily.app.device.SongService(
+            search = dev.lily.app.device.SongSearchClient(dev.lily.llm.LlmClients.sharedHttp),
+            play = { candidate -> media.songPlayer.play(candidate) },
+        )
+    }
+
     /** 主角色的记忆库；健康规律往这里记。 */
     fun primaryMemory(): MemoryStore = memory
     private val embeddingClient by lazy { EmbeddingClient() }
@@ -541,7 +549,12 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
             scheduleContext = { scheduleContextText() },
             // 音乐控制：她能放歌，也能停。
             mediaControl = { action -> mediaControlText(action) },
-            // 少样本：会话开始时选定一次，之后不变——一变前缀缓存就废，语气也跟着漂。
+            // 点歌：她说歌名，她自己搜、自己挑、自己播。
+            playSong = { query -> songs.playSong(query).say() },
+            searchSong = { query -> songs.find(query).let {
+                if (it.isEmpty()) "没搜到「$query」"
+                else "搜到这些：\n${dev.lily.device.SongPicker.describeWithLinks(it)}"
+            } },            // 少样本：会话开始时选定一次，之后不变——一变前缀缓存就废，语气也跟着漂。
             styleSamples = styleSamples.selected(),
             // 她说完话收一条进候选池，供下个会话用。
             styleSampleCollector = { user, reply -> styleSamples.collect(user, reply) },

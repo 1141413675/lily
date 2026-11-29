@@ -142,6 +142,27 @@ class DebugReceiver : BroadcastReceiver() {
                     }
                 }
             }
+            is DebugCommand.Song -> {
+                val appContext = context.applicationContext
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    val out = StringBuilder()
+                    runCatching {
+                        out.append("query=${command.query}\n")
+                        val found = graph.songs.find(command.query)
+                        out.append("candidates=${found.size}\n")
+                        found.take(5).forEach {
+                            out.append("  - ${it.title} / ${it.artist} / preview=${it.previewUrl.isNotEmpty()}\n")
+                        }
+                        val result = graph.songs.playSong(command.query)
+                        out.append("result=${result.say()}\n")
+                        out.append("isPlaying=${graph.media.isPlaying()}\n")
+                        out.append("title=${graph.media.currentTitle()}\n")
+                    }.onFailure { out.append("ERROR: ${it.message}\n") }
+                    runCatching {
+                        appContext.filesDir.resolve("song-test.txt").writeText(out.toString())
+                    }
+                }
+            }
             DebugCommand.Media -> {
                 val appContext = context.applicationContext
                 kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {

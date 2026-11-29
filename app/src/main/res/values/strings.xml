@@ -522,6 +522,7 @@
     <string name="settings_device_media_know_desc">需要「通知使用权」：有了它她才能说出歌名和歌手，也只有这样才能精确控制播放器。</string>
     <string name="settings_device_media_know_on">已开启</string>
     <string name="settings_device_media_know_off">未开启</string>
+    <string name="settings_device_song_desc">她能按歌名自己搜、自己挑、自己播，还能把音乐链接发给你。播的是三十秒左右的试听片段——整首歌的音频没有公开可直连的地方，点她给的链接就能在音乐 App 里听完整版。</string>
     <string name="settings_device_media_grant">去开启通知使用权</string>
     <string name="settings_device_media_now">现在放的是</string>
     <string name="settings_device_media_desc">她可以继续播放、暂停、切下一首。只会控制正在放音的应用，不会碰你的音乐文件。</string>

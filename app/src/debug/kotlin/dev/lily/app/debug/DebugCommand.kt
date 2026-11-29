@@ -37,6 +37,9 @@ sealed class DebugCommand {
     /** 读一次音乐状态，把结果写文件。 */
     data object Media : DebugCommand()
 
+    /** 点一次歌：搜 → 挑 → 播，把结果写文件。 */
+    data class Song(val query: String) : DebugCommand()
+
     /** 灌几条少样本，看挑选结果。 */
     data object Style : DebugCommand()
 
@@ -55,7 +58,8 @@ sealed class DebugCommand {
         const val ACTION_HEALTH = "dev.lily.debug.HEALTH"
         const val ACTION_CALENDAR = "dev.lily.debug.CALENDAR"
         const val ACTION_MEDIA = "dev.lily.debug.MEDIA"
-        const val ACTION_STYLE = "dev.lily.debug.STYLE"
+        const val ACTION_SONG = "dev.lily.debug.SONG"
+            const val ACTION_STYLE = "dev.lily.debug.STYLE"
         const val EXTRA_TEXT = "text"
         const val EXTRA_GOAL = "goal"
         const val EXTRA_SKILL = "skill"
@@ -78,6 +82,7 @@ sealed class DebugCommand {
             ACTION_HEALTH -> Health
             ACTION_CALENDAR -> Calendar
             ACTION_MEDIA -> Media
+            ACTION_SONG -> extra(EXTRA_TEXT)?.trim()?.takeIf { it.isNotEmpty() }?.let(::Song)
             ACTION_STYLE -> Style
             ACTION_COMPANION_TOOL -> extra(EXTRA_TOOL)?.trim()?.takeIf { it.isNotEmpty() }
                 ?.let { CompanionTool(it, extra(EXTRA_TEXT).orEmpty()) }

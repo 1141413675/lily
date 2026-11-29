@@ -26,6 +26,9 @@ import android.view.KeyEvent
  */
 class MediaControl(private val context: Context) {
 
+    /** 自己播歌用的播放器——搜到歌后由它出声。 */
+    val songPlayer: SongPlayer = SongPlayer(context)
+
     private val audio: AudioManager? =
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
@@ -44,13 +47,18 @@ class MediaControl(private val context: Context) {
     }
 
     /** 现在有没有东西在放。 */
-    fun isPlaying(): Boolean = session()?.playbackState?.state == PlaybackState.STATE_PLAYING
+    fun isPlaying(): Boolean = songPlayer?.isPlaying() == true ||
+        session()?.playbackState?.state == PlaybackState.STATE_PLAYING
 
     /** 现在在放的歌名；读不到就空。 */
-    fun currentTitle(): String = metadata()?.getString(MediaMetadata.METADATA_KEY_TITLE)?.trim().orEmpty()
+    fun currentTitle(): String =
+        songPlayer?.currentSong()?.title?.takeIf { it.isNotBlank() }
+            ?: metadata()?.getString(MediaMetadata.METADATA_KEY_TITLE)?.trim().orEmpty()
 
     /** 现在在放的歌手。 */
-    fun currentArtist(): String = metadata()?.getString(MediaMetadata.METADATA_KEY_ARTIST)?.trim().orEmpty()
+    fun currentArtist(): String =
+        songPlayer?.currentSong()?.artist?.takeIf { it.isNotBlank() }
+            ?: metadata()?.getString(MediaMetadata.METADATA_KEY_ARTIST)?.trim().orEmpty()
 
     /**
      * 唱针状态：歌名、歌手、在不在放。
@@ -58,6 +66,14 @@ class MediaControl(private val context: Context) {
      * 有缓存——会话列表是跨进程查询，每轮对话都查会拖慢响应。
      */
     fun nowPlaying(): NowPlaying? {
+        // 自己播的优先——那是最新放上的，用户刚让她点的歌。
+        songPlayer?.currentSong()?.let { song ->
+            return NowPlaying(
+                title = song.title,
+                artist = song.artist,
+                playing = songPlayer.isPlaying(),
+            )
+        }
         val now = SystemClock.elapsedRealtime()
         val cached = cache
         if (cached != null && now - cached.at < CACHE_MS) return cached.value
@@ -75,6 +91,28 @@ class MediaControl(private val context: Context) {
 
     /** 播放 / 暂停 / 切歌。 */
     fun command(action: MediaAction): Boolean {
+        // 自己播的歌优先——那是刚点的那首，暂停它比暂停别的 App 更符合预期。
+        if (songPlayer.currentSong() != null) {
+            when (action) {
+                // 暂停过就接着放；否则从头放。
+                MediaAction.PLAY ->
+                    if (songPlayer.isPlaying()) {
+                        runCatching { songPlayer.resume() }
+                    } else {
+                        runCatching { songPlayer.play(songPlayer.currentSong()!!) }
+                    }
+                MediaAction.PAUSE -> runCatching { songPlayer.pause() }
+                MediaAction.TOGGLE -> if (songPlayer.isPlaying()) {
+                    runCatching { songPlayer.pause() }
+                } else {
+                    runCatching { songPlayer.play(songPlayer.currentSong()!!) }
+                }
+                // 试听片段只有一首，没有下一首。
+                MediaAction.NEXT, MediaAction.PREVIOUS, MediaAction.STOP -> runCatching { songPlayer.stop() }
+            }
+            invalidate()
+            return true
+        }
         val controller = session()
         if (controller != null) {
             val controls = controller.transportControls
