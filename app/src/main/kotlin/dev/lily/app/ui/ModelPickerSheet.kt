@@ -77,13 +77,12 @@ internal fun ModelPickerSheet(
                 color = palette.ink,
                 modifier = Modifier.padding(bottom = Space.md),
             )
-            OutlinedTextField(
+            LilyTextField(
                 value = query,
                 onValueChange = { query = it },
                 placeholder = { Text(stringResource(R.string.models_model_search_hint)) },
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 singleLine = true,
-                shape = RoundedCornerShape(Radius.md),
                 modifier = Modifier.fillMaxWidth(),
             )
             LazyColumn(

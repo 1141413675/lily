@@ -248,7 +248,7 @@ internal fun UnifiedSection(
         )
     }
 
-    OutlinedTextField(
+    LilyTextField(
         value = form.apiKey,
         onValueChange = { onChange(form.copy(apiKey = it)) },
         label = { Text(stringResource(R.string.models_unified_api_key)) },
@@ -277,7 +277,7 @@ internal fun UnifiedSection(
     if (provider.isVolcano) {
         // 语音用另一把密钥：方舟的 `ark-` Key 调不了豆包语音。
         var showVoiceKey by remember { mutableStateOf(false) }
-        OutlinedTextField(
+        LilyTextField(
             value = form.voiceApiKey,
             onValueChange = { onChange(form.copy(voiceApiKey = it)) },
             label = { Text(stringResource(R.string.models_unified_voice_key)) },
@@ -529,14 +529,14 @@ private fun ArkAccountSection(
 
     SettingsNote(stringResource(R.string.models_ark_account_hint))
 
-    OutlinedTextField(
+    LilyTextField(
         value = form.accessKeyId,
         onValueChange = { onChange(form.copy(accessKeyId = it)) },
         label = { Text(stringResource(R.string.models_ark_access_key_id)) },
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
     )
-    OutlinedTextField(
+    LilyTextField(
         value = form.secretAccessKey,
         onValueChange = { onChange(form.copy(secretAccessKey = it)) },
         label = { Text(stringResource(R.string.models_ark_secret_access_key)) },

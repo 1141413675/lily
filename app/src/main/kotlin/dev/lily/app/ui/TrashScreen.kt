@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -68,7 +69,7 @@ internal fun TrashScreen(
     SettingsSubpage(title = "最近删除", onBack = onBack) {
         Text(
             "这些人都还在，只是先住这儿。保留 15 天，到期后真正清空。",
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium,
             color = palette.ink2,
         )
         Spacer(Modifier.height(20.dp))
@@ -99,15 +100,25 @@ internal fun TrashScreen(
                     )
                     Text(
                         "还有 ${remainingDays(entry.deletedAt)} 天",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = palette.ink2,
                     )
                 }
-                TextButton(onClick = { scope.launch { graph.restoreAgent(entry.id) } }) {
-                    Text("恢复", color = palette.accent)
+                // §2：danger 一屏最多一次——列表里不出现红色，真正的危险操作
+                // 放在确认弹窗里；「恢复」是次按钮（surface2 底 + ink 字）。
+                TextButton(
+                    modifier = Modifier.tapTarget(),
+                    onClick = { scope.launch { graph.restoreAgent(entry.id) } },
+                    colors = ButtonDefaults.textButtonColors(contentColor = palette.ink),
+                ) {
+                    Text("恢复")
                 }
-                TextButton(onClick = { purging = entry }) {
-                    Text("彻底删除", color = palette.danger)
+                TextButton(
+                    modifier = Modifier.tapTarget(),
+                    onClick = { purging = entry },
+                    colors = ButtonDefaults.textButtonColors(contentColor = palette.ink),
+                ) {
+                    Text("彻底删除")
                 }
             }
             HorizontalDivider(color = palette.line)

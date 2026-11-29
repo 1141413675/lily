@@ -326,7 +326,7 @@ private fun MemoryTimeline(
                 Spacer(Modifier.size(Space.md))
                 Text(
                     "语义索引",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = LocalLilyPalette.current.ink2,
                 )
             }
@@ -492,7 +492,7 @@ private fun NoteRow(note: Note, inferred: Boolean, pronoun: String, onClick: () 
             )
             Text(
                 stringResource(if (inferred) R.string.memory_source_her else R.string.memory_source_user, pronoun),
-                style = MaterialTheme.typography.labelSmall.copy(
+                style = MaterialTheme.typography.bodyMedium.copy(
                     fontSize = TypeScale.micro.size,
                     lineHeight = TypeScale.micro.line,
                 ),
@@ -536,7 +536,7 @@ private fun DreamRow(text: String, pronoun: String) {
                 }
                 Text(
                     stringResource(R.string.memory_dream_source, pronoun),
-                    style = MaterialTheme.typography.labelSmall.copy(
+                    style = MaterialTheme.typography.bodyMedium.copy(
                         fontSize = TypeScale.micro.size,
                         lineHeight = TypeScale.micro.line,
                     ),
@@ -568,7 +568,7 @@ private fun NightEntry(count: Int, pronoun: String, onClick: () -> Unit) {
             Icon(Icons.Filled.DarkMode, contentDescription = null, tint = palette.accent, modifier = Modifier.size(IconSize.md))
             Text(
                 stringResource(R.string.memory_last_night, pronoun, count),
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = palette.ink,
                 modifier = Modifier.weight(1f),
             )
@@ -679,7 +679,7 @@ private fun NoteDetailSheet(
             if (confirm) {
                 Text(
                     stringResource(R.string.memory_forget_confirm_line),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodyMedium,
                     color = palette.ink2,
                     modifier = Modifier.padding(top = Space.sm),
                 )

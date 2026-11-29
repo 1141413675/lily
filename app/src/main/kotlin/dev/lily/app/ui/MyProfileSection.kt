@@ -430,7 +430,7 @@ internal fun ProfileTextEditDialog(
         title = { Text(title, style = MaterialTheme.typography.titleMedium) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(Space.sm)) {
-                OutlinedTextField(
+                LilyTextField(
                     value = text,
                     onValueChange = {
                         if (it.length <= maxLength) {

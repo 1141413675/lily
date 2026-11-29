@@ -366,14 +366,13 @@ private fun NightSettings(config: DreamConfig, vm: DreamViewModel) {
                     trailing = { LilySwitch(checked = config.enabled) { vm.setEnabled(it) } },
                 )
                 HorizontalDivider(color = palette.line)
-                OutlinedTextField(
+                LilyTextField(
                     value = time,
                     onValueChange = { time = it },
                     label = { Text(stringResource(R.string.dream_time)) },
                     singleLine = true,
                     isError = !valid,
                     textStyle = MaterialTheme.typography.bodyMedium,
-                    shape = RoundedCornerShape(Radius.sm),
                     modifier = Modifier.fillMaxWidth().padding(top = Space.sm),
                 )
                 TextButton(

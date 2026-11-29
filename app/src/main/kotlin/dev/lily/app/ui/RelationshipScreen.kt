@@ -163,7 +163,7 @@ private fun ProfileCard(relationship: Relationship, vm: RelationshipViewModel) {
             Stat(relationship.interactions.toString(), "次说话", Modifier.weight(1f))
             Stat(RelationshipTiers.name(relationship.tier), "现在", Modifier.weight(1f))
         }
-        OutlinedTextField(
+        LilyTextField(
             value = draft,
             onValueChange = { draft = it },
             label = { Text(stringResource(R.string.relation_call_name)) },
@@ -392,7 +392,7 @@ private fun ProactiveCard(config: RelationSettings, vm: RelationshipViewModel, s
             saved = false
         }
         Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-            OutlinedTextField(
+            LilyTextField(
                 value = form.quietStart,
                 onValueChange = {
                     form = form.copy(quietStart = it)
@@ -402,7 +402,7 @@ private fun ProactiveCard(config: RelationSettings, vm: RelationshipViewModel, s
                 singleLine = true,
                 modifier = Modifier.weight(1f),
             )
-            OutlinedTextField(
+            LilyTextField(
                 value = form.quietEnd,
                 onValueChange = {
                     form = form.copy(quietEnd = it)
@@ -506,7 +506,7 @@ private fun SectionCard(title: String, emphasized: Boolean = false, content: @Co
 @Composable
 private fun AddRow(value: String, onChange: (String) -> Unit, hint: String, onAdd: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(
+        LilyTextField(
             value = value,
             onValueChange = onChange,
             placeholder = { Text(hint, style = MaterialTheme.typography.bodySmall) },
@@ -519,7 +519,7 @@ private fun AddRow(value: String, onChange: (String) -> Unit, hint: String, onAd
 
 @Composable
 private fun NumberField(label: String, value: String, onChange: (String) -> Unit) {
-    OutlinedTextField(
+    LilyTextField(
         value = value,
         onValueChange = onChange,
         label = { Text(label) },

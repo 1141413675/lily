@@ -96,7 +96,7 @@ fun ChatBackgroundSection(appearance: AppearanceSettings, onChange: (AppearanceS
                     Text(
                         "今天过得怎么样？",
                         Modifier.padding(horizontal = Space.lg, vertical = Space.sm),
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = palette.bubbleUserInk,
                     )
                 }
@@ -107,7 +107,7 @@ fun ChatBackgroundSection(appearance: AppearanceSettings, onChange: (AppearanceS
                     Text(
                         "挺好的，刚好想和你说说。",
                         Modifier.padding(horizontal = Space.lg, vertical = Space.sm),
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = palette.ink,
                     )
                 }

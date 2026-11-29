@@ -2,6 +2,7 @@ package dev.lily.app.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -99,10 +100,14 @@ fun SafetyScreen(graph: AppGraph, onBack: () -> Unit) {
             }
         }
         if (state.loading) {
-            LinearProgressIndicator(
+            // §8：动效词汇表里只有六种，「不知道要多久的忙」用转圈弧，
+            // 线性进度条是另造的动效。
+            Box(
                 Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = Space.sm),
-                trackColor = palette.accentSoft,
-            )
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                SpinningArc(description = null)
+            }
         }
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(),
@@ -113,10 +118,8 @@ fun SafetyScreen(graph: AppGraph, onBack: () -> Unit) {
             item { RefusalSection(graph) }
             if (!state.loading && state.entries.isEmpty()) {
                 item {
-                    Surface(
+                    LilyCard(
                         Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(Radius.lg),
-                        color = palette.surface,
                     ) {
                         SettingsNote(stringResource(R.string.safety_empty), Modifier.padding(Space.xl))
                     }
@@ -154,10 +157,8 @@ private fun RefusalSection(graph: AppGraph) {
     val stats = remember(tick) { graph.refusals.stats() }
     val recent = remember(tick) { graph.refusals.recent(3) }
     val palette = LocalLilyPalette.current
-    Surface(
+    LilyCard(
         Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(Radius.lg),
-        color = palette.surface,
     ) {
         Column(Modifier.padding(Space.lg), verticalArrangement = Arrangement.spacedBy(Space.sm)) {
             Row(
@@ -167,7 +168,7 @@ private fun RefusalSection(graph: AppGraph) {
                 Text(
                     stringResource(R.string.settings_refusal_title),
                     Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.headlineMedium,
                     color = palette.ink,
                 )
                 TextButton(
@@ -186,7 +187,7 @@ private fun RefusalSection(graph: AppGraph) {
                 recent.forEach { e ->
                     Text(
                         "${timeText(e.at)} · ${e.topic} · ${e.outcome ?: e.kind}",
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = palette.ink2,
                     )
                 }
@@ -200,10 +201,8 @@ private fun RefusalSection(graph: AppGraph) {
 private fun SafetyRow(entry: SafetyEntry) {
     val palette = LocalLilyPalette.current
     val awaitingConfirmation = entry.stage == "confirm"
-    Surface(
+    LilyCard(
         Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(Radius.lg),
-        color = palette.surface,
     ) {
         Column(Modifier.padding(Space.lg), verticalArrangement = Arrangement.spacedBy(Space.sm)) {
             Surface(
@@ -223,9 +222,9 @@ private fun SafetyRow(entry: SafetyEntry) {
                 if (entry.matched.isNotBlank()) append(" · ").append(entry.matched)
             }
             if (detail.isNotBlank()) {
-                Text(detail, style = MaterialTheme.typography.bodySmall, color = palette.ink2)
+                Text(detail, style = MaterialTheme.typography.bodyMedium, color = palette.ink2)
             }
-            Text(timeText(entry.time), style = MaterialTheme.typography.labelSmall, color = palette.ink2)
+            Text(timeText(entry.time), style = MaterialTheme.typography.bodyMedium, color = palette.ink2)
         }
     }
 }
@@ -236,7 +235,8 @@ private fun stageLabel(stage: String): String = when (stage) {
     "task" -> stringResource(R.string.safety_stage_task)
     "action" -> stringResource(R.string.safety_stage_action)
     "confirm" -> stringResource(R.string.safety_stage_confirm)
-    else -> stage
+    // §6：未知阶段不要把内部代号（chat/task/action）抛给用户。
+    else -> "其他"
 }
 
 private fun timeText(millis: Long): String =

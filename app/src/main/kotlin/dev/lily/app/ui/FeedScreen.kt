@@ -873,7 +873,7 @@ private fun FeedPostCard(
                                 .onGloballyPositioned { onComposerBounds(it.boundsInRoot()) },
                         ) {
                             PortraitAvatar(graph, 30.dp, store = graph.myAvatar)
-                            OutlinedTextField(
+                            LilyTextField(
                                 value = draft,
                                 onValueChange = {
                                     if (it.length <= 120) {

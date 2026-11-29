@@ -414,7 +414,7 @@ internal fun VoiceCloneScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        OutlinedTextField(
+                        LilyTextField(
                             value = name,
                             onValueChange = { if (it.length <= 12) name = it },
                             singleLine = true,
@@ -782,7 +782,7 @@ private fun VoiceDesignCard(graph: AppGraph, settings: AppSettings) {
                     color = MaterialTheme.colorScheme.error,
                 )
             }
-            OutlinedTextField(
+            LilyTextField(
                 value = speakerId,
                 onValueChange = { speakerId = it },
                 label = { Text("预付费音色 ID（S_ 开头）") },
@@ -790,7 +790,7 @@ private fun VoiceDesignCard(graph: AppGraph, settings: AppSettings) {
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            OutlinedTextField(
+            LilyTextField(
                 value = prompt,
                 onValueChange = { prompt = it },
                 label = { Text("想要的音色") },
@@ -798,7 +798,7 @@ private fun VoiceDesignCard(graph: AppGraph, settings: AppSettings) {
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            OutlinedTextField(
+            LilyTextField(
                 value = designText,
                 onValueChange = { designText = it },
                 label = { Text("试听文本") },

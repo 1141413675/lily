@@ -150,23 +150,13 @@ internal fun VoicePicker(
             }
         }
 
-        OutlinedTextField(
+        LilyTextField(
             value = query,
             onValueChange = { query = it },
             modifier = Modifier.fillMaxWidth(),
             placeholder = { Text("搜索音色，比如「御姐」", style = MaterialTheme.typography.bodyMedium) },
             singleLine = true,
-            shape = RoundedCornerShape(Radius.sm),
             textStyle = MaterialTheme.typography.bodyMedium,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = palette.surface,
-                unfocusedContainerColor = palette.surface,
-                focusedBorderColor = palette.accent,
-                unfocusedBorderColor = palette.line,
-                cursorColor = palette.accent,
-                focusedTextColor = palette.ink,
-                unfocusedTextColor = palette.ink,
-            ),
         )
 
         // 分段：不用先滚完 49 行才看得到另外 41 行。
@@ -253,7 +243,6 @@ private fun VoiceTile(
     val palette = LocalLilyPalette.current
     Surface(
         modifier = modifier.heightIn(min = 72.dp),
-        shape = RoundedCornerShape(Radius.md),
         color = if (selected) palette.accentSoft else palette.surfaceLow,
         border = if (selected) BorderStroke(1.5.dp, palette.accent) else null,
     ) {

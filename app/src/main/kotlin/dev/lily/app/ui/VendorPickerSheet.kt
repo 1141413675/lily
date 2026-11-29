@@ -88,14 +88,13 @@ internal fun VendorPickerSheet(
                 color = palette.ink,
                 modifier = Modifier.padding(bottom = Space.md),
             )
-            OutlinedTextField(
+            LilyTextField(
                 value = query,
                 onValueChange = { query = it },
                 placeholder = { Text(stringResource(R.string.models_vendor_search_hint)) },
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
-                shape = RoundedCornerShape(Radius.md),
                 modifier = Modifier.fillMaxWidth(),
             )
             LazyColumn(

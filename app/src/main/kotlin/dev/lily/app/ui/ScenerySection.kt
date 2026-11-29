@@ -49,6 +49,7 @@ import java.io.File
  */
 @Composable
 internal fun ScenerySection(store: dev.lily.app.media.SceneryStore, pronoun: String = "TA") {
+    val palette = LocalLilyPalette.current
     val items by store.items.collectAsStateWithLifecycle()
     val city by store.city.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -87,10 +88,10 @@ internal fun ScenerySection(store: dev.lily.app.media.SceneryStore, pronoun: Str
             Modifier.fillMaxWidth().tapTarget().clickable { open = !open },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("备用图库（可选）", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+            Text("备用图库（可选）", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
             Text(
                 if (items.isEmpty()) "未使用" else "${items.size} 张",
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = LocalLilyPalette.current.ink2,
             )
             Icon(
@@ -103,40 +104,39 @@ internal fun ScenerySection(store: dev.lily.app.media.SceneryStore, pronoun: Str
         if (open || items.isNotEmpty()) {
         Text(
             "只在没有 Key 或生成失败时兜底，平时不会用到；空着也没关系。",
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium,
             color = LocalLilyPalette.current.ink2,
         )
-        OutlinedTextField(
+        LilyTextField(
             value = place,
             onValueChange = { place = it },
             label = { Text("地点") },
             singleLine = true,
-            shape = RoundedCornerShape(Radius.md),
-            modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth(),
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
             Button(onClick = { importer.launch("image/*") }) { Text("选图片") }
             Text(
                 if (items.isEmpty()) "" else "${items.size} 张 · ${store.places().size} 个地点",
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = LocalLilyPalette.current.ink2,
                 modifier = Modifier.padding(start = Space.md),
             )
         }
-        OutlinedTextField(
+        LilyTextField(
             value = city,
             onValueChange = { store.setCity(it) },
             label = { Text("${pronoun}在哪座城市（可选）") },
             singleLine = true,
-            shape = RoundedCornerShape(Radius.md),
-            modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth(),
         )
         if (items.isNotEmpty()) {
             items.forEach { s ->
+                // §5：卡片走 LilyCard（surfaceLow 底 + Radius.lg + 暗色内高光）。
                 Surface(
                     onClick = { editing = s },
-                    shape = RoundedCornerShape(Radius.md),
-                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(Radius.lg),
+                    color = palette.surfaceLow,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(Modifier.padding(start = Space.md, end = Space.xs, top = Space.sm, bottom = Space.sm), verticalAlignment = Alignment.CenterVertically) {
@@ -155,7 +155,7 @@ internal fun ScenerySection(store: dev.lily.app.media.SceneryStore, pronoun: Str
                             Text(s.place.ifBlank { "未标地点" }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                             Text(
                                 "点一下改地点或删除",
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.bodyMedium,
                                 color = LocalLilyPalette.current.ink2,
                             )
                         }
@@ -173,7 +173,7 @@ internal fun ScenerySection(store: dev.lily.app.media.SceneryStore, pronoun: Str
         }
         Text(
             "只存本机，不联网；删除只影响本机图库。",
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.bodyMedium,
             color = LocalLilyPalette.current.ink2,
         )
         }
@@ -194,7 +194,7 @@ internal fun ScenerySection(store: dev.lily.app.media.SceneryStore, pronoun: Str
             onDismissRequest = { editing = null },
             title = { Text("这张图的地点") },
             text = {
-                OutlinedTextField(
+                LilyTextField(
                     value = draft,
                     onValueChange = { draft = it },
                     label = { Text("地点标签") },

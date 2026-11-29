@@ -180,10 +180,8 @@ private fun ServiceCard(server: CatalogServer, selection: McpSelection, status: 
     val enabled = server.id in selection.enabled
     val uri = LocalUriHandler.current
     val palette = LocalLilyPalette.current
-    Surface(
+    LilyCard(
         Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(Radius.md),
-        color = palette.surfaceLow,
     ) {
         Column(Modifier.padding(Space.lg), verticalArrangement = Arrangement.spacedBy(Space.sm)) {
             Row(
@@ -191,12 +189,12 @@ private fun ServiceCard(server: CatalogServer, selection: McpSelection, status: 
                 horizontalArrangement = Arrangement.spacedBy(Space.sm),
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(server.title, style = MaterialTheme.typography.titleSmall, color = palette.ink)
+                    Text(server.title, style = MaterialTheme.typography.headlineMedium, color = palette.ink)
                     Surface(shape = RoundedCornerShape(Radius.sm), color = palette.accentSoft) {
                         Text(
                             stringResource(if (server.official) R.string.mcp_official else R.string.mcp_community),
                             modifier = Modifier.padding(horizontal = Space.sm, vertical = Space.xs),
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.bodyMedium,
                             color = palette.accentOnSoft,
                         )
                     }
@@ -205,10 +203,10 @@ private fun ServiceCard(server: CatalogServer, selection: McpSelection, status: 
                     onChange(selection.copy(enabled = if (on) selection.enabled + server.id else selection.enabled - server.id))
                 }
             }
-            Text(server.description, style = MaterialTheme.typography.bodySmall, color = palette.ink2)
+            Text(server.description, style = MaterialTheme.typography.bodyMedium, color = palette.ink2)
             if (enabled) {
                 server.keys.forEach { key ->
-                    OutlinedTextField(
+                    LilyTextField(
                         value = selection.keys[key.name].orEmpty(),
                         onValueChange = { onChange(selection.copy(keys = selection.keys + (key.name to it.trim()))) },
                         label = { Text(key.label) },
@@ -221,7 +219,7 @@ private fun ServiceCard(server: CatalogServer, selection: McpSelection, status: 
                 }
                 val missing = server.keys.filter { selection.keys[it.name].isNullOrBlank() }.map { it.label }
                 if (missing.isNotEmpty()) {
-                    Text(stringResource(R.string.mcp_missing_key, missing.joinToString("、")), style = MaterialTheme.typography.bodySmall,
+                    Text(stringResource(R.string.mcp_missing_key, missing.joinToString("、")), style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.error)
                 }
             }
@@ -242,7 +240,7 @@ private fun StatusLine(status: ServerStatus) {
             if (status.connected) stringResource(R.string.mcp_connected, status.toolCount)
             else stringResource(R.string.mcp_failed, status.error ?: "?"),
             modifier = Modifier.padding(horizontal = Space.sm, vertical = Space.xs),
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium,
             color = if (status.connected) palette.accentOnSoft else palette.onErrorContainer,
         )
     }
@@ -260,10 +258,8 @@ private fun CustomServers(selection: McpSelection, status: Map<String, ServerSta
 
     SettingsNote(stringResource(R.string.mcp_custom_hint))
     selection.custom.forEachIndexed { i, c ->
-        Surface(
+        LilyCard(
             Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(Radius.md),
-            color = palette.surfaceLow,
         ) {
             Column(Modifier.padding(Space.lg), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -281,14 +277,14 @@ private fun CustomServers(selection: McpSelection, status: Map<String, ServerSta
             }
         }
     }
-    OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text(stringResource(R.string.mcp_custom_name)) },
+    LilyTextField(value = title, onValueChange = { title = it }, label = { Text(stringResource(R.string.mcp_custom_name)) },
         singleLine = true, modifier = Modifier.fillMaxWidth())
-    OutlinedTextField(
+    LilyTextField(
         value = url, onValueChange = { url = it.trim() }, label = { Text(stringResource(R.string.mcp_custom_url)) },
         isError = problem != null, supportingText = { problem?.let { Text(stringResource(R.string.mcp_custom_invalid, it)) } },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), singleLine = true, modifier = Modifier.fillMaxWidth(),
     )
-    OutlinedTextField(
+    LilyTextField(
         value = auth, onValueChange = { auth = it }, label = { Text(stringResource(R.string.mcp_custom_auth)) },
         visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth(),
     )

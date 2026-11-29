@@ -322,7 +322,7 @@ private fun MemoryEmbeddingSection(
     val urlError = value.baseUrl.isNotBlank() && normalized.requestUrl == null
     val modelError = value.model.isNotBlank() && !normalized.modelValid
     val keyError = !normalized.keyValid
-    OutlinedTextField(
+    LilyTextField(
         value = value.baseUrl,
         onValueChange = { if (it.length <= MemoryEmbeddingSettings.MAX_BASE_URL) onChange(value.copy(baseUrl = it)) },
         label = { Text(stringResource(R.string.models_embedding_base_url)) },
@@ -333,7 +333,7 @@ private fun MemoryEmbeddingSection(
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
     )
-    OutlinedTextField(
+    LilyTextField(
         value = value.model,
         onValueChange = { if (it.length <= MemoryEmbeddingSettings.MAX_MODEL) onChange(value.copy(model = it)) },
         label = { Text(stringResource(R.string.models_embedding_model)) },
@@ -341,7 +341,7 @@ private fun MemoryEmbeddingSection(
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
     )
-    OutlinedTextField(
+    LilyTextField(
         value = value.apiKey,
         onValueChange = { if (it.length <= MemoryEmbeddingSettings.MAX_API_KEY) onChange(value.copy(apiKey = it)) },
         label = { Text(stringResource(R.string.models_embedding_api_key)) },

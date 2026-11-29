@@ -510,7 +510,7 @@ private fun ImageSettingsScreen(graph: AppGraph, onBack: () -> Unit) {
                 SettingsNote("这两家都支持通用生图接口；别的家还没有这个接口。")
             }
             SettingsGroup("图片模型") {
-                OutlinedTextField(
+                LilyTextField(
                     value = stored.image.model,
                     onValueChange = {
                         store.save(store.current.copy(image = store.current.image.copy(model = it)))
@@ -534,7 +534,7 @@ private fun ImageSettingsScreen(graph: AppGraph, onBack: () -> Unit) {
             if (!arkDrivesImage) {
                 SettingsGroup("生图密钥") {
                     var showImageKey by remember { mutableStateOf(false) }
-                    OutlinedTextField(
+                    LilyTextField(
                         value = stored.image.apiKey,
                         onValueChange = {
                             store.save(store.current.copy(image = store.current.image.copy(apiKey = it)))
@@ -620,7 +620,7 @@ private fun DialogueScreen(graph: AppGraph, onBack: () -> Unit) {
             }
         }
         SettingsGroup("主动操作") {
-            OutlinedTextField(
+            LilyTextField(
                 value = form.maxSteps,
                 onValueChange = { persist(form.copy(maxSteps = it)) },
                 label = { Text(stringResource(R.string.settings_max_steps)) },
@@ -723,7 +723,7 @@ private fun ReplyMode.description() = when (this) {
 internal fun VoiceSection(voice: SettingsForm.VoiceForm, onChange: (SettingsForm.VoiceForm) -> Unit) {
     var showKey by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    OutlinedTextField(
+    LilyTextField(
         value = voice.baseUrl,
         onValueChange = { onChange(voice.copy(baseUrl = it)) },
         label = { Text(stringResource(R.string.settings_base_url)) },
@@ -732,14 +732,14 @@ internal fun VoiceSection(voice: SettingsForm.VoiceForm, onChange: (SettingsForm
         trailingIcon = { CopyUrlButton(voice.baseUrl, context) },
         modifier = Modifier.fillMaxWidth(),
     )
-    OutlinedTextField(
+    LilyTextField(
         value = voice.model,
         onValueChange = { onChange(voice.copy(model = it)) },
         label = { Text(stringResource(R.string.settings_model)) },
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
     )
-    OutlinedTextField(
+    LilyTextField(
         value = voice.apiKey,
         onValueChange = { onChange(voice.copy(apiKey = it)) },
         label = { Text(stringResource(R.string.settings_api_key)) },
@@ -859,7 +859,7 @@ internal fun ModelSection(
         )
     }
     FieldLabel(stringResource(R.string.settings_base_url)) {
-        OutlinedTextField(
+        LilyTextField(
             value = model.baseUrl,
             onValueChange = { if (custom) onChange(model.copy(baseUrl = it)) },
             readOnly = !custom,
@@ -871,7 +871,7 @@ internal fun ModelSection(
     }
     FieldLabel(stringResource(R.string.settings_model)) {
         Box {
-            OutlinedTextField(
+            LilyTextField(
                 value = model.model,
                 onValueChange = { onChange(model.copy(model = it)) },
                 singleLine = true,
@@ -928,7 +928,7 @@ internal fun ModelSection(
             stringResource(R.string.settings_api_key)
         },
     ) {
-        OutlinedTextField(
+        LilyTextField(
             value = model.apiKey,
             onValueChange = { onChange(model.copy(apiKey = it)) },
             singleLine = true,
@@ -947,7 +947,7 @@ internal fun ModelSection(
     }
     if (model.vendor.keyOptional) SettingsNote(stringResource(R.string.models_key_optional))
     FieldLabel(stringResource(R.string.settings_temperature)) {
-        OutlinedTextField(
+        LilyTextField(
             value = model.temperature,
             onValueChange = { onChange(model.copy(temperature = it)) },
             isError = !model.temperatureValid,

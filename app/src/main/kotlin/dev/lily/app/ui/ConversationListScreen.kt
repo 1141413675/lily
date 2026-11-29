@@ -267,7 +267,7 @@ private fun CreateAgentDialog(
         onDismissRequest = onDismiss,
         title = { Text("添加好友") },
         text = {
-            OutlinedTextField(
+            LilyTextField(
                 value = name,
                 onValueChange = {
                     onNameChange(it.replace('\n', ' ').replace('\r', ' '))

@@ -2,6 +2,7 @@ package dev.lily.app.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -99,10 +100,14 @@ fun SkillsScreen(graph: AppGraph, onBack: (() -> Unit)? = null) {
             }
         }
         if (state.loading) {
-            LinearProgressIndicator(
+            // §8：动效词汇表里只有六种，「不知道要多久的忙」用转圈弧，
+            // 线性进度条是另造的动效。
+            Box(
                 Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = Space.sm),
-                trackColor = palette.accentSoft,
-            )
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                SpinningArc(description = null)
+            }
         }
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -111,29 +116,25 @@ fun SkillsScreen(graph: AppGraph, onBack: (() -> Unit)? = null) {
         ) {
             if (!state.loading && state.skills.isEmpty()) {
                 item {
-                    Surface(
+                    LilyCard(
                         Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(Radius.lg),
-                        color = palette.surface,
                     ) {
                         SettingsNote(
-                            stringResource(R.string.skills_empty, graph.skillsDir.path),
+                            stringResource(R.string.skills_empty),
                             Modifier.padding(Space.xl),
                         )
                     }
                 }
             }
             items(state.skills, key = { it.name }) { skill ->
-                Surface(
+                LilyCard(
                     Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(Radius.lg),
-                    color = palette.surface,
                 ) {
                     Column(Modifier.padding(Space.xl), verticalArrangement = Arrangement.spacedBy(Space.sm)) {
-                        Text(skill.name, style = MaterialTheme.typography.titleSmall, color = palette.ink)
+                        Text(skill.name, style = MaterialTheme.typography.headlineMedium, color = palette.ink)
                         Text(
                             skill.description,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodyMedium,
                             color = palette.ink2,
                         )
                         if (skill.apps.isNotEmpty()) {
@@ -146,7 +147,8 @@ fun SkillsScreen(graph: AppGraph, onBack: (() -> Unit)? = null) {
                                 )
                             }
                         }
-                        Text(skill.source, style = MaterialTheme.typography.labelSmall, color = palette.ink2)
+                        // §6：来源是文件路径，属于工程术语，用户不需要看。
+                        Text("来自技能文件夹", style = MaterialTheme.typography.bodyMedium, color = palette.ink2)
                     }
                 }
             }
@@ -167,8 +169,9 @@ fun SkillsScreen(graph: AppGraph, onBack: (() -> Unit)? = null) {
                         contentColor = palette.onErrorContainer,
                     ) {
                         Column(Modifier.padding(Space.lg), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-                            Text(p.message, style = MaterialTheme.typography.bodySmall)
-                            Text(p.source + (p.line?.let { ":$it" } ?: ""), style = MaterialTheme.typography.labelSmall)
+                            Text(p.message, style = MaterialTheme.typography.bodyMedium)
+                            // §6：文件路径与行号不外抛，细节进详情页。
+                            Text("来自技能文件夹", style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }

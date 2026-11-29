@@ -48,7 +48,7 @@
     <!-- Skills -->
     <string name="skills_title">会做的事</string>
     <string name="skills_reload">重新加载</string>
-    <string name="skills_empty">还没有技能。把技能文件夹放到 %1$s 后点重新加载。</string>
+    <string name="skills_empty">还没有技能。把技能文件放进应用内的技能文件夹后点重新加载。</string>
     <string name="skills_problems">加载问题</string>
     <string name="skills_apps">App：%1$s</string>
 
