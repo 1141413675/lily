@@ -33,6 +33,14 @@ class McpConfig(val servers: List<McpServerConfig> = emptyList(), val warnings: 
     override fun toString() = "McpConfig(servers=$servers, warnings=$warnings)"
 
     companion object {
+        /**
+         * 配置里 `${NAME}` 占位符的正则。
+         *
+         * 收尾的 `}` 必须转义：JVM 的 java.util.regex 容忍裸花括号，
+         * Android 的 ICU 引擎不容忍——不转义就只有真机会崩。
+         */
+        internal const val ENV_PLACEHOLDER_PATTERN = "\\$\\{([A-Za-z_][A-Za-z0-9_]*)\\}"
+
         fun load(file: File, env: Map<String, String> = System.getenv()): McpConfig =
             if (file.exists()) parse(file.readText(), env) else McpConfig()
 
@@ -60,7 +68,7 @@ class McpConfig(val servers: List<McpServerConfig> = emptyList(), val warnings: 
                 val secrets = mutableSetOf<String>()
                 fun substitute(element: JsonElement): JsonElement = when (element) {
                     is JsonPrimitive -> if (!element.isString) element else JsonPrimitive(
-                        Regex("\\$\\{([A-Za-z_][A-Za-z0-9_]*)}").replace(element.content) { match ->
+                        Regex(ENV_PLACEHOLDER_PATTERN).replace(element.content) { match ->
                             val variable = match.groupValues[1]
                             env[variable]?.also { secrets += it } ?: run { missing += variable; "" }
                         }
@@ -68,7 +76,13 @@ class McpConfig(val servers: List<McpServerConfig> = emptyList(), val warnings: 
                     is JsonArray -> JsonArray(element.map(::substitute))
                     is JsonObject -> JsonObject(element.mapValues { substitute(it.value) })
                 }
-                val fields = substitute(JsonObject(raw.filterKeys { !it.startsWith("_") })) as JsonObject
+                val fields = try {
+                    substitute(JsonObject(raw.filterKeys { !it.startsWith("_") })) as JsonObject
+                } catch (_: Exception) {
+                    // 一份配置坏掉不该拖垮整个 App：跳过这个服务，其余照常用。
+                    warnings += "服务器 $name 未启用：配置字段无效"
+                    return@forEach
+                }
                 if (missing.isNotEmpty()) {
                     missing.forEach { warnings += "服务器 $name 未启用：缺少环境变量 $it" }
                     return@forEach

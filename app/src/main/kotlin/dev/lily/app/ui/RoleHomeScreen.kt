@@ -91,7 +91,9 @@ internal fun RoleHomeScreen(
     val name = profile.nickname.trim().ifBlank { stringResource(R.string.app_name) }
     val pronoun = profile.gender.pronoun
 
-    SettingsSubpage(title = name, onBack = onBack) {
+    // 内容区不自带滚动：下面三个标签页里有两个是 LazyList，
+    // 套在 verticalScroll 里会拿到无限高度约束——Compose 直接崩。
+    SettingsSubpage(title = name, onBack = onBack, scroll = false) {
         // ── 头部：头像 + 名字 + 三个数字 ──
         Column(
             Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = Space.lg),
@@ -140,8 +142,8 @@ internal fun RoleHomeScreen(
         HomeTabBar(tab, onPick = { tab = it })
 
         when (tab) {
-            HomeTab.POSTS -> HomePosts(herPosts, name)
-            HomeTab.PHOTOS -> HomePhotos(photos, onOpen = { viewingPhoto = it })
+            HomeTab.POSTS -> HomePosts(herPosts, name, Modifier.weight(1f))
+            HomeTab.PHOTOS -> HomePhotos(photos, onOpen = { viewingPhoto = it }, modifier = Modifier.weight(1f))
             HomeTab.PROFILE -> HomeProfile(profile)
         }
     }
@@ -206,14 +208,14 @@ private fun HomeTabBar(current: HomeTab, onPick: (HomeTab) -> Unit) {
 
 /** 动态列表：只读浏览。 */
 @Composable
-private fun HomePosts(posts: List<FeedStore.Post>, herName: String) {
+private fun HomePosts(posts: List<FeedStore.Post>, herName: String, modifier: Modifier = Modifier) {
     val palette = LocalLilyPalette.current
     if (posts.isEmpty()) {
         HomeEmpty(stringResource(R.string.home_posts_empty))
         return
     }
     LazyColumn(
-        Modifier.fillMaxWidth(),
+        modifier.fillMaxWidth(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(
             horizontal = Space.page,
             vertical = Space.md,
@@ -272,14 +274,14 @@ private fun HomePostImages(images: List<String>) {
 
 /** 照片墙：三列网格。 */
 @Composable
-private fun HomePhotos(photos: List<String>, onOpen: (String) -> Unit) {
+private fun HomePhotos(photos: List<String>, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
     if (photos.isEmpty()) {
         HomeEmpty(stringResource(R.string.home_photos_empty))
         return
     }
     LazyVerticalGrid(
         columns = GridCells.Fixed(3),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(Space.sm),
         horizontalArrangement = Arrangement.spacedBy(Space.sm),
         verticalArrangement = Arrangement.spacedBy(Space.sm),

@@ -43,6 +43,9 @@ sealed class DebugCommand {
     /** 灌几条少样本，看挑选结果。 */
     data object Style : DebugCommand()
 
+    /** 走一遍 MCP 配置解析，把结果写文件——正则在真机上和 JVM 上不一样，只能在这儿验。 */
+    data object Mcp : DebugCommand()
+
     /** 探一次实时通道的建连，把服务端真实原因写文件。 */
 
 
@@ -60,6 +63,7 @@ sealed class DebugCommand {
         const val ACTION_MEDIA = "dev.lily.debug.MEDIA"
         const val ACTION_SONG = "dev.lily.debug.SONG"
             const val ACTION_STYLE = "dev.lily.debug.STYLE"
+        const val ACTION_MCP = "dev.lily.debug.MCP"
         const val EXTRA_TEXT = "text"
         const val EXTRA_GOAL = "goal"
         const val EXTRA_SKILL = "skill"
@@ -84,6 +88,7 @@ sealed class DebugCommand {
             ACTION_MEDIA -> Media
             ACTION_SONG -> extra(EXTRA_TEXT)?.trim()?.takeIf { it.isNotEmpty() }?.let(::Song)
             ACTION_STYLE -> Style
+            ACTION_MCP -> Mcp
             ACTION_COMPANION_TOOL -> extra(EXTRA_TOOL)?.trim()?.takeIf { it.isNotEmpty() }
                 ?.let { CompanionTool(it, extra(EXTRA_TEXT).orEmpty()) }
             else -> null

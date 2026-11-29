@@ -203,7 +203,9 @@ class AgentSession(
             logUtterance("assistant", PaymentSafety.REFUSAL)
             return Submit.Refused
         }
-        val agent = agent()
+        // 取 Agent 可能因为配置坏掉而抛——那也该是「这一条没发出去」，
+        // 不该把整个 App 打死（尤其在通话里，一句话就崩掉）。
+        val agent = runCatching { agent() }.getOrNull()
         if (agent == null) {
             addUser(message, display, quote)
             add(ChatItem.Error(ids.incrementAndGet(), texts.notConfigured))

@@ -103,7 +103,10 @@ class McpCatalog(val servers: List<CatalogServer>) {
                 }
             }
         }
-        val parsed = McpConfig.parse(json.toString(), selection.keys)
+        // 解析里的占位符替换可能抛（配置写坏了）——那也只是这个服务不能用，
+        // 不该把调用方一起带崩。
+        val parsed = runCatching { McpConfig.parse(json.toString(), selection.keys) }
+            .getOrElse { McpConfig(warnings = listOf("MCP 配置解析失败，已暂时停用外部服务")) }
         return McpConfig(parsed.servers, warnings + parsed.warnings)
     }
 

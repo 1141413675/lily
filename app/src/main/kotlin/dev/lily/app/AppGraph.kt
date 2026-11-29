@@ -155,8 +155,17 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
 
     /** MCP config of [selection] plus the HTTP servers of the optional `mcp.json` (stdio needs a desktop). */
     fun mcpConfig(selection: McpSelection): McpConfig {
-        val ticked = McpCatalog.builtIn.toConfig(selection, McpPlatform.ANDROID)
-        val file = McpConfig.load(mcpFile, emptyMap())
+        // MCP 是可选服务，配置坏了不该把聊天带崩——尤其是在通话里崩，一句话就整个 App 没了。
+        val ticked = runCatching { McpCatalog.builtIn.toConfig(selection, McpPlatform.ANDROID) }
+            .getOrElse { error ->
+                Log.w(TAG, "mcp: 配置解析失败，已跳过外部服务：${error.message}")
+                McpConfig(warnings = listOf("外部服务配置无效，已暂时停用"))
+            }
+        val file = runCatching { McpConfig.load(mcpFile, emptyMap()) }
+            .getOrElse { error ->
+                Log.w(TAG, "mcp: mcp.json 读取失败：${error.message}")
+                McpConfig()
+            }
         val fileServers = file.servers.filter { it.enabled && it.url != null && ticked.servers.none { t -> t.name == it.name } }
         (ticked.warnings + file.warnings).forEach { Log.w(TAG, "mcp: $it") }
         return McpConfig(ticked.servers + fileServers, ticked.warnings + file.warnings)

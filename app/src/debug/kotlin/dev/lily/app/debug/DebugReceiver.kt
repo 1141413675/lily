@@ -142,6 +142,28 @@ class DebugReceiver : BroadcastReceiver() {
                     }
                 }
             }
+            DebugCommand.Mcp -> {
+                val appContext = context.applicationContext
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    val out = StringBuilder()
+                    runCatching {
+                        // 真机上的正则引擎是 ICU，比 JVM 严：占位符的收尾 `}` 没转义就报语法错。
+                        // 这里跑的就是当初崩掉的那条路径——真的去解析一份带占位符的配置。
+                        val parsed = dev.lily.mcp.McpConfig.parse(
+                            """{"mcpServers":{"http":{"url":"https://example.test?key=${'$'}{TOKEN}"}}}""",
+                            mapOf("TOKEN" to "secret"),
+                        )
+                        out.append("parsed servers=${parsed.servers.size}\n")
+                        out.append("url=${parsed.servers.firstOrNull()?.url}\n")
+                        out.append("warnings=${parsed.warnings}\n")
+                        val config = graph.mcpConfig(dev.lily.mcp.McpSelection())
+                        out.append("mcp servers=${config.servers.size} warnings=${config.warnings}\n")
+                    }.onFailure { out.append("ERROR: ${it.message}\n") }
+                    runCatching {
+                        appContext.filesDir.resolve("mcp-test.txt").writeText(out.toString())
+                    }
+                }
+            }
             is DebugCommand.Song -> {
                 val appContext = context.applicationContext
                 kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {

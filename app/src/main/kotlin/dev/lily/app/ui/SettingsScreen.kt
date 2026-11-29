@@ -363,11 +363,17 @@ internal fun SettingsHomeRow(
     }
 }
 
-/** 二级设置页的固定标题栏和可滚动内容。 */
+/**
+ * 二级设置页的固定标题栏和可滚动内容。
+ *
+ * [scroll] 为 false 时内容区不自带滚动：里面要放 LazyColumn/LazyVerticalGrid 时用，
+ * 由内容自己滚。两层竖向滚动套在一起会让 LazyList 拿到无限高度约束，直接崩。
+ */
 @Composable
 internal fun SettingsSubpage(
     title: String,
     onBack: () -> Unit,
+    scroll: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     BackHandler(onBack = onBack)
@@ -396,7 +402,9 @@ internal fun SettingsSubpage(
         }
         HorizontalDivider(color = palette.line)
         Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState())
+            Modifier
+                .weight(1f)
+                .then(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                 .padding(start = Space.page, top = Space.lg, end = Space.page, bottom = Space.block),
             verticalArrangement = Arrangement.spacedBy(24.dp),
             content = content,
