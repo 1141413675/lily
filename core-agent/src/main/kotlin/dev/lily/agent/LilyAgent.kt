@@ -65,6 +65,10 @@ class LilyAgent(
     private val postDynamic: (suspend (text: String) -> String)? = null,
     /** 查健康数据；null 表示这台设备没接健康数据，工具不会出现在清单里。 */
     private val healthQuery: (suspend (metric: String, date: String?) -> String)? = null,
+    /** 查日程；null 表示没授权读日历。 */
+    private val calendarQuery: (suspend (scope: String) -> String)? = null,
+    /** 控制音乐播放；null 表示这台设备不能控制。 */
+    private val mediaControl: (suspend (action: String) -> String)? = null,
     /**
      * 每轮注入的健康小节。
      *
@@ -72,6 +76,13 @@ class LilyAgent(
      * 没有数据时返回空串，这一轮就当没这回事。
      */
     private val healthContext: suspend () -> String = { "" },
+    /**
+     * 每轮注入的日程小节。
+     *
+     * 她得先看见日程才能主动关心（「你待会儿有会，别忘了」），
+     * 所以这跟健康数据一样是每轮注入，不是等被问才查。
+     */
+    private val scheduleContext: suspend () -> String = { "" },
 ) : Agent {
     private val loop = OperatorLoop(operator, device, sentinel, users, config, safetyAudit)
     private val flows = FlowRunner(loop, users)
@@ -105,6 +116,8 @@ class LilyAgent(
             sendImage = sendImage,
             postDynamic = postDynamic,
             healthQuery = healthQuery,
+            calendarQuery = calendarQuery,
+            mediaControl = mediaControl,
             phoneTask = { goal, skill -> runPhoneTask(goal, skill, listener, stop) },
         )
         try {
@@ -196,6 +209,8 @@ class LilyAgent(
             AgentTools.POST_DYNAMIC -> postDynamic != null
             // 没接健康数据就不出现在清单里，她也就不会假装读得到。
             AgentTools.HEALTH_QUERY -> healthQuery != null
+            AgentTools.CALENDAR_QUERY -> calendarQuery != null
+            AgentTools.MEDIA_CONTROL -> mediaControl != null
             else -> true
         }
     }
@@ -277,6 +292,9 @@ class LilyAgent(
         val context = quietly("") { contextNotes() }.trim()
         if (context.isNotEmpty()) append("\n\n").append(context)
         append("\n\n").append(Prompts.nowSection(LocalTimeContext.describe(clock(), lastInteractionMillis = lastInteraction())))
+        // 日程小节紧跟时间：她先知道「现在是几号」，再看「今天有什么事」。
+        val schedule = quietly("") { scheduleContext() }.trim()
+        if (schedule.isNotEmpty()) append("\n\n").append(schedule)
         // 健康小节紧跟时间：她先知道「现在是几号」，再看「今天走了多少步」。
         val health = quietly("") { healthContext() }.trim()
         if (health.isNotEmpty()) {

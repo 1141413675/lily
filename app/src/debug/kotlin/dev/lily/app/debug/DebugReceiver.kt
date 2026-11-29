@@ -123,6 +123,38 @@ class DebugReceiver : BroadcastReceiver() {
                     }
                 }
             }
+            DebugCommand.Media -> {
+                val appContext = context.applicationContext
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    val out = StringBuilder()
+                    runCatching {
+                        val media = graph.media
+                        out.append("isPlaying=${media.isPlaying()}\n")
+                        out.append("title=${media.currentTitle()}\n")
+                        out.append("artist=${media.currentArtist()}\n")
+                        out.append("pause-ok=${media.command(dev.lily.app.device.MediaAction.PAUSE)}\n")
+                    }.onFailure { out.append("ERROR: ${it.message}\n") }
+                    runCatching {
+                        appContext.filesDir.resolve("media-test.txt").writeText(out.toString())
+                    }
+                }
+            }
+            DebugCommand.Calendar -> {
+                val appContext = context.applicationContext
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    val out = StringBuilder()
+                    runCatching {
+                        val schedule = graph.calendar.read(java.time.LocalDate.now())
+                        out.append("events=${schedule.events.size}\n")
+                        schedule.events.forEach { out.append("- ${it.describe()}\n") }
+                        out.append("--- section ---\n")
+                        out.append(dev.lily.app.device.DeviceNarrator.scheduleSection(schedule))
+                    }.onFailure { out.append("ERROR: ${it.message}\n") }
+                    runCatching {
+                        appContext.filesDir.resolve("calendar-test.txt").writeText(out.toString())
+                    }
+                }
+            }
             DebugCommand.Capability -> {
                 val appContext = context.applicationContext
                 val settings = graph.settings.current

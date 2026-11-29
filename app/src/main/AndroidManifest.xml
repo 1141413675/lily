@@ -20,6 +20,9 @@
     <!-- 健康数据：计步与活动识别。系统健康数据（Health Connect）另有自己的权限体系，
          每个数据类型一条，声明在下面。 -->
     <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
+
+    <!-- 日历：让她知道你的日程。只读，不写入。 -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.health.READ_STEPS" />
     <uses-permission android:name="android.permission.health.READ_HEART_RATE" />
     <uses-permission android:name="android.permission.health.READ_RESTING_HEART_RATE" />

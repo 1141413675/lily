@@ -39,6 +39,10 @@ internal class ChatTools(
     private val postDynamic: (suspend (text: String) -> String)? = null,
     /** 查健康数据；null 表示这台设备没接健康数据，工具不会出现在清单里。 */
     private val healthQuery: (suspend (metric: String, date: String?) -> String)? = null,
+    /** 查日程；null 表示没授权读日历。 */
+    private val calendarQuery: (suspend (scope: String) -> String)? = null,
+    /** 控制音乐播放；null 表示这台设备不能控制。 */
+    private val mediaControl: (suspend (action: String) -> String)? = null,
 ) {
     /**
      * 这一轮里已经用过的「身体」能力。
@@ -65,6 +69,10 @@ internal class ChatTools(
                 ?: error("这里发不了动态，请告诉用户你没法现在发一条")
             AgentTools.HEALTH_QUERY -> healthQuery?.let { health(args, it) }
                 ?: error("这里还读不到健康数据，请告诉用户先在设置里接上健康数据")
+            AgentTools.CALENDAR_QUERY -> calendarQuery?.let { calendar(args, it) }
+                ?: error("这里还读不到日历，请告诉用户先在设置里授权读取日历")
+            AgentTools.MEDIA_CONTROL -> mediaControl?.let { media(args, it) }
+                ?: error("这里还控制不了手机上的音乐")
             else -> external(call, taskId, emit)
         }
     } catch (e: CancellationException) {
@@ -83,6 +91,23 @@ internal class ChatTools(
      * 返回的是能直接读的句子，不是原始记录——她要回答的是「你今天走了多少步」，
      * 不是把 8000 条心率记录念一遍。
      */
+    private suspend fun calendar(
+        args: JsonObject,
+        query: suspend (String) -> String,
+    ): String {
+        val scope = args["scope"]?.let { (it as? JsonPrimitive)?.content }?.trim().orEmpty()
+        return buildJsonObject { put("result", query(scope.ifBlank { "today" })) }.toString()
+    }
+
+    private suspend fun media(
+        args: JsonObject,
+        control: suspend (String) -> String,
+    ): String {
+        val action = args["action"]?.let { (it as? JsonPrimitive)?.content }?.trim().orEmpty()
+        if (action.isEmpty()) throw ToolArgumentException("缺少 action")
+        return buildJsonObject { put("result", control(action)) }.toString()
+    }
+
     private suspend fun health(
         args: JsonObject,
         query: suspend (String, String?) -> String,

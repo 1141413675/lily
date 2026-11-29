@@ -31,6 +31,12 @@ sealed class DebugCommand {
     /** 读一次健康数据，把结果写文件。 */
     data object Health : DebugCommand()
 
+    /** 读一次日程，把结果写文件。 */
+    data object Calendar : DebugCommand()
+
+    /** 读一次音乐状态，把结果写文件。 */
+    data object Media : DebugCommand()
+
     /** 探一次实时通道的建连，把服务端真实原因写文件。 */
 
 
@@ -44,6 +50,8 @@ sealed class DebugCommand {
         const val ACTION_ASR_TEST = "dev.lily.debug.ASR_TEST"
         const val ACTION_CAPABILITY = "dev.lily.debug.CAPABILITY"
         const val ACTION_HEALTH = "dev.lily.debug.HEALTH"
+        const val ACTION_CALENDAR = "dev.lily.debug.CALENDAR"
+        const val ACTION_MEDIA = "dev.lily.debug.MEDIA"
         const val EXTRA_TEXT = "text"
         const val EXTRA_GOAL = "goal"
         const val EXTRA_SKILL = "skill"
@@ -64,6 +72,8 @@ sealed class DebugCommand {
             ACTION_ASR_TEST -> AsrTest
             ACTION_CAPABILITY -> Capability
             ACTION_HEALTH -> Health
+            ACTION_CALENDAR -> Calendar
+            ACTION_MEDIA -> Media
             ACTION_COMPANION_TOOL -> extra(EXTRA_TOOL)?.trim()?.takeIf { it.isNotEmpty() }
                 ?.let { CompanionTool(it, extra(EXTRA_TEXT).orEmpty()) }
             else -> null

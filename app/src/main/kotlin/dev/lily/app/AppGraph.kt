@@ -116,6 +116,12 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
      */
     val health by lazy { dev.lily.app.health.HealthService(app) }
 
+    /** 手机上的日程：系统日历。 */
+    val calendar by lazy { dev.lily.app.device.SystemCalendarSource(app) }
+
+    /** 音乐播放控制：媒体键 + MediaSession。 */
+    val media by lazy { dev.lily.app.device.MediaControl(app) }
+
     /** 主角色的记忆库；健康规律往这里记。 */
     fun primaryMemory(): MemoryStore = memory
     private val embeddingClient by lazy { EmbeddingClient() }
@@ -521,7 +527,51 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
             healthQuery = { metric, date -> healthQueryText(metric, date) },
             // 每轮把今天的数据给她，她才能主动关心。
             healthContext = { health.contextText() },
+            // 日历：没授权就不给工具，工具不在清单里她就不会假装看得到。
+            calendarQuery = { scope -> calendarQueryText(scope) },
+            // 每轮把日程给她，她才能主动提「你待会儿有会」。
+            scheduleContext = { scheduleContextText() },
+            // 音乐控制：她能放歌，也能停。
+            mediaControl = { action -> mediaControlText(action) },
         )
+
+    /** 把 agent 的日程查询翻译成一句能直接读的答案。 */
+    private suspend fun calendarQueryText(scope: String): String {
+        val today = java.time.LocalDate.now()
+        val date = when (scope.lowercase()) {
+            "tomorrow" -> today.plusDays(1)
+            "week" -> today
+            else -> today
+        }
+        val schedule = calendar.read(date)
+        return dev.lily.app.device.DeviceNarrator.scheduleAnswer(scope.lowercase(), schedule)
+    }
+
+    /** 每轮注入的日程小节。 */
+    private suspend fun scheduleContextText(): String {
+        val schedule = calendar.read(java.time.LocalDate.now())
+        return dev.lily.app.device.DeviceNarrator.scheduleSection(schedule)
+    }
+
+    /** 把 agent 的音乐指令执行掉，并回报结果。 */
+    private fun mediaControlText(action: String): String {
+        val act = when (action.trim().lowercase()) {
+            "play" -> dev.lily.app.device.MediaAction.PLAY
+            "pause" -> dev.lily.app.device.MediaAction.PAUSE
+            "toggle" -> dev.lily.app.device.MediaAction.TOGGLE
+            "next" -> dev.lily.app.device.MediaAction.NEXT
+            "previous", "prev" -> dev.lily.app.device.MediaAction.PREVIOUS
+            "stop" -> dev.lily.app.device.MediaAction.STOP
+            else -> return "不认识这个指令：$action"
+        }
+        val ok = media.command(act)
+        return if (ok) {
+            val title = media.currentTitle()
+            if (title.isBlank()) "已经${act.label}了。" else "已经${act.label}了，现在放的是「$title」。"
+        } else {
+            "没能控制音乐，可能手机上没有正在放音的应用。"
+        }
+    }
 
     /** 把 agent 的健康查询翻译成一句能直接读的答案。 */
     private suspend fun healthQueryText(metric: String, date: String?): String {

@@ -20,8 +20,26 @@ object AgentTools {
     const val SEND_IMAGE = "send_image"
     const val POST_DYNAMIC = "post_dynamic"
     const val HEALTH_QUERY = "health_query"
+    const val CALENDAR_QUERY = "calendar_query"
+    const val MEDIA_CONTROL = "media_control"
 
     val specs: List<ToolSpec> = listOf(
+        ToolSpec(
+            CALENDAR_QUERY,
+            "查用户的日程（今天/明天有什么安排、要不要迟到了）。问起安排、几点有空时用它。",
+            schema(
+                listOf("scope"),
+                "scope" to str("要查哪天：today 今天、tomorrow 明天、week 未来七天；默认今天"),
+            ),
+        ),
+        ToolSpec(
+            MEDIA_CONTROL,
+            "控制手机上的音乐播放（继续/暂停/下一首/上一首）。她放歌、你说别放了时用。",
+            schema(
+                listOf("action"),
+                "action" to str("play 播放、pause 暂停、toggle 播放暂停切换、next 下一首、previous 上一首"),
+            ),
+        ),
         ToolSpec(
             HEALTH_QUERY,
             "查用户的健康数据（步数、心率、睡眠、血压等）。问起她今天走了多少步、睡得好不好时用它。",

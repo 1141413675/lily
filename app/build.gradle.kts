@@ -76,6 +76,7 @@ dependencies {
     implementation(project(":core-sentinel"))
     implementation(project(":core-agent"))
     implementation(project(":core-health"))
+    implementation(project(":core-device"))
     implementation(project(":core-mcp"))
     implementation(project(":hands"))
 

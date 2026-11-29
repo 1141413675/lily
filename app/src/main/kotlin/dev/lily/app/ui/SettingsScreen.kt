@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.outlined.Api
+import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Extension
@@ -115,6 +116,7 @@ fun SettingsScreen(
     var skills by remember { mutableStateOf(false) }
     var services by remember { mutableStateOf(false) }
     var healthPage by remember { mutableStateOf(false) }
+    var devicePage by remember { mutableStateOf(false) }
     var models by remember { mutableStateOf(false) }
     var appearancePage by remember { mutableStateOf(false) }
     var backgroundPage by remember { mutableStateOf(false) }
@@ -126,6 +128,11 @@ fun SettingsScreen(
     // 无障碍服务是「她能操作手机」的前提：这里给一个能直达系统开关的入口。
     val context = LocalContext.current
     var accessibilityOn by remember { mutableStateOf(accessibilityEnabled(context)) }
+    // 日历授权状态：没授权就说没授权，别含糊。
+    var deviceStatus by remember { mutableStateOf("未授权") }
+    LaunchedEffect(Unit) {
+        deviceStatus = if (graph.calendar.available()) "已授权" else "未授权"
+    }
     // 健康数据的接入状态：接上了就说接了哪些，没接上说清楚为什么。
     var healthStatus by remember { mutableStateOf("未接入") }
     LaunchedEffect(Unit) {
@@ -149,6 +156,7 @@ fun SettingsScreen(
     }
     val subpage = models || skills || services || safety || healthPage ||
         appearancePage || backgroundPage || imagePage || dialoguePage || storagePage || profilePage ||
+        devicePage ||
         trashPage
     LaunchedEffect(subpage) { onSubpageChange(subpage) }
     DisposableEffect(Unit) { onDispose { onSubpageChange(false) } }
@@ -166,6 +174,10 @@ fun SettingsScreen(
     }
     if (safety) {
         SubpageEnter { SafetyScreen(graph, onBack = { safety = false }) }
+        return
+    }
+    if (devicePage) {
+        SubpageEnter { DeviceSettingsScreen(graph, onBack = { devicePage = false }) }
         return
     }
     if (healthPage) {
@@ -268,6 +280,10 @@ fun SettingsScreen(
                     stringResource(R.string.settings_health_entry), Icons.Outlined.FavoriteBorder,
                     healthStatus,
                 ) { healthPage = true }
+                SettingsHomeRow(
+                    stringResource(R.string.settings_device_entry), Icons.Outlined.CalendarMonth,
+                    deviceStatus,
+                ) { devicePage = true }
                 SettingsHomeRow(stringResource(R.string.settings_safety_entry), Icons.Outlined.Shield) {
                     safety = true
                 }

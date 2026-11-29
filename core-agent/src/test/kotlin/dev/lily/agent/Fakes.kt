@@ -210,6 +210,8 @@ fun builtInToolNames(
     sendImage: Boolean = false,
     postDynamic: Boolean = false,
     health: Boolean = false,
+    calendar: Boolean = false,
+    media: Boolean = false,
 ): List<String> = AgentTools.specs
     .filter {
         when (it.name) {
@@ -217,6 +219,8 @@ fun builtInToolNames(
             AgentTools.POST_DYNAMIC -> postDynamic
             // 健康数据同理：设备没接上就不出现，她也就不会假装读得到。
             AgentTools.HEALTH_QUERY -> health
+            AgentTools.CALENDAR_QUERY -> calendar
+            AgentTools.MEDIA_CONTROL -> media
             else -> true
         }
     }

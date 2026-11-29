@@ -501,6 +501,16 @@
     <string name="settings_persona_entry">%1$s</string>
     <string name="settings_skills_entry">会做的事</string>
     <string name="settings_health_entry">健康数据</string>
+    <string name="settings_device_entry">日程与音乐</string>
+    <string name="settings_device_title">日程与音乐</string>
+    <string name="settings_device_calendar">读取你的日历</string>
+    <string name="settings_device_calendar_desc">授权后她知道你的安排，能主动提「你待会儿有会」。只读，不会改你的日历。</string>
+    <string name="settings_device_calendar_on">已授权</string>
+    <string name="settings_device_calendar_off">未授权</string>
+    <string name="settings_device_media">让她控制音乐</string>
+    <string name="settings_device_media_desc">她可以继续播放、暂停、切下一首。只会控制正在放音的应用，不会碰你的音乐文件。</string>
+    <string name="settings_device_today">今天的安排</string>
+    <string name="settings_device_empty">今天没有安排。</string>
     <string name="settings_image_entry">发图设置</string>
     <string name="settings_agent_background_title">聊天背景</string>
     <string name="home_stat_posts">动态</string>
