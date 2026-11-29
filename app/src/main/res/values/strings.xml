@@ -501,6 +501,8 @@
     <string name="settings_persona_entry">%1$s</string>
     <string name="settings_skills_entry">会做的事</string>
     <string name="settings_health_entry">健康数据</string>
+    <string name="appearance_background_group">聊天背景</string>
+    <string name="appearance_background_hint">这里是所有对话的默认背景。每个角色可以在自己的聊天信息里单独换一张。</string>
     <string name="settings_device_entry">日程与音乐</string>
     <string name="settings_device_title">日程与音乐</string>
     <string name="settings_device_calendar">读取你的日历</string>

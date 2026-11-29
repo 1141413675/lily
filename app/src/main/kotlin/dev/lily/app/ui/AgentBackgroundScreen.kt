@@ -8,7 +8,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.lily.app.AppGraph
 import dev.lily.app.R
 import dev.lily.app.appearance.ChatBackground
-import dev.lily.app.appearance.ChatBackdrop
 import dev.lily.app.persona.AgentDirectory
 import java.io.File
 
@@ -42,19 +41,6 @@ internal fun AgentBackgroundScreen(
                 },
                 trailing = { if (override == null) FollowMark() },
             )
-            ChatBackdrop.entries.forEach { backdrop ->
-                SettingsRow(
-                    title = backdrop.label,
-                    description = stringResource(R.string.settings_agent_background_builtin_desc),
-                    onClick = {
-                        graph.agentDirectory.setChatBackground(
-                            conversationId,
-                            (override ?: global).copy(backdrop = backdrop),
-                        )
-                    },
-                    trailing = { if (override?.backdrop == backdrop) FollowMark() },
-                )
-            }
         }
 
         // 自选照片：存到这个角色自己的目录。

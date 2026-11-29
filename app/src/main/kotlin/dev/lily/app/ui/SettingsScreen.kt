@@ -119,7 +119,6 @@ fun SettingsScreen(
     var devicePage by remember { mutableStateOf(false) }
     var models by remember { mutableStateOf(false) }
     var appearancePage by remember { mutableStateOf(false) }
-    var backgroundPage by remember { mutableStateOf(false) }
     var imagePage by remember { mutableStateOf(false) }
     var dialoguePage by remember { mutableStateOf(false) }
     var storagePage by remember { mutableStateOf(false) }
@@ -155,7 +154,7 @@ fun SettingsScreen(
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
     val subpage = models || skills || services || safety || healthPage ||
-        appearancePage || backgroundPage || imagePage || dialoguePage || storagePage || profilePage ||
+        appearancePage || imagePage || dialoguePage || storagePage || profilePage ||
         devicePage ||
         trashPage
     LaunchedEffect(subpage) { onSubpageChange(subpage) }
@@ -186,10 +185,6 @@ fun SettingsScreen(
     }
     if (appearancePage) {
         SubpageEnter { AppearanceScreen(graph, onBack = { appearancePage = false }) }
-        return
-    }
-    if (backgroundPage) {
-        SubpageEnter { ChatBackgroundScreen(graph, onBack = { backgroundPage = false }) }
         return
     }
     if (imagePage) {
@@ -256,13 +251,10 @@ fun SettingsScreen(
                     stringResource(R.string.settings_image_entry), Icons.Outlined.Image,
                     if (stored.image.enabled) "默认允许" else "默认关闭",
                 ) { imagePage = true }
+                // 明暗与背景都在「主题」里——拆成两个栏目会让用户以为它们各管各的。
                 SettingsHomeRow("主题", Icons.Outlined.Palette, stored.appearance.mode.label) {
                     appearancePage = true
                 }
-                SettingsHomeRow(
-                    "聊天背景", Icons.Outlined.PhotoLibrary,
-                    if (stored.appearance.hasImage) "自定义背景" else stored.appearance.backdrop.label,
-                ) { backgroundPage = true }
                 SettingsHomeRow("最近删除", Icons.Outlined.PhotoLibrary) { trashPage = true }
             }
             SettingsHomeGroup("高级设置") {
@@ -498,14 +490,9 @@ private fun AppearanceScreen(graph: AppGraph, onBack: () -> Unit) {
             }
         }
         SettingsNote(stringResource(R.string.appearance_mode_hint))
-    }
-}
-
-@Composable
-private fun ChatBackgroundScreen(graph: AppGraph, onBack: () -> Unit) {
-    val store = graph.settings
-    val stored by store.settings.collectAsStateWithLifecycle()
-    SettingsSubpage("聊天背景", onBack) {
+        // 明暗与背景都是「外观」，拆成两个栏目割裂了。
+        // 这里就是全局的默认——每个角色可以在自己的聊天信息里单独换一张。
+        SettingsNote(stringResource(R.string.appearance_background_hint))
         ChatBackgroundSection(stored.appearance) { appearance ->
             store.save(store.current.copy(appearance = appearance))
         }
