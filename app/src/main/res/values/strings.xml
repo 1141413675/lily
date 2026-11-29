@@ -158,8 +158,13 @@
     <string name="models_purpose_image">发图模型：她主动发照片给你时用的，按张计费。</string>
     <string name="models_purpose_tts">朗读模型：她开口说话时用的，把文字变成声音。</string>
     <string name="models_purpose_asr">识别模型：她听懂你说话时用的，把语音变成文字。</string>
-    <string name="models_unified_voice_key_hint">朗读、识别与通话要另一把：在火山引擎 IAM 控制台创建的账号级密钥。留空就沿用你自己配好的那套语音设置，不会被这里的方舟密钥覆盖。</string>
-    <string name="models_unified_voice_key_ark_only">这个语音密钥是方舟的，调不了豆包语音，朗读与通话会认证失败。请换成 IAM 的账号级密钥。</string>
+    <string name="models_unified_voice_key_hint">朗读、识别与通话要另一把：在「语音技术控制台 → API Key 管理」创建的语音密钥（不是方舟控制台那把 ark- 开头的）。留空就沿用你自己配好的那套语音设置，不会被这里的方舟密钥覆盖。</string>
+    <string name="models_unified_voice_key_ark_only">这个语音密钥是方舟的，调不了豆包语音，朗读与通话会认证失败。请到「语音技术控制台 → API Key 管理」重新创建一把填进来。</string>
+    <string name="models_unified_voice_key_where">到语音技术控制台创建</string>
+    <string name="models_unified_voice_test">测试语音</string>
+    <string name="models_unified_voice_testing">测试中…</string>
+    <string name="models_unified_voice_test_ok">语音正常，收到 %1$d 字节音频。</string>
+    <string name="models_unified_voice_test_fail">语音测试失败：%1$s</string>
     <string name="models_ark_use_all">所有模型都用火山方舟</string>
     <string name="models_ark_use_all_hint">聊天、操作、发图、朗读与通话全用这一个 密钥。关掉就各自按下面的设置来。</string>
     <string name="models_ark_use_chat">聊天</string>

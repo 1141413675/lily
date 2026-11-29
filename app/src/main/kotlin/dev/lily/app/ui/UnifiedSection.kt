@@ -29,6 +29,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -200,6 +201,7 @@ internal fun UnifiedSection(
     var vendorMenu by remember { mutableStateOf(false) }
     var showKey by remember { mutableStateOf(false) }
     val provider = form.toSettings()
+    val context = LocalContext.current
 
     FieldLabel(stringResource(R.string.models_unified_vendor)) {
         OutlinedButton(onClick = { vendorMenu = true }, modifier = Modifier.fillMaxWidth()) {
@@ -265,6 +267,16 @@ internal fun UnifiedSection(
         SettingsNote(stringResource(R.string.models_unified_voice_key_hint))
         if (provider.voiceKeyLooksArkOnly) {
             SettingsNote(stringResource(R.string.models_unified_voice_key_ark_only))
+        }
+        // 一键直达语音控制台的 API Key 管理页，别让人去方舟控制台白找。
+        TextButton(onClick = {
+            val intent = android.content.Intent(
+                android.content.Intent.ACTION_VIEW,
+                android.net.Uri.parse(VOLC_SPEECH_KEYS_URL),
+            )
+            runCatching { context.startActivity(intent) }
+        }) {
+            Text(stringResource(R.string.models_unified_voice_key_where))
         }
     }
 
@@ -412,6 +424,10 @@ private fun ArkAccountSection(
  *
  * 用户看到 `volc.seedasr.sauc.duration` 不知道是什么，只知道"那得是识别用的"。
  */
+/** 火山引擎「语音技术」控制台的 API Key 管理页。 */
+private const val VOLC_SPEECH_KEYS_URL =
+    "https://console.volcengine.com/speech/new/setting/apikeys?projectName=default"
+
 private fun voiceModelLabel(id: String): String = when {
     id.contains("seed-tts-3") -> "豆包 3.0（新一代）"
     id.contains("seed-tts-2") -> "豆包 2.0（稳定版）"

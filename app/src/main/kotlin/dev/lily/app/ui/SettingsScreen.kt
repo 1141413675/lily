@@ -993,6 +993,47 @@ internal fun TtsSection(form: SettingsForm.TtsForm, onChange: (SettingsForm.TtsF
     if (current.apiKey.trim().startsWith("ark-", ignoreCase = true)) {
         SettingsNote(stringResource(R.string.models_unified_voice_key_ark_only))
     }
+    VoiceTestButton(current)
+}
+
+/**
+ * 「测试语音」：填完立刻知道对不对，不用等下次说话才发现认证失败。
+ *
+ * 走的是真实朗读链路，所以报出来的原因跟实际通话会遇到的完全一样。
+ */
+@Composable
+private fun VoiceTestButton(config: SettingsForm.VoiceForm) {
+    var testing by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    TextButton(
+        enabled = !testing,
+        onClick = {
+            testing = true
+            result = null
+            scope.launch {
+                val outcome = runCatching {
+                    val bytes = dev.lily.app.voice.VoiceApi().speak(
+                        config.toSettings(),
+                        "测试",
+                    )
+                    context.getString(R.string.models_unified_voice_test_ok, bytes.size)
+                }
+                testing = false
+                result = outcome.fold(
+                    onSuccess = { it },
+                    onFailure = { it.message ?: it.javaClass.simpleName },
+                )
+            }
+        },
+    ) {
+        Text(
+            if (testing) stringResource(R.string.models_unified_voice_testing)
+            else stringResource(R.string.models_unified_voice_test),
+        )
+    }
+    result?.let { SettingsNote(it) }
 }
 /** 单行 URL 显示不下时，提供一个复制完整地址的入口。 */
 @Composable
