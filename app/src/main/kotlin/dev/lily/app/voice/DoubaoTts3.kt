@@ -58,13 +58,20 @@ object DoubaoTts3 {
      * 返回拼好的完整音频字节（mp3）。逐句调用即可，跟 2.0 的用法一样。
      */
     suspend fun speak(config: VoiceSettings, text: String): ByteArray = withContext(Dispatchers.IO) {
+        // 音色空了会拼出 `/text-to-speech//streaming`，服务端直接 404。
+        // 用这一代的兜底音色顶上，别让用户为了一个空值去手动选。
         val voiceId = config.voice.trim()
-        if (voiceId.isEmpty()) throw error("豆包 3.0 需要选一个音色")
+            .takeIf { dev.lily.app.voice.VoiceRouting.doubaoTtsMatches(
+                dev.lily.app.settings.VoiceVendor.DOUBAO3, it,
+            ) }
+            ?: dev.lily.app.settings.VoiceVendor.DOUBAO3.fallbackVoice
         val url = "${config.baseUrl.trimEnd('/')}/api/v3/text-to-speech/$voiceId/streaming"
         val body = buildString {
             append("{\"text\":").append(jsonString(text))
             append(",\"model_id\":").append(jsonString(config.model.ifBlank { MODEL_ID }))
-            append(",\"language_code\":\"zh-CN\"")
+            // 这个服务不认 "zh-CN"（会回 invalid_parameters: Unsupported language_code），
+            // 也不认 "zh-Hans"；不传就是按音色自带的语种走。
+            append(",\"language_code\":\"zh\"")
             append(",\"output_format\":{\"format\":\"mp3\",\"sample_rate\":24000,\"bit_rate\":64000}")
             append(",\"voice_settings\":{")
             append("\"speed\":").append(config.speed.coerceIn(0.5f, 2.0f))

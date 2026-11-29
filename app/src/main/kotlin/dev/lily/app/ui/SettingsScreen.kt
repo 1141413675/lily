@@ -1037,6 +1037,48 @@ internal fun VoiceTestButton(config: SettingsForm.VoiceForm) {
 }
 
 /**
+ * 「体检」：把火山引擎的各项能力挨个试一遍。
+ *
+ * 火山按资源授权，同一把 Key 可能这个能用那个不能用；
+ * 与其让用户一次次撞报错，不如一次列清楚。
+ */
+@Composable
+internal fun VolcCapabilityCheck(voiceKey: String, arkKey: String) {
+    var checking by remember { mutableStateOf(false) }
+    var results by remember { mutableStateOf<List<dev.lily.app.voice.VolcCapability.Result>?>(null) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    TextButton(
+        enabled = !checking && voiceKey.isNotBlank(),
+        onClick = {
+            checking = true
+            results = null
+            scope.launch {
+                val list = runCatching {
+                    dev.lily.app.voice.VolcCapability(context).probe(voiceKey, arkKey)
+                }.getOrElse { e ->
+                    listOf(
+                        dev.lily.app.voice.VolcCapability.Result(
+                            "error", "体检", false, e.message ?: e.javaClass.simpleName,
+                        ),
+                    )
+                }
+                checking = false
+                results = list
+            }
+        },
+    ) {
+        Text(
+            if (checking) stringResource(R.string.models_unified_voice_testing)
+            else stringResource(R.string.models_unified_capability_check),
+        )
+    }
+    results?.forEach { r ->
+        SettingsNote("${if (r.ok) "✅" else "⚠️"} ${r.title}：${r.detail}")
+    }
+}
+
+/**
  * 「测试识别」：拿最近一次通话录下的用户语音去跑一遍识别。
  *
  * 用已有录音而不是现录，不用麦克风权限、不打扰用户；

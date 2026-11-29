@@ -99,6 +99,26 @@ class DebugReceiver : BroadcastReceiver() {
                     Log.i(TAG, "debug: asr test done")
                 }
             }
+            DebugCommand.Capability -> {
+                val appContext = context.applicationContext
+                val settings = graph.settings.current
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    val out = StringBuilder()
+                    val key = settings.unified.voiceApiKey.ifBlank { settings.unified.apiKey }
+                    val ark = settings.unified.apiKey
+                    out.append("voiceKeyLen=${key.length} arkKeyLen=${ark.length}\n")
+                    runCatching {
+                        dev.lily.app.voice.VolcCapability(appContext).probe(key, ark).forEach { r ->
+                            out.append("${if (r.ok) "OK " else "FAIL "} ${r.title}: ${r.detail}\n")
+                        }
+                    }.onFailure {
+                        out.append("ERROR: ${it.message}\n")
+                    }
+                    runCatching {
+                        appContext.filesDir.resolve("capability.txt").writeText(out.toString())
+                    }
+                }
+            }
             is DebugCommand.CompanionTool -> {
                 // 直接触发她的一项能力，用来验证「她能主动发图 / 发动态」这条链路。
                 val pending = goAsync()

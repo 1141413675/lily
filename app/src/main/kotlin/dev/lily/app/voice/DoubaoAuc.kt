@@ -56,7 +56,9 @@ object DoubaoAuc {
     private fun submit(key: String, audio: ByteArray): String {
         val requestId = UUID.randomUUID().toString()
         val body = buildString {
-            append("""{"user":"lily","audio":{"data":"""")
+            // 提交时 user 是对象 {"uid": ...}；查询时才是字符串。写错服务端会回
+            // `need STRUCT type, but got: STRING`。
+            append("""{"user":{"uid":"lily"},"audio":{"data":"""")
             append(base64(audio))
             append("""","format":"wav","codec":"raw","rate":16000,"bits":16,"channel":1},""")
             append(""""request":{"model_name":"bigmodel","enable_itn":true,"enable_punc":true}}""")

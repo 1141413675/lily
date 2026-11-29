@@ -269,6 +269,12 @@ internal fun UnifiedSection(
         if (provider.voiceKeyLooksArkOnly) {
             SettingsNote(stringResource(R.string.models_unified_voice_key_ark_only))
         }
+        // 能力体检：一次问清服务端「哪些开通了、哪些没开通」，
+        // 免得一项一项撞报错。
+        VolcCapabilityCheck(
+            voiceKey = form.voiceApiKey.ifBlank { form.apiKey },
+            arkKey = form.apiKey,
+        )
         // 一键直达语音控制台的 API Key 管理页，别让人去方舟控制台白找。
         TextButton(onClick = {
             val intent = android.content.Intent(

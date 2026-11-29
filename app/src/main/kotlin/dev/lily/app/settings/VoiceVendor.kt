@@ -125,7 +125,11 @@ enum class VoiceVendor(
         vendor = this,
     )
 
-    /** 这一家的默认音色。留空则由人设页按性别给。 */
+    /**
+     * 这一家的默认音色。留空则由人设页按性别给。
+     *
+     * 豆包的音色由人设决定（男声/女声），所以这里仍然是空的。
+     */
     val defaultVoice: String
         get() = when (this) {
             OPENAI -> "alloy"
@@ -133,6 +137,21 @@ enum class VoiceVendor(
             MINIMAX -> "Chinese (Mandarin)_Warm_Bestie"
             ELEVENLABS -> ""
             else -> ""
+        }
+
+    /**
+     * 兜底音色：只在**音色完全没选**时用（比如统一接法刚切过来）。
+     *
+     * 豆包两代各有各的音色体系，**不能混用**：
+     * - 2.0 / 全双工 S2S 共用 `*_uranus_bigtts`；
+     * - 3.0 用 `multi_xxx_v3_uranus_bigtts`。
+     * 3.0 的地址里带着音色 ID，音色空了服务端直接 404。
+     */
+    val fallbackVoice: String
+        get() = when (this) {
+            DOUBAO -> "zh_female_vv_uranus_bigtts"
+            DOUBAO3 -> "multi_female_tuanzi_v3_uranus_bigtts"
+            else -> defaultVoice
         }
 
     /** 设置页里显示的 Key 提示。 */

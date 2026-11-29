@@ -25,6 +25,9 @@ sealed class DebugCommand {
     /** 用真实的识别链路测一次，把服务端原始原因写文件。 */
     data object AsrTest : DebugCommand()
 
+    /** 逐项体检火山引擎的各项能力。 */
+    data object Capability : DebugCommand()
+
     /** 探一次实时通道的建连，把服务端真实原因写文件。 */
 
 
@@ -36,6 +39,7 @@ sealed class DebugCommand {
         const val ACTION_CALL_NOTIFICATION = "dev.lily.debug.CALL_NOTIFICATION"
         const val ACTION_COMPANION_TOOL = "dev.lily.debug.COMPANION_TOOL"
         const val ACTION_ASR_TEST = "dev.lily.debug.ASR_TEST"
+        const val ACTION_CAPABILITY = "dev.lily.debug.CAPABILITY"
         const val EXTRA_TEXT = "text"
         const val EXTRA_GOAL = "goal"
         const val EXTRA_SKILL = "skill"
@@ -54,6 +58,7 @@ sealed class DebugCommand {
             ACTION_SAY -> extra(EXTRA_TEXT)?.trim()?.takeIf { it.isNotEmpty() }?.let(::Say)
             ACTION_CALL_NOTIFICATION -> CallNotification
             ACTION_ASR_TEST -> AsrTest
+            ACTION_CAPABILITY -> Capability
             ACTION_COMPANION_TOOL -> extra(EXTRA_TOOL)?.trim()?.takeIf { it.isNotEmpty() }
                 ?.let { CompanionTool(it, extra(EXTRA_TEXT).orEmpty()) }
             else -> null

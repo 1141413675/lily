@@ -71,6 +71,65 @@ class OneKeyForAllTest {
     }
 
     @Test
+    fun `切到三代会换用三代的音色`() {
+        // 之前停在 2.0，音色是 2.0 体系的；切到 3.0 后不能沿用它，
+        // 否则服务端回「resource ID is mismatched with speaker」。
+        val form = SettingsForm(
+            provisioning = ProvisioningMode.UNIFIED,
+            unified = SettingsForm.UnifiedForm(
+                apiKey = iamKey,
+                ttsVendor = VoiceVendor.DOUBAO3,
+                ttsModel = "doubao-seed-tts-3.0",
+            ),
+            tts = SettingsForm.TtsForm(
+                vendor = VoiceVendor.DOUBAO,
+                byVendor = mapOf(
+                    VoiceVendor.DOUBAO to SettingsForm.VoiceForm(
+                        baseUrl = VoiceSettings.DOUBAO_BASE_URL,
+                        model = VoiceSettings.DOUBAO_RESOURCE_ID,
+                        apiKey = voiceKey,
+                        voice = "zh_female_vv_uranus_bigtts",
+                    ),
+                ),
+            ),
+        )
+        val effective = form.applyUnified()
+        assertEquals(VoiceVendor.DOUBAO3, effective.tts.vendor)
+        assertEquals(
+            "三代的音色不能是二代的",
+            VoiceVendor.DOUBAO3.fallbackVoice,
+            effective.tts.active.voice,
+        )
+        assertEquals("multi_female_tuanzi_v3_uranus_bigtts", VoiceVendor.DOUBAO3.fallbackVoice)
+    }
+
+    @Test
+    fun `停在二代就用二代音色`() {
+        val form = SettingsForm(
+            provisioning = ProvisioningMode.UNIFIED,
+            unified = SettingsForm.UnifiedForm(
+                apiKey = iamKey,
+                ttsVendor = VoiceVendor.DOUBAO,
+                ttsModel = "seed-tts-2.0",
+            ),
+            tts = SettingsForm.TtsForm(
+                vendor = VoiceVendor.DOUBAO3,
+                byVendor = mapOf(
+                    VoiceVendor.DOUBAO3 to SettingsForm.VoiceForm(
+                        baseUrl = VoiceVendor.DOUBAO3.ttsBaseUrl,
+                        model = "doubao-seed-tts-3.0",
+                        apiKey = voiceKey,
+                        voice = "multi_female_tuanzi_v3_uranus_bigtts",
+                    ),
+                ),
+            ),
+        )
+        val effective = form.applyUnified()
+        assertEquals(VoiceVendor.DOUBAO, effective.tts.vendor)
+        assertEquals(VoiceVendor.DOUBAO.fallbackVoice, effective.tts.active.voice)
+    }
+
+    @Test
     fun `选哪一代语音与密钥无关`() {
         val effective = form(
             SettingsForm.UnifiedForm(apiKey = iamKey, ttsVendor = VoiceVendor.DOUBAO3),

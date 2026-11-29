@@ -17,6 +17,26 @@ object VoiceRouting {
      * 可以直接用于全双工；克隆音色（`speech:` 前缀）只有 SiliconFlow 认；
      * 豆包 TTS 3.0 的音色（`*_v3_uranus_bigtts`）是第三套体系，全双工同样不认。
      */
+    /**
+     * 这个音色能不能配给这一代豆包语音。
+     *
+     * 豆包三代音色互不通用，串了就会出 404（地址里音色段不对）或
+     * 「resource ID is mismatched with speaker」：
+     * - 2.0 与全双工 S2S：`*_uranus_bigtts`；
+     * - 3.0：`multi_xxx_v3_uranus_bigtts`。
+     */
+    fun doubaoTtsMatches(vendor: dev.lily.app.settings.VoiceVendor, voice: String): Boolean {
+        val id = voice.trim()
+        if (id.isEmpty()) return false
+        return when (vendor) {
+            dev.lily.app.settings.VoiceVendor.DOUBAO ->
+                id.endsWith("_uranus_bigtts") && !id.contains("_v3_uranus_bigtts")
+            dev.lily.app.settings.VoiceVendor.DOUBAO3 ->
+                id.contains("_v3_uranus_bigtts")
+            else -> true
+        }
+    }
+
     fun realtimeSupports(baseUrl: String, voice: String): Boolean {
         val id = voice.trim()
         if (id.isEmpty()) return true

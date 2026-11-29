@@ -788,6 +788,12 @@ data class SettingsForm(
                         model = ttsModel,
                         apiKey = ttsKey,
                         speed = tts.active.speed,
+                        // 音色不能空：3.0 的地址里带着音色 ID，空了服务端就 404。
+                        // 而且两代音色互不通用——从 2.0 切到 3.0 时若沿用旧音色，
+                        // 服务端会回「resource ID is mismatched with speaker」。
+                        // 所以只在音色属于这一代时才沿用，否则换成这一代的默认音色。
+                        voice = tts.active.voice.takeIf { dev.lily.app.voice.VoiceRouting.doubaoTtsMatches(ttsVendor, it) }
+                            ?: ttsVendor.fallbackVoice,
                         // 2.0 的模型版本放在 X-Api-Resource-Id 头里；3.0 不需要。
                         resourceId = if (ttsVendor == VoiceVendor.DOUBAO) ttsModel else "",
                     )

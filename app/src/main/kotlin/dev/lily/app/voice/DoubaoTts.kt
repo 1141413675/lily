@@ -179,7 +179,14 @@ internal object DoubaoTts {
     internal fun sessionPayload(config: VoiceSettings, instruction: String?): String = buildString {
         append("{\"event\":").append(Event.START_SESSION)
         append(",\"req_params\":{")
-        append("\"speaker\":").append(config.voice.trim().quoted())
+        // 音色不能空：空音色服务端会回「resource ID is mismatched with speaker」。
+        // 用户没选就用这一代的兜底音色。
+        val speaker = config.voice.trim()
+            .takeIf { dev.lily.app.voice.VoiceRouting.doubaoTtsMatches(
+                dev.lily.app.settings.VoiceVendor.DOUBAO, it,
+            ) }
+            ?: dev.lily.app.settings.VoiceVendor.DOUBAO.fallbackVoice
+        append("\"speaker\":").append(speaker.quoted())
         append(",\"audio_params\":{\"format\":\"mp3\",\"sample_rate\":24000")
         append(",\"speech_rate\":").append(doubaoSpeed(config.speed)).append("}")
         // 表演要求只走 context_texts：它是提示，不朗读、不计费。
