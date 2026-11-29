@@ -533,6 +533,15 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
             scheduleContext = { scheduleContextText() },
             // 音乐控制：她能放歌，也能停。
             mediaControl = { action -> mediaControlText(action) },
+            // 她在放什么歌——只有用户提到时才提，别每轮都报歌名。
+            nowPlayingContext = {
+                val now = media.nowPlaying()
+                if (now == null) {
+                    ""
+                } else {
+                    dev.lily.app.device.DeviceNarrator.nowPlayingSection(now.title, now.artist, now.playing)
+                }
+            },
         )
 
     /** 把 agent 的日程查询翻译成一句能直接读的答案。 */
@@ -555,6 +564,16 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
 
     /** 把 agent 的音乐指令执行掉，并回报结果。 */
     private fun mediaControlText(action: String): String {
+        // 问「现在在放什么」不用执行任何操作，读一下就行。
+        if (action.trim().equals("now", ignoreCase = true)) {
+            val now = media.nowPlaying()
+            return if (now == null) {
+                "现在没有在放歌。"
+            } else {
+                val who = now.artist.ifBlank { "不知道是谁" }
+                "现在放的是「${now.title}」（$who）"
+            }
+        }
         val act = when (action.trim().lowercase()) {
             "play" -> dev.lily.app.device.MediaAction.PLAY
             "pause" -> dev.lily.app.device.MediaAction.PAUSE

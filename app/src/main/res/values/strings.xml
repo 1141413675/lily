@@ -510,6 +510,12 @@
     <string name="settings_device_calendar_on">已授权</string>
     <string name="settings_device_calendar_off">未授权</string>
     <string name="settings_device_media">让她控制音乐</string>
+    <string name="settings_device_media_know">让她知道你听的是什么</string>
+    <string name="settings_device_media_know_desc">需要「通知使用权」：有了它她才能说出歌名和歌手，也只有这样才能精确控制播放器。</string>
+    <string name="settings_device_media_know_on">已开启</string>
+    <string name="settings_device_media_know_off">未开启</string>
+    <string name="settings_device_media_grant">去开启通知使用权</string>
+    <string name="settings_device_media_now">现在放的是</string>
     <string name="settings_device_media_desc">她可以继续播放、暂停、切下一首。只会控制正在放音的应用，不会碰你的音乐文件。</string>
     <string name="settings_device_today">今天的安排</string>
     <string name="settings_device_empty">今天没有安排。</string>

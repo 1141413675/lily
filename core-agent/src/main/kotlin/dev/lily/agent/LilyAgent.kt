@@ -83,6 +83,12 @@ class LilyAgent(
      * 所以这跟健康数据一样是每轮注入，不是等被问才查。
      */
     private val scheduleContext: suspend () -> String = { "" },
+    /**
+     * 每轮注入的「现在在放什么歌」。
+     *
+     * 只在真的在放的时候才有内容；她该不该提由提示词里的规矩管。
+     */
+    private val nowPlayingContext: suspend () -> String = { "" },
 ) : Agent {
     private val loop = OperatorLoop(operator, device, sentinel, users, config, safetyAudit)
     private val flows = FlowRunner(loop, users)
@@ -295,6 +301,9 @@ class LilyAgent(
         // 日程小节紧跟时间：她先知道「现在是几号」，再看「今天有什么事」。
         val schedule = quietly("") { scheduleContext() }.trim()
         if (schedule.isNotEmpty()) append("\n\n").append(schedule)
+        // 在听什么歌：只在真放着的时候才有内容。
+        val nowPlaying = quietly("") { nowPlayingContext() }.trim()
+        if (nowPlaying.isNotEmpty()) append("\n\n").append(nowPlaying)
         // 健康小节紧跟时间：她先知道「现在是几号」，再看「今天走了多少步」。
         val health = quietly("") { healthContext() }.trim()
         if (health.isNotEmpty()) {

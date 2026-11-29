@@ -37,7 +37,7 @@ object AgentTools {
             "控制手机上的音乐播放（继续/暂停/下一首/上一首）。她放歌、你说别放了时用。",
             schema(
                 listOf("action"),
-                "action" to str("play 播放、pause 暂停、toggle 播放暂停切换、next 下一首、previous 上一首"),
+                "action" to str("play 播放、pause 暂停、toggle 播放暂停切换、next 下一首、previous 上一首、now 现在在放什么"),
             ),
         ),
         ToolSpec(
