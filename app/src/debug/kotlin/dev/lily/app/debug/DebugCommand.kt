@@ -22,6 +22,8 @@ sealed class DebugCommand {
     /** Triggers one of her own abilities directly, without going through the model. */
     data class CompanionTool(val tool: String, val text: String) : DebugCommand()
 
+    /** 探一次实时通道的建连，把服务端真实原因写文件。 */
+
 
     companion object {
         const val ACTION_RUN = "dev.lily.debug.RUN"

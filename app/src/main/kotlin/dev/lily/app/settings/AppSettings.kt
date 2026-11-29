@@ -756,37 +756,47 @@ data class SettingsForm(
                 )
             }
         }
-        if (u.isVolcano && u.voiceEnabled) {
-            // 语音走火山引擎 IAM 的账号级 Key——方舟的 `ark-` Key 调不了豆包语音。
-            // 语音 Key 没填就不接管，你自己配好的朗读与通话照旧用。
+        if (u.isVolcano) {
+            // 「用哪一代语音」是模型选择，与「有没有密钥」是两件事——
+            // 之前把两者绑在一起，用户在统一面板里选了豆包 3.0，
+            // 因为没填语音密钥就被整段跳过，保存后又变回 2.0。
             val ttsVendor = u.ttsVendor
             val ttsModel = u.ttsModelForVendor
             val asrModel = u.asrModel.ifBlank { VoiceSettings.DOUBAO_ASR_RESOURCE_ID }
+            // 密钥：填了语音密钥就用它；没填就沿用这一家原来存着的。
+            // 豆包 2.0 与 3.0 共用同一把火山语音账号级 Key，
+            // 所以从 2.0 切到 3.0 时旧的那把仍然管用。
+            val ttsKey = u.voiceApiKey.ifBlank { tts.active.apiKey }
             tts = tts.copy(
                 vendor = ttsVendor,
                 byVendor = tts.byVendor + (
                     ttsVendor to SettingsForm.VoiceForm(
                         baseUrl = ttsVendor.ttsBaseUrl,
                         model = ttsModel,
-                        apiKey = u.voiceApiKey,
+                        apiKey = ttsKey,
                         speed = tts.active.speed,
                         // 2.0 的模型版本放在 X-Api-Resource-Id 头里；3.0 不需要。
                         resourceId = if (ttsVendor == VoiceVendor.DOUBAO) ttsModel else "",
                     )
                     ),
             )
+            // 识别同理：模型与厂商跟着统一面板走，密钥同样不覆盖用户已有的。
+            val asrKey = u.voiceApiKey.ifBlank { asr.active.apiKey }
             asr = asr.copy(
                 vendor = VoiceVendor.DOUBAO,
                 byVendor = asr.byVendor + (
                     VoiceVendor.DOUBAO to SettingsForm.VoiceForm(
                         baseUrl = VoiceSettings.DOUBAO_ASR_BASE_URL,
                         model = asrModel,
-                        apiKey = u.voiceApiKey,
+                        apiKey = asrKey,
                         resourceId = asrModel,
                     )
                     ),
             )
-            realtime = realtime.copy(apiKey = u.voiceApiKey)
+            // 通话密钥只在填了语音密钥时才换——没填就别动用户原来那把。
+            if (u.voiceEnabled) {
+                realtime = realtime.copy(apiKey = u.voiceApiKey)
+            }
         }
         return copy(chat = chat, operator = operator, image = image, tts = tts, asr = asr, realtime = realtime)
     }

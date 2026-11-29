@@ -76,7 +76,7 @@ import java.io.IOException
  * extracted to `<files>/bundled-skills/`.
  */
 class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default) {
-    private val app: Context = context.applicationContext
+    internal val app: Context = context.applicationContext
 
     /** Process-wide scope; the session runs agent work here. */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

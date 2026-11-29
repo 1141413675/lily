@@ -59,12 +59,11 @@ class UnifiedProviderTest {
     }
 
     @Test
-    fun unifiedModeDoesNotCoverVoiceWithoutAVoiceKey() {
-        // 方舟的 `ark-` 密钥调不了豆包语音，没填语音密钥就不能拿它去接管朗读。
+    fun unifiedModeDoesNotPutTheArkKeyIntoVoice() {
+        // 方舟的 `ark-` 密钥调不了豆包语音：绝不把它写进语音配置。
         val settings = form(mode = ProvisioningMode.UNIFIED).toSettings()!!
 
-        assertEquals(VoiceVendor.SILICONFLOW, settings.tts.vendor)
-        assertEquals("", settings.tts.active.apiKey)
+        assertFalse(settings.tts.active.apiKey.contains("ark-test"))
     }
 
     @Test

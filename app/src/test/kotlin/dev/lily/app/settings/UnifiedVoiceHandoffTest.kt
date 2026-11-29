@@ -33,11 +33,46 @@ class UnifiedVoiceHandoffTest {
     )
 
     @Test
-    fun `没填语音密钥时不接管朗读`() {
+    fun `没填语音密钥时也不覆盖用户自己的密钥`() {
         val f = form(SettingsForm.UnifiedForm(apiKey = arkKey))
         val effective = f.applyUnified()
-        assertEquals("朗读引擎不能被方舟密钥接管", VoiceVendor.DOUBAO, effective.tts.vendor)
         assertEquals("用户自己的语音密钥要留着", voiceKey, effective.tts.active.apiKey)
+        // 方舟的 ark- 密钥绝不能混进语音配置
+        assertFalse(effective.tts.active.apiKey.contains(arkKey))
+    }
+
+    @Test
+    fun `选了豆包新版时朗读就切过去，哪怕没填语音密钥`() {
+        // 选哪一代语音是模型选择，与有没有密钥无关——
+        // 之前两者被绑在一起，用户选了 3.0 却又变回 2.0。
+        val f = form(SettingsForm.UnifiedForm(apiKey = arkKey, ttsVendor = VoiceVendor.DOUBAO3))
+        val effective = f.applyUnified()
+        assertEquals(VoiceVendor.DOUBAO3, effective.tts.vendor)
+        assertEquals("https://voice.cn-beijing.volces.com", effective.tts.active.baseUrl)
+        assertEquals("doubao-seed-tts-3.0", effective.tts.active.model)
+        // 密钥沿用用户已有的那把（2.0 与 3.0 共用同一把火山语音 Key）
+        assertEquals(voiceKey, effective.tts.active.apiKey)
+    }
+
+    @Test
+    fun `从豆包旧版切到新版时旧密钥会带过去`() {
+        val f = SettingsForm(
+            provisioning = ProvisioningMode.UNIFIED,
+            unified = SettingsForm.UnifiedForm(apiKey = arkKey, ttsVendor = VoiceVendor.DOUBAO3),
+            tts = SettingsForm.TtsForm(
+                vendor = VoiceVendor.DOUBAO,
+                byVendor = mapOf(
+                    VoiceVendor.DOUBAO to SettingsForm.VoiceForm(
+                        baseUrl = VoiceSettings.DOUBAO_BASE_URL,
+                        model = VoiceSettings.DOUBAO_RESOURCE_ID,
+                        apiKey = voiceKey,
+                    ),
+                ),
+            ),
+        )
+        val effective = f.applyUnified()
+        assertEquals(VoiceVendor.DOUBAO3, effective.tts.vendor)
+        assertEquals(voiceKey, effective.tts.active.apiKey)
     }
 
     @Test

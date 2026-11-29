@@ -175,7 +175,26 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
                     config?.let { v to it }
                 }.toMap(),
             ),
-            realtime = rawRealtime.copy(voice = safeRealtime),
+            // 迁移前装的是阿里云 DashScope 的实时通道（qwen-omni-turbo-realtime），
+            // 现在实时通道走豆包 3.0——地址、模型与握手头都不一样，
+            // 留着旧配置必然连不上，直接换成豆包 3.0 的默认值。
+            realtime = rawRealtime.copy(voice = safeRealtime).let { rt ->
+                if (!rt.baseUrl.contains("dashscope.aliyuncs.com")) {
+                    rt
+                } else {
+                    // 换成豆包 3.0 的默认值，并落盘——只改内存的话下次启动还是旧值。
+                    val migrated = defaults.realtime.copy(
+                        baseUrl = VoiceSettings.DEFAULT_REALTIME_BASE_URL,
+                        model = VoiceSettings.DEFAULT_REALTIME_MODEL,
+                        voice = VoiceSettings.DEFAULT_REALTIME_VOICE,
+                        // 密钥按家分开存的，旧的阿里云密钥留给阿里云通道用。
+                        apiKey = rt.apiKey,
+                        speed = rt.speed,
+                    )
+                    plain.edit(commit = true) { putVoice(REALTIME, migrated) }
+                    migrated
+                }
+            },
             realtimeEnabled = plain.getBoolean(REALTIME_ENABLED, defaults.realtimeEnabled),
             memoryEmbedding = MemoryEmbeddingSettings(
                 enabled = secret.getBoolean(MEMORY_EMBEDDING_ENABLED, false),

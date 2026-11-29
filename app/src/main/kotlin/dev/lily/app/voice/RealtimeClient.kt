@@ -128,6 +128,8 @@ class RealtimeClient(
             .url(endpoint)
             // 豆包 3.0 用 X-Api-Key，与豆包 TTS/ASR 同一个 Key，不需要另外申请。
             .header("X-Api-Key", config.apiKey.trim())
+            // 3.0 的建连请求要带请求 ID；少了服务端会在握手后立刻断开。
+            .header("X-Api-Request-Id", java.util.UUID.randomUUID().toString())
             .build()
         socket = http.newWebSocket(request, listener)
     }
@@ -184,11 +186,16 @@ class RealtimeClient(
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             if (closed) return
-            val code = response?.code
+            // WebSocket 握手失败时 OkHttp 有时不带 response，HTTP 码只写在异常消息里
+            // （"Expected HTTP 101 response but was '401 Unauthorized'"）——
+            // 那样会把一整句英文原话显示给用户，这里把它认出来。
+            val code = response?.code ?: httpCodeOf(t.message)
             Log.w(TAG, "realtime websocket failed code=$code error=${t.message}", t)
             fail(
                 when {
-                    code == 401 || code == 403 -> "实时语音鉴权失败（$code），检查 Key"
+                    code == 401 || code == 403 ->
+                        "实时语音鉴权失败（$code）：这把密钥不被语音服务接受。" +
+                            "豆包语音要用火山引擎 IAM 的账号级密钥，不是方舟的 ark- 密钥。"
                     code != null -> "实时语音连接失败（$code）"
                     else -> t.message?.takeIf { it.isNotBlank() } ?: "实时语音连接失败"
                 },
@@ -202,6 +209,13 @@ class RealtimeClient(
             // 正常收尾不算失败。
             if (!closed && !closing) fail("实时语音连接已断开")
         }
+    }
+
+    /** 从异常消息里抽出 HTTP 状态码；抽不出返回 null。 */
+    private fun httpCodeOf(message: String?): Int? {
+        val text = message ?: return null
+        val m = Regex("""was '(\d{3})""").find(text) ?: return null
+        return m.groupValues[1].toIntOrNull()
     }
 
     /** 函数声明：只暴露「在手机上执行一个任务」这一件事。 */
