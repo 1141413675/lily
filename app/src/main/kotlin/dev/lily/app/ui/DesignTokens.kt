@@ -34,8 +34,6 @@ data class LilyPalette(
     val accentInk: Color,
     val accentSoft: Color,
     val accentOnSoft: Color,
-    val neutralSoft: Color,
-    val neutralOnSoft: Color,
     val bubbleUser: Color,
     val bubbleUserInk: Color,
     /** 透明表示不要气泡底色（A 稿的她的消息直接落在页面上）。 */
@@ -75,8 +73,6 @@ object DesignTokens {
         accentInk = Color(0xFFFFFFFF),
         accentSoft = Color(0xFFF3ECFA),
         accentOnSoft = Color(0xFF5A3D78),
-        neutralSoft = Color(0xFFF5F5F5),
-        neutralOnSoft = Color(0xFF737373),
         // 我的气泡是唯一一块常驻浅紫；她的气泡走中性灰，靠明度区分。
         bubbleUser = Color(0xFFF3ECFA),
         bubbleUserInk = Color(0xFF121212),
@@ -87,7 +83,7 @@ object DesignTokens {
         danger = Color(0xFFC2413F),
         errorContainer = Color(0xFFFDECEC),
         onErrorContainer = Color(0xFF8C1D18),
-        mood = Color(0xFF8A6A3C),
+        mood = Color(0xFF8A5C86),
         callAccept = Color(0xFF6E4D8F),
         callAcceptInk = Color(0xFFFFFFFF),
         callHangup = Color(0xFFC2413F),
@@ -110,8 +106,6 @@ object DesignTokens {
         accentInk = Color(0xFF1A0E24),
         accentSoft = Color(0xFF241A30),
         accentOnSoft = Color(0xFFE2C6F4),
-        neutralSoft = Color(0xFF1F1F1F),
-        neutralOnSoft = Color(0xFFA8A8A8),
         bubbleUser = Color(0xFF2A2135),
         bubbleUserInk = Color(0xFFF5F5F5),
         bubbleAgent = Color(0xFF1A1A1A),
@@ -120,7 +114,7 @@ object DesignTokens {
         danger = Color(0xFFE0736B),
         errorContainer = Color(0xFF3A1F1F),
         onErrorContainer = Color(0xFFF2C6C2),
-        mood = Color(0xFFD8B078),
+        mood = Color(0xFFD3A0CE),
         callAccept = Color(0xFFC7A6E3),
         callAcceptInk = Color(0xFF1A0E24),
         callHangup = Color(0xFFE0736B),
@@ -143,34 +137,6 @@ object Elevation {
     /** 暗色表面的顶部内高光：1dp、白 6%。 */
     val darkTopHighlight = 0.06f
 
-    /**
-     * 卡片的完整阴影（亮色）。
-     *
-     * 两层低透明度叠出"浮起来一点点"的感觉，比单层 2dp 更稳、更有质感。
-     */
-    fun cardShadow(dark: Boolean = false): List<androidx.compose.ui.graphics.Shadow> =
-        if (dark) {
-            listOf(
-                androidx.compose.ui.graphics.Shadow(
-                    color = androidx.compose.ui.graphics.Color.White.copy(alpha = darkTopHighlight),
-                    offset = androidx.compose.ui.geometry.Offset(0f, -0.5f),
-                    blurRadius = 0f,
-                ),
-            )
-        } else {
-            listOf(
-                androidx.compose.ui.graphics.Shadow(
-                    color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.04f),
-                    offset = androidx.compose.ui.geometry.Offset(0f, 1f),
-                    blurRadius = 2f,
-                ),
-                androidx.compose.ui.graphics.Shadow(
-                    color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.04f),
-                    offset = androidx.compose.ui.geometry.Offset(0f, 4f),
-                    blurRadius = 12f,
-                ),
-            )
-        }
 }
 
 /**
@@ -213,7 +179,10 @@ object Space {
     val imageGap = 2.dp
 }
 
-/** 圆角：与 ins 口径对齐 —— 卡片 12 / 字段 10 / 大卡 16；弹层 28、气泡 18、语音气泡 22。 */
+/**
+ * 圆角：与 ins 口径对齐 —— 卡片 16（`lg`）/ 中卡 12（`md`）/ 字段 10（`sm`）；
+ * 弹层 28、气泡 18、语音气泡 22，另有语音气泡的尾角 6 与 8。
+ */
 object Radius {
     val lg = 16.dp
     val md = 12.dp

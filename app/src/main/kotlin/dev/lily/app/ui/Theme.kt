@@ -180,12 +180,27 @@ fun LilyTheme(mode: dev.lily.app.appearance.ThemeMode = dev.lily.app.appearance.
         outline = t.line, outlineVariant = t.line, error = t.danger,
         errorContainer = t.errorContainer, onErrorContainer = t.onErrorContainer,
     )
-    val base = Typography()
-    val typography = Typography(
-            displayLarge = base.displayLarge.copy(fontFamily = LilySans),
-            displayMedium = base.displayMedium.copy(fontFamily = LilySans),
-            displaySmall = base.displaySmall.copy(fontFamily = LilySans),
-            headlineLarge = base.headlineLarge.copy(fontFamily = LilySans),
+    val typography = lilyTypography()
+    val reduceMotion = rememberReduceMotion()
+    CompositionLocalProvider(LocalLilyPalette provides t, LocalMotionEnabled provides !reduceMotion) {
+        MaterialTheme(colorScheme = scheme, typography = typography, content = content)
+    }
+}
+
+/**
+ * 全 app 的字号档位。
+ *
+ * 抽成顶层函数是为了让守卫测试（`DesignTokenGuardTest`）能直接检查它——
+ * 规范要能失败，而不是只写在文档里。
+ * 档位见 DESIGN.md §3；M3 的槽位是别名，不是新档位。
+ */
+internal fun lilyTypography(): Typography = Typography(
+            // M3 的这些槽位默认尺寸（57/45/36/32）不在 §3 档位表里，
+            // 统一映射到 display / headline 两档，避免出现表外字号。
+            displayLarge = TextStyle(fontFamily = LilySans, fontSize = TypeScale.display.size, lineHeight = TypeScale.display.line, fontWeight = FontWeight.SemiBold),
+            displayMedium = TextStyle(fontFamily = LilySans, fontSize = TypeScale.display.size, lineHeight = TypeScale.display.line, fontWeight = FontWeight.SemiBold),
+            displaySmall = TextStyle(fontFamily = LilySans, fontSize = TypeScale.display.size, lineHeight = TypeScale.display.line, fontWeight = FontWeight.SemiBold),
+            headlineLarge = TextStyle(fontFamily = LilySans, fontSize = TypeScale.headline.size, lineHeight = TypeScale.headline.line, fontWeight = FontWeight.SemiBold),
             headlineSmall = TextStyle(fontFamily = LilySans, fontSize = TypeScale.titleLarge.size, lineHeight = TypeScale.titleLarge.line, fontWeight = FontWeight.SemiBold),
             // 17/26 这一档（字段名、分组标题）此前没有对应槽位；headlineMedium 原本没人用，给它。
             headlineMedium = TextStyle(fontFamily = LilySans, fontSize = TypeScale.headline.size, lineHeight = TypeScale.headline.line, fontWeight = FontWeight.SemiBold),
@@ -195,15 +210,11 @@ fun LilyTheme(mode: dev.lily.app.appearance.ThemeMode = dev.lily.app.appearance.
             bodySmall = TextStyle(fontFamily = LilySans, fontSize = TypeScale.bodySmall.size, lineHeight = TypeScale.bodySmall.line),
             titleMedium = TextStyle(fontFamily = LilySans, fontSize = TypeScale.titleMedium.size, lineHeight = TypeScale.titleMedium.line, fontWeight = FontWeight.SemiBold),
             titleSmall = TextStyle(fontFamily = LilySans, fontSize = TypeScale.titleSmall.size, lineHeight = TypeScale.titleSmall.line, fontWeight = FontWeight.SemiBold),
-            labelLarge = TextStyle(fontFamily = LilySans, fontSize = TypeScale.bodySmall.size, lineHeight = TypeScale.labelMedium.line, fontWeight = FontWeight.Medium),
+            labelLarge = TextStyle(fontFamily = LilySans, fontSize = TypeScale.label.size, lineHeight = TypeScale.label.line, fontWeight = FontWeight.Medium),
             labelMedium = TextStyle(fontFamily = LilySans, fontSize = TypeScale.labelMedium.size, lineHeight = TypeScale.labelMedium.line, fontWeight = FontWeight.Medium),
-            labelSmall = TextStyle(fontFamily = LilySans, fontSize = TypeScale.labelSmall.size, lineHeight = TypeScale.labelSmall.line, letterSpacing = 0.2.sp),
+            // §3：中文不设字距（letter-spacing = 0）。
+            labelSmall = TextStyle(fontFamily = LilySans, fontSize = TypeScale.labelSmall.size, lineHeight = TypeScale.labelSmall.line),
     )
-    val reduceMotion = rememberReduceMotion()
-    CompositionLocalProvider(LocalLilyPalette provides t, LocalMotionEnabled provides !reduceMotion) {
-        MaterialTheme(colorScheme = scheme, typography = typography, content = content)
-    }
-}
 
 /** 数字与计时用等宽，避免通话秒数跳动。 */
 val MonoDigits = FontFamily.Monospace

@@ -13,6 +13,8 @@
 品牌语义是「温柔的克制 + 极轻的暗涌」：柔紫只做点缀，大面积留白，靠明度差分层而不是描边。
 
 - 紫族守恒：除 `danger` / 错误态，所有彩色元素落在紫族（280°±25°）。绿、蓝、橙不出现在 UI 控件上。
+  （`mood` 原本是暖棕 `#8A6A3C`，色相约 35°，既出族又撞上 §6「不要暖棕灰」——已裁决改回紫族，
+  层次改由 `accent` 系列的明度差承担。）
 - 一屏一个主色：`accent` 实心面积 ≤ 一个胶囊按钮，其余用 `accentSoft` / `accentOnSoft`。
 - 温柔来自留白与低饱和，不来自装饰：禁大面积渐变、禁满屏花瓣、禁立体高光。
 - 卡片默认**不描边**；只用明度差 + 极弱阴影。
@@ -40,7 +42,7 @@
 | `online` | `#8B6BA8` | 在线状态点（紫，不绿） |
 | `danger` | `#C2413F` | 失败 / 危险操作，一屏最多一次 |
 | `errorContainer` / `onErrorContainer` | `#FDECEC` / `#8C1D18` | 错误提示卡 |
-| `mood` | `#8A6A3C` | 情绪标签，禁止用于按钮 |
+| `mood` | `#8A5C86` | 情绪标签与装饰渐变，禁止用于按钮 |
 | `callAccept` / `callHangup` | `#6E4D8F` / `#C2413F` | 仅通话页 |
 
 ### 暗色（`DesignTokens.dark`）
@@ -50,6 +52,9 @@
 `bubbleUser #2A2135`、`bubbleAgent #1A1A1A`、`online #B08BD0`、`danger #E0736B`。
 
 暗色**不用阴影立边界**，改用 1dp 顶部内高光（白 6%）。
+暗色补项（代码里已有、此前文档漏列）：`errorContainer #3A1F1F`、`onErrorContainer #F2C6C2`、
+`mood #D3A0CE`、`callAccept #C7A6E3` / `callAcceptInk #1A0E24`、
+`callHangup #E0736B` / `callHangupInk #FFFFFF`。
 暗色表面栈相邻层只有 1.00–1.16:1，明度差分不出边界——这道内高光是暗色唯一有效的边界手段，
 `LilyCard` 已实现（`Elevation.darkTopHighlight`）。
 
@@ -64,8 +69,12 @@
 | `headline` | 17 / 26 | 卡片主标题、字段名、角色名 | 600 |
 | `body` | 15 / 24 | 正文、设置行标签 | 400 |
 | `bodySmall` | 13 / 20 | 副标题、说明 | 400 |
+| `caption` | 13 / 18 | 信息性辅助说明：时间戳、状态句、占位文字 | 400 |
 | `label` | 12.5 / 17 | 按钮、chip、计数 | 500 |
 | `micro` | 11 / 16 | 角标（仅装饰） | 500 |
+
+`caption` 与 `bodySmall` 同为 13sp 但行高不同（1.4 / 1.54）：前者给单行的时间戳与状态句，
+后者给会换行的说明段落。两者都是 13sp，不额外增加一屏的字号档数。
 
 禁止：中文 300 及以下字重（安卓发虚）；一屏内出现 3 种以上字号；
 `ink` 以下再出现第 4 种文字色。
@@ -73,6 +82,17 @@
 **可读文字只有两级**：`ink`（正文）与 `ink2`（弱化正文，4.74:1 亮 / 8.83:1 暗）。
 `ink3` 退回纯装饰——它对白只有 2.38:1，撑不住可读文字。
 （外部三家 Notion / ElevenLabs / Cal.com 也都是两级文字色；三级的只有 Lily。）
+
+**弱化靠换实色，不靠叠 alpha。** 想让某个实色更弱，就换用更弱的那一档 token
+（`ink` → `ink2`），**不要**写 `color.copy(alpha = 0.78f)`。
+叠 alpha 会同时把对比度削掉：`accentOnSoft #5A3D78` 在 `accentSoft #F3ECFA` 上原色约 7.6:1，
+叠 0.78 后掉到约 4.4:1，13px 小字已跌破 WCAG AA。
+（这条是外部标尺补的——见 §8.1。五家一致用实色灰阶，没有一家做「同一个主色降透明度当第二级文字」。）
+
+**不得出现表外档位。** 所有字号/行高必须能对上表里的某一档；Material3 默认的
+`displayLarge 57`、`labelLarge 19`、`labelSmall 11` 这类不在表内的值，一律映射到表内档位。
+`Theme.kt` 里的 M3 槽位是**别名**，不是新档位（`titleMedium` 指 body 档、
+`headlineMedium` 指 headline 档，以此类推）。
 
 **设置页放大规则（本轮新增）**：面向「没有 API Key 常识」的普通用户时，
 说明性文字不得使用 `bodySmall`/`label`，统一按 `body`（15/24）渲染；一屏字号上限放宽到 3 档
@@ -84,6 +104,7 @@
 - 页面左右边距 `Space.page 20`；卡片内边距 16 水平 / 14 垂直；卡片间距 10；分组间距 `Space.block 28`
 - 列表行最小高 52dp（单行）/ 64dp（双行）；底栏高 54dp + 安全区；顶栏高 56dp
 - 圆角：大卡 16（`Radius.lg`）/ 中卡 12（`Radius.md`）/ 小件 10（`Radius.sm`）/ 气泡 18 / 弹层 28（仅上两角）/ 胶囊 999
+  - 语音气泡另有三档：主体 22（`Radius.voiceBubble`）、尾角 8（`Radius.voiceTail`）、文本气泡尾角 6（`Radius.bubbleTail`）
 - 同一屏圆角最多两档
 - 阴影仅两档且只在亮色用：`Elevation.card 2dp`（卡片）、`Elevation.floating 3dp`（底栏 / 悬浮层）
 
@@ -97,7 +118,10 @@
 - 选中态：`accentSoft` 底 + `accentOnSoft` 字，或 `accent` 描边
 - 分组标题：放大规则下用 `headline 17` + SemiBold + `ink2`（非设置页才用 `bodySmall`）
 - 图标四档：`sm 16` / `md 18` / `lg 20` / `nav 24`；线宽统一 1.5dp；触控热区 ≥48dp
+  - `IconSize.xl` 与 `nav` 同为 24dp，是同一档的别名，不要当成第五档用
 - 动效：`Motion.fast 140` / `base 180` / `slow 240` / `press 90`；缓动 `CubicBezier(0.2, 0, 0, 1)`
+  - 另有两条节拍：`Motion.ambient 4000`（环境动画周期：呼吸、渐变）与 `Motion.loop 1200`（循环小动画：在线点、播放波形）
+  - 两处派生时长：`slow × 4 = 960`（`SpinningArc`，转一圈）与 `slow × 2 = 480`（`SlidingBar`，来回一次）
 
 ## 6. Do / Don't
 
@@ -184,11 +208,15 @@
 
 ## 8.1 外部标尺
 
-设计审计除本文件外，还拿三份外部品牌设计系统当第二把标尺（只读，不覆盖本文件）：
-`outputs/design-ref/elevenlabs.md`（主）、`notion.md`、`cal.md`。
+设计审计除本文件外，还拿五份外部品牌设计系统当第二把标尺（只读，不覆盖本文件）：
+`outputs/design-ref/elevenlabs.md`（主）、`notion.md`、`cal.md`、`linear.app.md`、`vercel.md`。
 
 它们主要管本文件管不到的维度：文字对比度、卡片层次、暗色边界。
-结论已并入上文（文字两级、卡片多层阴影、暗色内高光）。
+结论已并入上文（文字两级、卡片多层阴影、暗色内高光），并补上了 §3 里
+「弱化靠换实色、不叠 alpha」这条——那是五份标尺一致、而本文件原先没写到的盲区。
+
+**标尺怎么用**：改 UI 之前先读 `DESIGN.md`；读完之后如果某个维度本文件没覆盖
+（尤其是文字对比度与暗色边界），再翻这五份标尺。标尺是只读的第二把尺，不是本文件的替代。
 
 ## 9. 私聊里她的话没有头像
 
