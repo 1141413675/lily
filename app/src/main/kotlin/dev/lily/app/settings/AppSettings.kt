@@ -534,6 +534,11 @@ data class SettingsForm(
             fun of(u: UnifiedProvider) = UnifiedForm(
                 vendor = u.vendor,
                 apiKey = u.apiKey,
+                // 语音密钥与朗读代际必须一起搬过去：
+                // 漏了 voiceApiKey，保存后重建表单就会把它清空（用户看着像"存不住"）；
+                // 漏了 ttsVendor，选了豆包 3.0 也会在保存后显示回 2.0。
+                voiceApiKey = u.voiceApiKey,
+                ttsVendor = u.ttsVendor,
                 chatModel = u.chatModel,
                 operatorModel = u.operatorModel,
                 imageModel = u.imageModel,
