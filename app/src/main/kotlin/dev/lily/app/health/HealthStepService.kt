@@ -136,13 +136,25 @@ class HealthStepService : android.app.Service() {
         private const val CHANNEL_ID = "health-step"
         private const val NOTIFICATION_ID = 4201
 
-        /** 启动记步服务。 */
+        /**
+         * 启动记步服务。
+         *
+         * Android 12 起，后台启动前台服务会被系统拒绝（`ForegroundServiceStartNotAllowedException`），
+         * 而 [dev.lily.app.LilyApp.onCreate] 跑的时候还没有任何 Activity 在前台——
+         * 那时启动必然被拒，异常还会顺着 onCreate 抛出去，整个 App 起不来。
+         * 所以这里必须兜住：起不来就算了，下次进「健康数据」页时用户手动开，那是允许的。
+         */
         fun start(context: Context) {
             val intent = Intent(context, HealthStepService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (_: Exception) {
+                // 后台不让起服务就算了，不影响 App 其余部分。
+                android.util.Log.i("Lily", "health-step: 后台启动被系统拒绝，等用户进健康页时再开")
             }
         }
 

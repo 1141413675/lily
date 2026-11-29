@@ -16,6 +16,8 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         (application as LilyApp).graph.uiVisible.value = true
+        // 记步服务到这里才起：这时 App 在前台，系统才允许启动前台服务。
+        (application as LilyApp).startStepServiceIfAllowed()
     }
 
     override fun onStop() {
