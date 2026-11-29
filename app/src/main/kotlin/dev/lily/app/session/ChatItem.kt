@@ -2,6 +2,7 @@ package dev.lily.app.session
 
 import dev.lily.api.Action
 import dev.lily.api.AgentEvent
+import dev.lily.app.MessageSource
 
 /** One row of the chat list. */
 sealed class ChatItem {
@@ -42,6 +43,8 @@ sealed class ChatItem {
         val reaction: String? = null,
         /** 群聊里这句是谁说的；私聊恒为 null，读旧数据也安全。 */
         val from: String? = null,
+        /** 这句是她回话、主动开口，还是追一件没聊完的事；旧数据按回话算。 */
+        val source: MessageSource = MessageSource.REPLY,
     ) : ChatItem()
 
     /** 她分享的生活/景区图：左对齐，与用户照片同一套尺寸与看图流程。 */

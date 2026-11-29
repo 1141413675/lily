@@ -989,8 +989,8 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
             } else {
                 newSession(::agent) { sentinel }.apply {
                     renderReply = { text, itemId -> voice.onReply(text, itemId) }
-                    onUtterance = { role, text ->
-                        dream.record(role, text)
+                    onUtterance = { role, text, source ->
+                        dream.record(role, text, source)
                         relationship.record(role, text)
                         // 明确要图时先开始生成，和模型回复并行，缩短等待；被删/被拉黑的人不再发图。
                         if (role == "user" && isAgentAvailable(id)) chatImages.prefetch(text)
@@ -1072,8 +1072,8 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
     fun start() {
         startup = scope.async(Dispatchers.IO) { prepareSkills() }
         session.renderReply = voice::onReply
-        session.onUtterance = { role, text ->
-            dream.record(role, text)
+        session.onUtterance = { role, text, source ->
+            dream.record(role, text, source)
             relationship.record(role, text)
             if (role == "user" && isAgentAvailable(AgentDirectory.PRIMARY_ID)) chatImages.prefetch(text)
         }

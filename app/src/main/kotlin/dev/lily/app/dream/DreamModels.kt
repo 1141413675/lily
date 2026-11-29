@@ -1,6 +1,19 @@
 package dev.lily.app.dream
 
+import dev.lily.app.MessageSource
 import kotlinx.serialization.Serializable
+
+/** One line of the durable chat log, read back by its stable id. */
+data class LoggedLine(
+    /** Stable id: `<date>#<hash>`; it does not move when other lines are removed. */
+    val id: String,
+    val at: Long,
+    /** `user` or `assistant`. */
+    val role: String,
+    val text: String,
+    /** How this line came about; null for the user's own lines. */
+    val source: MessageSource? = null,
+)
 
 /** One observation a dream proposes to write into a note. */
 @Serializable

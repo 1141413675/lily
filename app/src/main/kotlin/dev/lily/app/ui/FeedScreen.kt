@@ -120,6 +120,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.lily.app.AppGraph
+import dev.lily.app.MessageSource
 import dev.lily.app.R
 import dev.lily.app.feed.FeedStore
 import dev.lily.app.life.FeedTexts
@@ -199,7 +200,11 @@ class FeedViewModel(private val graph: AppGraph, private val context: Context) :
             }
             onComplete(saved)
             if (saved && post.author == FeedStore.AUTHOR_HER) {
-                graph.session.postAssistant(FeedTexts.commentReply(text, graph.feed.partAt(System.currentTimeMillis())))
+                // 她接这句评论：用户评论是话由头，不是她自顾自开口。
+                graph.session.postAssistant(
+                    FeedTexts.commentReply(text, graph.feed.partAt(System.currentTimeMillis())),
+                    MessageSource.REPLY,
+                )
             }
         }
     }

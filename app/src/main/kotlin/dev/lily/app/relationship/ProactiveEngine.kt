@@ -4,6 +4,7 @@ import android.util.Log
 import dev.lily.api.ChatMessage
 import dev.lily.api.ChatRequest
 import dev.lily.api.ModelRole
+import dev.lily.app.MessageSource
 import dev.lily.app.settings.AppSettings
 import dev.lily.app.session.AgentSession
 import dev.lily.app.settings.RelationSettings
@@ -91,7 +92,7 @@ class ProactiveEngine(
             habit = (trigger as? ProactiveTrigger.HabitMiss)?.habit,
             clearGreeting = trigger is ProactiveTrigger.Greeting,
         )
-        session.postAssistant(text)
+        session.postAssistant(text, if (trigger is ProactiveTrigger.FollowUp) MessageSource.FOLLOW_UP else MessageSource.PROACTIVE)
         val notified = !uiVisible.value
         if (notified) notify(text)
         record(diagnosis, if (notified) "sent+notified" else "sent", text)

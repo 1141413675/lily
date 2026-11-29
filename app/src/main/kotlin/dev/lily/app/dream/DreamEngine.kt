@@ -7,6 +7,7 @@ import dev.lily.api.MemoryStore
 import dev.lily.api.ModelRole
 import dev.lily.api.Note
 import dev.lily.api.Observation
+import dev.lily.app.MessageSource
 import dev.lily.app.settings.AppSettings
 import dev.lily.llm.LlmClientFactory
 import dev.lily.memory.BasicMemoryFormat
@@ -58,12 +59,13 @@ class DreamEngine(
     val revision: StateFlow<Int> = _revision.asStateFlow()
     private val changes = Mutex()
 
-    /** Mirrors a chat line into the local log; failures are ignored. */
-    fun record(role: String, text: String) {
-        try {
-            store.record(role, text)
+    /** Mirrors a chat line into the local log; failures are ignored. Returns the line's id. */
+    fun record(role: String, text: String, source: MessageSource? = null): String? {
+        return try {
+            store.record(role, text, source)
         } catch (e: Exception) {
             // Logging must never affect the conversation.
+            null
         }
     }
 

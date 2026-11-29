@@ -1,10 +1,14 @@
 package dev.lily.app.dream
 
+import dev.lily.app.MessageSource
 import java.io.File
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DreamConversationLogTest {
@@ -45,5 +49,81 @@ class DreamConversationLogTest {
         assertTrue("另一条旧内容" in afterRecall)
         assertTrue("这是一条新记录" in afterRecall)
         assertTrue("\"t\": $now" in file.readText())
+    }
+
+    @Test fun `every line gets a stable id and keeps its source`() {
+        var now = 1_700_000_000_000L
+        val store = DreamStore(files.root, clock = { now })
+        val replyId = assertNotNull(store.record("user", "你今天忙吗"))
+        val proactiveId = assertNotNull(store.record("assistant", "刚醒，在阳台上", MessageSource.PROACTIVE))
+        now += 1000
+        val followUpId = assertNotNull(store.record("assistant", "上次那件事怎么样了", MessageSource.FOLLOW_UP))
+
+        val reply = assertNotNull(store.findLine(replyId))
+        assertEquals("你今天忙吗", reply.text)
+        assertEquals("user", reply.role)
+        assertNull(reply.source)
+
+        val proactive = assertNotNull(store.findLine(proactiveId))
+        assertEquals(MessageSource.PROACTIVE, proactive.source)
+
+        val followUp = assertNotNull(store.findLine(followUpId))
+        assertEquals(MessageSource.FOLLOW_UP, followUp.source)
+
+        // id 里带着日期，钩子登记簿可以只凭它回到那天的日志里。
+        assertTrue(proactiveId.startsWith("${store.today()}#"))
+        assertTrue(proactiveId != followUpId)
+    }
+
+    @Test fun `ids survive removing another line`() {
+        var now = 1_700_000_000_000L
+        val store = DreamStore(files.root, clock = { now })
+        val first = assertNotNull(store.record("user", "第一句"))
+        now += 1000
+        val second = assertNotNull(store.record("assistant", "第二句"))
+        now += 1000
+        val third = assertNotNull(store.record("user", "第三句"))
+
+        store.forget("user", "第一句")
+
+        // 别的行被删掉，剩下的 id 不跟着漂移——不然钩子登记簿指着的东西就找不到了。
+        assertNull(store.findLine(first))
+        assertEquals("第二句", store.findLine(second)?.text)
+        assertEquals("第三句", store.findLine(third)?.text)
+    }
+
+    @Test fun `context around an id reads the neighbouring lines`() {
+        var now = 1_700_000_000_000L
+        val store = DreamStore(files.root, clock = { now })
+        store.record("user", "开头")
+        now += 1000
+        val middle = assertNotNull(store.record("assistant", "中间那句"))
+        now += 1000
+        store.record("user", "结尾")
+
+        val around = store.contextAround(middle, before = 1, after = 1)
+        assertEquals(listOf("开头", "中间那句", "结尾"), around.map { it.text })
+    }
+
+    @Test fun `the same line twice in one millisecond still gets two ids`() {
+        val now = 1_700_000_000_000L
+        val store = DreamStore(files.root, clock = { now })
+        val first = assertNotNull(store.record("assistant", "同一句"))
+        val second = assertNotNull(store.record("assistant", "同一句"))
+        assertTrue(first != second)
+        assertEquals("同一句", store.findLine(second)?.text)
+    }
+
+    @Test fun `logs survive thirty days but not older`() {
+        val store = DreamStore(files.root)
+        val dir = File(files.root, DreamStore.LOGS).apply { mkdirs() }
+        val today = java.time.LocalDate.now()
+        val keep = File(dir, "${today.minusDays(10)}.jsonl").apply { writeText("{}\n") }
+        val drop = File(dir, "${today.minusDays(40)}.jsonl").apply { writeText("{}\n") }
+
+        store.cleanup()
+
+        assertTrue(keep.exists(), "十天前的对话还要留着，钩子才指得到")
+        assertFalse(drop.exists())
     }
 }

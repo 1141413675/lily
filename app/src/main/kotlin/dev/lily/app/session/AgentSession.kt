@@ -10,6 +10,7 @@ import dev.lily.api.ApprovalRequest
 import dev.lily.api.SafetyAudit
 import dev.lily.api.SafetyBlock
 import dev.lily.api.UserChannel
+import dev.lily.app.MessageSource
 import dev.lily.app.RunIds
 import dev.lily.hands.MutableStopSignal
 import kotlinx.coroutines.CancellationException
@@ -121,7 +122,7 @@ class AgentSession(
             val clean = ReplyGuard.sanitize(parsed)
             val rendered = hint?.let { if (it) "[语音]\n$clean" else "[文字]\n$clean" } ?: clean
             (renderReply?.invoke(rendered, id) ?: ChatItem.Assistant(id, clean))?.let(::add)
-            logUtterance("assistant", clean)
+            logUtterance("assistant", clean, MessageSource.REPLY)
             try {
                 onReply?.invoke(lastUserText, clean)
             } catch (e: Exception) {
@@ -142,14 +143,14 @@ class AgentSession(
 
     /**
      * Mirrors user/assistant text into the local conversation log used by the dream job. A failure
-     * here is swallowed: logging must never affect the turn.
+     * here is swallowed: logging must never affect the turn. [source] is null for the user's lines.
      */
     @Volatile
-    var onUtterance: ((role: String, text: String) -> Unit)? = null
+    var onUtterance: ((role: String, text: String, source: MessageSource?) -> Unit)? = null
 
-    private fun logUtterance(role: String, text: String) {
+    private fun logUtterance(role: String, text: String, source: MessageSource? = null) {
         try {
-            onUtterance?.invoke(role, text)
+            onUtterance?.invoke(role, text, source)
         } catch (e: Exception) {
             // Ignored on purpose.
         }
@@ -200,7 +201,7 @@ class AgentSession(
             addUser(message, display, quote)
             safetyAudit.blocked(SafetyBlock("chat", message, hit.rule, hit.matched))
             add(ChatItem.Assistant(ids.incrementAndGet(), PaymentSafety.REFUSAL))
-            logUtterance("assistant", PaymentSafety.REFUSAL)
+            logUtterance("assistant", PaymentSafety.REFUSAL, MessageSource.REPLY)
             return Submit.Refused
         }
         // 取 Agent 可能因为配置坏掉而抛——那也该是「这一条没发出去」，
@@ -302,13 +303,14 @@ class AgentSession(
 
     /**
      * Adds an assistant row that did not come from an agent turn (a proactive opening). The text is
-     * also mirrored to the conversation log so the dream job sees it.
+     * also mirrored to the conversation log so the dream job sees it, with [source] telling where
+     * the line came from.
      */
-    fun postAssistant(text: String) {
+    fun postAssistant(text: String, source: MessageSource = MessageSource.PROACTIVE) {
         val message = text.trim()
         if (message.isEmpty()) return
-        add(ChatItem.Assistant(ids.incrementAndGet(), message))
-        logUtterance("assistant", message)
+        add(ChatItem.Assistant(ids.incrementAndGet(), message, source = source))
+        logUtterance("assistant", message, source)
     }
 
     /** 本地发送的表情：只进聊天列表，不触发模型回合。 */

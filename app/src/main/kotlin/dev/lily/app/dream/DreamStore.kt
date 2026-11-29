@@ -1,6 +1,7 @@
 package dev.lily.app.dream
 
 import dev.lily.api.Note
+import dev.lily.app.MessageSource
 import dev.lily.memory.BasicMemoryFormat
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -11,6 +12,7 @@ import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -39,6 +41,9 @@ class DreamStore(
     private val trashDir = File(root, TRASH)
     private val historyDir = File(root, HISTORY)
     private val configFile = File(root, CONFIG)
+
+    /** 每一天已经用过的日志 id；同毫秒同内容撞车时好让开。 */
+    private val idsByDate = mutableMapOf<String, MutableSet<String>>()
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -70,31 +75,99 @@ class DreamStore(
         writeAtomic(File(daysDir, "${day.date}.json"), json.encodeToString(day))
     }
 
-    /** Appends one chat line to today's log; capped per day so a long conversation cannot fill the disk. */
-    fun record(role: String, text: String) {
+    /**
+     * Appends one chat line to today's log; capped per day so a long conversation cannot fill the disk.
+     * Returns the line's stable id (null when the line was dropped).
+     */
+    fun record(role: String, text: String, source: MessageSource? = null): String? {
         val trimmed = text.trim()
-        if (trimmed.isEmpty()) return
-        val line = logJson.encodeToString(LogLine(clock(), role, trimmed.take(MAX_LOG_CHARS)))
+        if (trimmed.isEmpty()) return null
+        val body = trimmed.take(MAX_LOG_CHARS)
+        val date = today()
+        val at = clock()
         synchronized(this) {
             try {
-                val file = File(logDir, "${today()}.jsonl")
-                if (file.length() > MAX_LOG_BYTES) return
+                val file = File(logDir, "$date.jsonl")
+                if (file.length() > MAX_LOG_BYTES) return null
+                val id = lineId(date, at, role, body)
+                val line = logJson.encodeToString(LogLine(at, role, body, source?.name.orEmpty(), id))
                 logDir.mkdirs()
                 file.appendText(line + "\n")
+                return id
             } catch (e: Exception) {
                 // Logging is best-effort; a full disk must not affect the chat.
+                return null
             }
         }
     }
 
-    /** 撤回一条原话：从当天/前一天的日志里删掉它，夜里做梦不再读到。 */
+    /**
+     * 稳定 id：`<日期>#<内容哈希>`。由日期、时间、角色和正文派生，写下后不再变——
+     * 删掉别的行也不会让它漂移，所以钩子登记簿可以一直指着它。
+     *
+     * 同一毫秒里说出同样一句话时，末尾补一个序号免得撞车。
+     */
+    private fun lineId(date: String, at: Long, role: String, text: String): String {
+        val digest = MessageDigest.getInstance("SHA-1").digest("$at|$role|$text".toByteArray(Charsets.UTF_8))
+        val base = "$date#" + digest.joinToString("") { "%02x".format(it) }.take(12)
+        val taken = idsOf(date)
+        if (base !in taken) {
+            taken.add(base)
+            return base
+        }
+        var n = 2
+        while ("$base-$n" in taken) n++
+        val id = "$base-$n"
+        taken.add(id)
+        return id
+    }
+
+    /** 某一天已经用过的日志 id；同毫秒同内容撞车时好让开。每个进程每天只读一次盘。 */
+    private fun idsOf(date: String): MutableSet<String> = idsByDate.getOrPut(date) {
+        val file = File(logDir, "$date.jsonl")
+        if (!file.isFile) mutableSetOf()
+        else readLog(file).mapNotNull { it.entry }.mapNotNull { it.i.takeIf(String::isNotBlank) }.toMutableSet()
+    }
+
+    /** 按 id 回读那一行；id 带着日期，直接去那天的文件里找。 */
+    @Synchronized
+    fun findLine(id: String): LoggedLine? {
+        val date = id.substringBefore('#').takeIf { it.isNotBlank() } ?: return null
+        val file = File(logDir, "$date.jsonl")
+        if (!file.isFile) return null
+        return readLog(file).mapNotNull { it.entry }.firstOrNull { it.i == id }?.let { line ->
+            LoggedLine(line.i, line.t, line.r, line.x, sourceOf(line.s))
+        }
+    }
+
+    /** id 前后各若干行，按时间顺序；念回一段对话用。跨零点时把前一天也算进来。 */
+    @Synchronized
+    fun contextAround(id: String, before: Int = 4, after: Int = 4): List<LoggedLine> {
+        val date = id.substringBefore('#').takeIf { it.isNotBlank() } ?: return emptyList()
+        val day = runCatching { LocalDate.parse(date) }.getOrNull() ?: return emptyList()
+        val previous = day.minusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)
+        val entries = listOf(previous, date)
+            .flatMap { readLog(File(logDir, "$it.jsonl")).mapNotNull { record -> record.entry } }
+            .sortedBy { it.t }
+        val index = entries.indexOfFirst { it.i == id }
+        if (index < 0) return emptyList()
+        return entries.subList(maxOf(0, index - before), minOf(entries.size, index + after + 1))
+            .map { LoggedLine(it.i, it.t, it.r, it.x, sourceOf(it.s)) }
+    }
+
+    private fun sourceOf(name: String): MessageSource? =
+        if (name.isBlank()) null else MessageSource.entries.firstOrNull { it.name == name }
+
+    /**
+     * 撤回一条原话：从日志里删掉它，夜里做梦不再读到。
+     *
+     * 只看最近几天——聊天记录本身只在内存里，撤得回的都是这几天说的话。
+     */
     fun forget(role: String, text: String) {
         val trimmed = text.trim().take(MAX_LOG_CHARS)
         if (trimmed.isEmpty()) return
-        val dates = listOf(today(), LocalDate.now().minusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)).distinct()
         synchronized(this) {
-            for (date in dates) {
-                val file = File(logDir, "$date.jsonl")
+            for (file in logFiles().take(FORGET_SCAN_DAYS)) {
                 if (!file.isFile) continue
                 val records = readLog(file).toMutableList()
                 val index = records.indexOfLast { record ->
@@ -222,7 +295,7 @@ class DreamStore(
         null
     }
 
-    /** Deletes logs older than 3 days, recycle bin / history older than 30 days. */
+    /** Deletes logs older than 30 days, recycle bin / history older than 30 days. */
     fun cleanup() {
         val today = LocalDate.now()
         synchronized(this) {
@@ -240,6 +313,12 @@ class DreamStore(
     }
 
     private fun dayFiles(): List<File> = daysDir.listFiles()?.filter { it.isFile && it.name.endsWith(".json") }.orEmpty()
+
+    /** Chat log files, newest first (the file name is the local date). */
+    private fun logFiles(): List<File> = logDir.listFiles()
+        ?.filter { it.isFile && it.name.endsWith(".jsonl") }
+        ?.sortedByDescending { it.name }
+        .orEmpty()
 
     private fun time(millis: Long): String =
         Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
@@ -270,7 +349,15 @@ class DreamStore(
     }
 
     @Serializable
-    private data class LogLine(val t: Long, val r: String, val x: String)
+    private data class LogLine(
+        val t: Long,
+        val r: String,
+        val x: String,
+        /** 这句的来路（[MessageSource] 名称）；旧行没有这一项。 */
+        val s: String = "",
+        /** 稳定 id；旧行没有这一项。 */
+        val i: String = "",
+    )
     private data class LogRecord(val source: String, val entry: LogLine?)
 
     companion object {
@@ -287,7 +374,10 @@ class DreamStore(
 
         private const val MAX_LOG_BYTES = 512L * 1024
         private const val MAX_LOG_CHARS = 1500
-        private const val LOG_DAYS = 3L
+        /** 聊天原文留多久：钩子登记簿要指着几天前的那一句，所以比「昨天」留得久。 */
+        private const val LOG_DAYS = 30L
         private const val KEEP_DAYS = 30L
+        /** 撤回时从新到旧翻几个文件；聊天记录只在内存里，翻太多天是白费力气。 */
+        private const val FORGET_SCAN_DAYS = 3
     }
 }
