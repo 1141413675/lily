@@ -49,8 +49,18 @@ import java.io.File
  * 聊天背景：上传本地图片、暗化 0–70%、模糊 0–14。
  * 图片只复制一份到应用私有目录，换图后旧文件删除。
  */
+/**
+ * 聊天背景设置。
+ *
+ * @param targetDir 图片副本存哪：全局的存 `files/chat-bg`，角色的存自己的目录
+ *                `files/agents/<id>/`，这样两个角色的壁纸不会互相覆盖。
+ */
 @Composable
-fun ChatBackgroundSection(appearance: AppearanceSettings, onChange: (AppearanceSettings) -> Unit) {
+fun ChatBackgroundSection(
+    appearance: AppearanceSettings,
+    targetDir: File? = null,
+    onChange: (AppearanceSettings) -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var msg by remember { mutableStateOf<String?>(null) }
@@ -59,17 +69,25 @@ fun ChatBackgroundSection(appearance: AppearanceSettings, onChange: (AppearanceS
         scope.launch {
             val path = withContext(Dispatchers.IO) {
                 runCatching {
-                    val dir = File(context.filesDir, "chat-bg").apply { mkdirs() }
+                    val dir = (targetDir ?: File(context.filesDir, "chat-bg")).apply { mkdirs() }
                     val target = File(dir, "bg-${System.currentTimeMillis()}.jpg")
                     context.contentResolver.openInputStream(uri)?.use { input ->
                         target.outputStream().use { output -> input.copyTo(output) }
                     }
-                    appearance.imagePath.takeIf { it.isNotBlank() }?.let { File(it).delete() }
+                    // 只删**这个 scope 自己目录里**的旧图。
+                    // 角色页选图时，当前显示的可能是全局那张，删了全局就没了。
+                    appearance.imagePath.takeIf { it.isNotBlank() }?.let { old ->
+                        if (old.startsWith(dir.absolutePath)) File(old).delete()
+                    }
                     target.absolutePath
                 }.getOrNull()
             }
             if (path != null) {
-                onChange(appearance.copy(imagePath = path, dim = maxOf(appearance.dim, 35), blur = maxOf(appearance.blur, 6)))
+                onChange(appearance.copy(background = appearance.background.copy(
+                    imagePath = path,
+                    dim = maxOf(appearance.dim, 35),
+                    blur = maxOf(appearance.blur, 6),
+                )))
                 msg = context.getString(R.string.appearance_image_ready)
             } else {
                 msg = context.getString(R.string.appearance_image_failed)
@@ -121,7 +139,7 @@ fun ChatBackgroundSection(appearance: AppearanceSettings, onChange: (AppearanceS
                 val selected = appearance.backdrop == item
                 // 未选中也给一档表面色 + 极细边，白底上不塌；选中才用实心主色。
                 Surface(
-                    onClick = { onChange(appearance.copy(backdrop = item)) },
+                    onClick = { onChange(appearance.copy(background = appearance.background.copy(backdrop = item))) },
                     shape = RoundedCornerShape(Radius.pill),
                     color = if (selected) palette.accent else palette.surface2,
                     border = if (selected) null else BorderStroke(1.dp, palette.line2),
@@ -167,7 +185,7 @@ fun ChatBackgroundSection(appearance: AppearanceSettings, onChange: (AppearanceS
         AppearanceSlider(
             value = appearance.dim.toFloat(),
             valueRange = 0f..70f,
-            onValueChange = { onChange(appearance.copy(dim = it.toInt().coerceIn(0, 70))) },
+            onValueChange = { onChange(appearance.copy(background = appearance.background.copy(dim = it.toInt().coerceIn(0, 70)))) },
         )
         Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Text(
@@ -181,13 +199,17 @@ fun ChatBackgroundSection(appearance: AppearanceSettings, onChange: (AppearanceS
         AppearanceSlider(
             value = appearance.blur.toFloat(),
             valueRange = 0f..14f,
-            onValueChange = { onChange(appearance.copy(blur = it.toInt().coerceIn(0, 14))) },
+            onValueChange = { onChange(appearance.copy(background = appearance.background.copy(blur = it.toInt().coerceIn(0, 14)))) },
         )
         if (appearance.hasImage) {
             TextButton(
                 onClick = {
-                    File(appearance.imagePath).delete()
-                    onChange(appearance.copy(imagePath = "", dim = 0, blur = 0))
+                    // 同理：只删自己目录里的。
+                    appearance.imagePath.takeIf { it.isNotBlank() }?.let { old ->
+                        val dir = (targetDir ?: File(context.filesDir, "chat-bg")).apply { mkdirs() }
+                        if (old.startsWith(dir.absolutePath)) File(old).delete()
+                    }
+                    onChange(appearance.copy(background = appearance.background.copy(imagePath = "", dim = 0, blur = 0)))
                 },
                 colors = ButtonDefaults.textButtonColors(contentColor = LocalLilyPalette.current.ink2),
             ) { Text(stringResource(R.string.appearance_image_remove)) }

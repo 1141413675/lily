@@ -54,6 +54,55 @@ class AgentProfileImageTest {
     }
 
     @Test
+    fun `背景是每个角色自己的`() {
+        val shared = AppSettings(
+            image = ImageSettings(enabled = true),
+            appearance = dev.lily.app.appearance.AppearanceSettings(
+                background = dev.lily.app.appearance.ChatBackground(
+                    backdrop = dev.lily.app.appearance.ChatBackdrop.GLOW,
+                ),
+            ),
+        )
+        val profile = AgentProfile(
+            id = "a",
+            persona = PersonaSettings(),
+            chatBackground = dev.lily.app.appearance.ChatBackground(
+                backdrop = dev.lily.app.appearance.ChatBackdrop.XIAOMAN,
+            ),
+        )
+        val effective = profile.effectiveSettings(shared)
+        assertEquals(
+            dev.lily.app.appearance.ChatBackdrop.XIAOMAN,
+            effective.appearance.backdrop,
+        )
+        // 没单独定过背景的角色跟全局。
+        val other = AgentProfile(id = "b", persona = PersonaSettings())
+        assertEquals(
+            dev.lily.app.appearance.ChatBackdrop.GLOW,
+            other.effectiveSettings(shared).appearance.backdrop,
+        )
+    }
+
+    @Test
+    fun `背景单独定过时不影响全局的明暗主题`() {
+        val shared = AppSettings(
+            appearance = dev.lily.app.appearance.AppearanceSettings(
+                mode = dev.lily.app.appearance.ThemeMode.DARK,
+            ),
+        )
+        val profile = AgentProfile(
+            id = "a",
+            persona = PersonaSettings(),
+            chatBackground = dev.lily.app.appearance.ChatBackground(),
+        )
+        val effective = profile.effectiveSettings(shared)
+        assertEquals(
+            dev.lily.app.appearance.ThemeMode.DARK,
+            effective.appearance.mode,
+        )
+    }
+
+    @Test
     fun `发图之外的设置不受影响`() {
         val profile = AgentProfile(id = "a", persona = PersonaSettings(), imagesEnabled = false)
         val effective = profile.effectiveSettings(shared)

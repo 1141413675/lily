@@ -686,11 +686,15 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
         private fun current(): AppSettings {
             val shared = settings.current
             return if (isPrimary) {
-                // 主角色也能单独定发图开关；没定过就跟随全局默认。
+                // 主角色也能单独定发图与背景；没定过就跟随全局默认。
+                val primary = agentDirectory.primaryState()
                 shared.copy(
                     image = shared.image.copy(
-                        enabled = agentDirectory.primaryState().imagesEnabled ?: shared.image.enabled,
+                        enabled = primary.imagesEnabled ?: shared.image.enabled,
                     ),
+                    appearance = primary.chatBackground?.let { local ->
+                        shared.appearance.copy(background = local)
+                    } ?: shared.appearance,
                 )
             } else {
                 checkNotNull(agentDirectory.find(id)).effectiveSettings(shared)
@@ -704,6 +708,9 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
                         image = shared.image.copy(
                             enabled = primary.imagesEnabled ?: shared.image.enabled,
                         ),
+                        appearance = primary.chatBackground?.let { local ->
+                            shared.appearance.copy(background = local)
+                        } ?: shared.appearance,
                     )
                 }.stateIn(scope, SharingStarted.Eagerly, current())
             } else {

@@ -47,6 +47,13 @@ data class AgentProfile(
      * true/false 表示这个角色单独定过，不受别人影响。
      */
     val imagesEnabled: Boolean? = null,
+    /**
+     * 这个角色自己的聊天背景；null 表示跟随全局。
+     *
+     * 明暗主题是全局的（整个 App 一起变），背景可以是每个角色各自的——
+     * 「跟小安聊天用暖色壁纸、跟 Momo 用暗色」是合理的。
+     */
+    val chatBackground: dev.lily.app.appearance.ChatBackground? = null,
 ) {
     fun effectiveSettings(shared: AppSettings): AppSettings {
         val roleVoice = persona.voice.trim()
@@ -64,6 +71,13 @@ data class AgentProfile(
             // 发图是**每个角色自己的**开关：单独定过就听自己的，
             // 没定过就跟全局默认。整条链路（人设提示、发图工具、生成器）都读这一份。
             image = shared.image.copy(enabled = imagesEnabled ?: shared.image.enabled),
+            // 背景同理：单独定过就用自己的，没定过跟全局。
+            // 明暗主题不跟着角色走——整个 App 一起变。
+            appearance = chatBackground?.let { local ->
+                shared.appearance.copy(
+                    background = local,
+                )
+            } ?: shared.appearance,
             realtime = shared.realtime.copy(voice = realtimeVoice),
             personaVoiceNotice = false,
         )
@@ -89,6 +103,8 @@ class AgentDirectory internal constructor(private val file: File) {
         val starred: Boolean = false,
         /** 允许她发图吗；null 表示跟随全局默认。 */
         val imagesEnabled: Boolean? = null,
+        /** 这个角色自己的聊天背景；null 表示跟随全局。 */
+        val chatBackground: dev.lily.app.appearance.ChatBackground? = null,
     )
 
     private val primaryFile = File(file.parentFile, "primary-state.json")
@@ -183,6 +199,21 @@ class AgentDirectory internal constructor(private val file: File) {
         val existing = find(id) ?: return false
         if (existing.imagesEnabled == enabled) return true
         return replace(existing.copy(imagesEnabled = enabled))
+    }
+
+    /**
+     * 设置这个角色自己的聊天背景；null 表示回到跟随全局。
+     */
+    @Synchronized
+    fun setChatBackground(id: String, background: dev.lily.app.appearance.ChatBackground?): Boolean {
+        if (id == PRIMARY_ID) {
+            val state = _primary.value
+            if (state.chatBackground == background) return true
+            return savePrimary(state.copy(chatBackground = background))
+        }
+        val existing = find(id) ?: return false
+        if (existing.chatBackground == background) return true
+        return replace(existing.copy(chatBackground = background))
     }
 
     /** 拉黑 / 解除拉黑。拉黑不隐藏她，只断她的主动。 */

@@ -260,12 +260,14 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
                 mode = plain.getString(APPEARANCE_MODE, null)
                     ?.let { name -> dev.lily.app.appearance.ThemeMode.entries.firstOrNull { it.name == name } }
                     ?: defaults.appearance.mode,
-                imagePath = plain.getString(APPEARANCE_IMAGE, null).orEmpty(),
-                dim = plain.getInt(APPEARANCE_DIM, defaults.appearance.dim),
-                blur = plain.getInt(APPEARANCE_BLUR, defaults.appearance.blur),
-                backdrop = plain.getString(APPEARANCE_BACKDROP, null)
-                    ?.let { name -> dev.lily.app.appearance.ChatBackdrop.entries.firstOrNull { it.name == name } }
-                    ?: defaults.appearance.backdrop,
+                background = dev.lily.app.appearance.ChatBackground(
+                    imagePath = plain.getString(APPEARANCE_IMAGE, null).orEmpty(),
+                    dim = plain.getInt(APPEARANCE_DIM, defaults.appearance.dim),
+                    blur = plain.getInt(APPEARANCE_BLUR, defaults.appearance.blur),
+                    backdrop = plain.getString(APPEARANCE_BACKDROP, null)
+                        ?.let { name -> dev.lily.app.appearance.ChatBackdrop.entries.firstOrNull { it.name == name } }
+                        ?: defaults.appearance.backdrop,
+                ),
             ),
             personaVoiceNotice = plain.getBoolean(PERSONA_VOICE_NOTICE, false) || notice,
             maxSteps = plain.getInt(MAX_STEPS, defaults.maxSteps),

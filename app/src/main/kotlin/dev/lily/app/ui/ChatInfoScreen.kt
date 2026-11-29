@@ -143,8 +143,8 @@ internal fun ChatInfoScreen(
 
         SettingsGroup("聊天背景") {
             SettingsRow(
-                title = "跟随全局背景",
-                description = "在「我的 → 聊天背景」更换，对所有对话都生效",
+                title = "这个角色的背景",
+                description = "可以跟全局一样，也可以给${ta}单独换一张",
                 onClick = onOpenAppearance,
                 trailing = { ForwardChevron(palette.ink2) },
             )

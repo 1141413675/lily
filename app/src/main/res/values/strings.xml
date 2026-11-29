@@ -502,6 +502,11 @@
     <string name="settings_skills_entry">会做的事</string>
     <string name="settings_health_entry">健康数据</string>
     <string name="settings_image_entry">发图设置</string>
+    <string name="settings_agent_background_title">聊天背景</string>
+    <string name="settings_agent_background_group">背景</string>
+    <string name="settings_agent_background_follow">跟随全局设置</string>
+    <string name="settings_agent_background_follow_desc">用「我的 → 聊天背景」里那份，所有对话都一样</string>
+    <string name="settings_agent_background_builtin_desc">内置背景</string>
     <string name="settings_image_title">发图设置</string>
     <string name="settings_image_default_group">默认</string>
     <string name="settings_image_default_title">新角色默认允许发图</string>
