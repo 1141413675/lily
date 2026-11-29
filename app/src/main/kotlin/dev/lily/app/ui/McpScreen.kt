@@ -152,7 +152,14 @@ fun McpScreen(graph: AppGraph, onBack: (() -> Unit)? = null) {
                                 testing = false
                             }
                         }
-                    }) { Text(stringResource(if (testing) R.string.mcp_testing else R.string.mcp_test)) }
+                    }) {
+                        if (testing) {
+                            // §8：瞬时状态用动效，不用「在连…」这句话。
+                            SpinningArc(description = stringResource(R.string.mcp_testing))
+                        } else {
+                            Text(stringResource(R.string.mcp_test))
+                        }
+                    }
                     if (saved) {
                         Text(
                             stringResource(R.string.settings_saved),

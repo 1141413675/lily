@@ -133,10 +133,8 @@ private fun MeCard(
             profile.birthday.trim().takeIf { it.isNotEmpty() }?.let { add("生日 $it") }
         }.joinToString(" · ").ifBlank { "性别、年龄、生日还没填" }
     }
-    Surface(
-        shape = RoundedCornerShape(Radius.lg),
-        color = MaterialTheme.colorScheme.surface,
-        shadowElevation = Elevation.card,
+    // §5：卡片走 LilyCard（surfaceLow 底 + Radius.lg + 不描边 + 暗色内高光）。
+    LilyCard(
         modifier = Modifier.fillMaxWidth().pressClick(pressedScale = 0.985f, onClick = onTap),
     ) {
         Row(Modifier.fillMaxWidth().padding(Space.lg), verticalAlignment = Alignment.CenterVertically) {
@@ -169,17 +167,19 @@ private fun MeCard(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
-                Text(summary, style = MaterialTheme.typography.bodySmall, color = palette.ink2)
+                Text(summary, style = MaterialTheme.typography.bodyMedium, color = palette.ink2)
                 if (profile.isEmpty) {
                     Text(
                         "点这里填一下自己，让聊天更贴近你。",
-                        style = MaterialTheme.typography.labelSmall,
+                        // §3：micro 不承载整句；说明文字按 body（15/24）。
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
                 } else {
                     Text(
                         "点头像换照片 · 点开修改资料",
-                        style = MaterialTheme.typography.labelSmall,
+                        // §3：micro 不承载整句；说明文字按 body（15/24）。
+                        style = MaterialTheme.typography.bodyMedium,
                         color = palette.ink2,
                     )
                 }
@@ -200,16 +200,14 @@ internal fun ProfileGroup(title: String, content: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth()) {
         Text(
             title,
-            style = MaterialTheme.typography.titleSmall,
+            // §5：放大规则下分组标题用 headline 17 + SemiBold + ink2。
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.SemiBold,
             color = palette.ink2,
             modifier = Modifier.padding(start = Space.xs, bottom = Space.sm),
         )
-        Surface(
-            shape = RoundedCornerShape(Radius.lg),
-            color = palette.surface,
-            border = BorderStroke(1.dp, palette.line2),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
+        // §5/§6：卡片不描边分层，走 LilyCard。
+        LilyCard {
             Column { content() }
         }
     }
@@ -229,7 +227,8 @@ internal fun ProfileRow(
     Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth()
-                .heightIn(min = SizeTokens.touchTarget)
+                // §4：列表行最小高 52dp。
+                .heightIn(min = 52.dp)
                 .then(
                     if (onClick != null) {
                         Modifier.pressClick(pressedScale = 0.995f, onClick = onClick)
@@ -249,7 +248,8 @@ internal fun ProfileRow(
             } else {
                 Text(
                     value ?: "未填",
-                    style = MaterialTheme.typography.bodySmall,
+                    // §3 设置页放大规则：弱化正文按 body（15/24）渲染。
+                    style = MaterialTheme.typography.bodyMedium,
                     color = if (value == null) palette.ink2 else palette.ink2,
                     textAlign = TextAlign.End,
                     maxLines = 2,
@@ -269,7 +269,8 @@ internal fun ProfileRow(
         if (hint != null) {
             Text(
                 hint,
-                style = MaterialTheme.typography.labelSmall,
+                // §3：micro 不承载整句；说明文字按 body（15/24）。
+                style = MaterialTheme.typography.bodyMedium,
                 color = palette.ink2,
                 modifier = Modifier.padding(start = Space.xl, end = Space.xl, bottom = Space.sm),
             )
@@ -423,6 +424,7 @@ internal fun ProfileTextEditDialog(
 ) {
     var text by rememberSaveable(title) { mutableStateOf(initial) }
     var error by rememberSaveable(title) { mutableStateOf<String?>(null) }
+    val palette = LocalLilyPalette.current
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title, style = MaterialTheme.typography.titleMedium) },
@@ -436,7 +438,7 @@ internal fun ProfileTextEditDialog(
                             error = null
                         }
                     },
-                    placeholder = { Text(hint, style = MaterialTheme.typography.bodySmall) },
+                    placeholder = { Text(hint, style = MaterialTheme.typography.bodyMedium) },
                     keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
                     isError = error != null,
                     minLines = if (multiline) 3 else 1,
@@ -445,7 +447,19 @@ internal fun ProfileTextEditDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 error?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    // §2：错误提示用 errorContainer 底 + onErrorContainer 字。
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .background(palette.errorContainer, RoundedCornerShape(Radius.sm))
+                            .padding(horizontal = Space.md, vertical = Space.sm),
+                    ) {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.onErrorContainer,
+                        )
+                    }
                 }
             }
         },

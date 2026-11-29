@@ -468,7 +468,7 @@ private fun TimelineRail(accent: Boolean) {
         )
         Box(
             Modifier.padding(start = 17.dp, top = 23.dp).size(6.dp).clip(CircleShape)
-                .background(if (accent) palette.accent else palette.ink3.copy(alpha = 0.75f)),
+                .background(if (accent) palette.accent else palette.ink3),
         )
     }
 }
@@ -540,7 +540,8 @@ private fun DreamRow(text: String, pronoun: String) {
                         fontSize = TypeScale.micro.size,
                         lineHeight = TypeScale.micro.line,
                     ),
-                    color = palette.accentOnSoft.copy(alpha = 0.78f),
+                    // 弱化靠换实色，不在既有色上叠 alpha（外部标尺一致反对）。
+                    color = palette.ink2,
                     textAlign = TextAlign.End,
                     modifier = Modifier.fillMaxWidth().padding(top = Space.xs),
                 )

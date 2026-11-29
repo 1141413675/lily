@@ -209,9 +209,10 @@ fun SettingsScreen(
             LilyMark()
         }
         Column(
+            // §4：页面左右边距 Space.page 20；分组间距 Space.block 28。
             Modifier.weight(1f).verticalScroll(rememberScrollState())
-                .padding(start = Space.xl, top = Space.sm, end = Space.xl, bottom = Space.xl),
-            verticalArrangement = Arrangement.spacedBy(Space.sm),
+                .padding(start = Space.page, top = Space.sm, end = Space.page, bottom = Space.xl),
+            verticalArrangement = Arrangement.spacedBy(Space.block),
         ) {
             MyProfileSection(graph, onOpen = { profilePage = true })
 
@@ -264,21 +265,23 @@ fun SettingsScreen(
 private fun SettingsHomeGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
     val palette = LocalLilyPalette.current
     Column(
-        Modifier.fillMaxWidth().padding(top = Space.md),
-        verticalArrangement = Arrangement.spacedBy(Space.xs),
+        Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(Space.sm),
     ) {
         Text(
             title,
             Modifier.padding(start = Space.sm),
-            style = MaterialTheme.typography.labelMedium,
+            // §5：放大规则下分组标题用 headline 17 + SemiBold + ink2。
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.SemiBold,
             color = palette.ink2,
         )
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(Radius.lg),
-            color = palette.surface,
-        ) {
-            Column(Modifier.padding(horizontal = Space.md, vertical = Space.xs), content = content)
+        // §5：卡片走 LilyCard（surfaceLow 底 + Radius.lg + 不描边 + 暗色内高光）。
+        LilyCard {
+            Column(
+                Modifier.padding(horizontal = Space.xl, vertical = Space.lg),
+                content = content,
+            )
         }
     }
 }
@@ -292,18 +295,20 @@ internal fun SettingsHomeRow(
 ) {
     val palette = LocalLilyPalette.current
     Row(
-        Modifier.fillMaxWidth().heightIn(min = SizeTokens.touchTarget)
+        // §4：列表行最小高 52dp。
+        Modifier.fillMaxWidth().heightIn(min = 52.dp)
             .clip(RoundedCornerShape(Radius.lg))
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = Space.xs, vertical = Space.sm),
         horizontalArrangement = Arrangement.spacedBy(Space.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = palette.accent, modifier = Modifier.size(IconSize.lg))
+        // §1：一屏一个主色。行图标不占用 accent。
+        Icon(icon, contentDescription = null, tint = palette.ink2, modifier = Modifier.size(IconSize.lg))
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, color = palette.ink)
             if (value != null) {
-                Text(value, style = MaterialTheme.typography.bodySmall, color = palette.ink2)
+                Text(value, style = MaterialTheme.typography.bodyMedium, color = palette.ink2)
             }
         }
         Icon(
@@ -389,7 +394,8 @@ internal fun SettingsRow(
 ) {
     val palette = LocalLilyPalette.current
     Row(
-        modifier.fillMaxWidth().heightIn(min = 48.dp)
+        // §4：单行 52dp，带说明是双行 64dp。
+        modifier.fillMaxWidth().heightIn(min = if (description != null) 64.dp else 52.dp)
             .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .padding(vertical = Space.sm),
         horizontalArrangement = Arrangement.spacedBy(Space.lg),
@@ -400,7 +406,8 @@ internal fun SettingsRow(
             if (description != null) {
                 Text(
                     description,
-                    style = MaterialTheme.typography.bodySmall,
+                    // §3 设置页放大规则：说明性文字按 body（15/24）渲染。
+                    style = MaterialTheme.typography.bodyMedium,
                     color = palette.ink2,
                     modifier = Modifier.padding(top = Space.xs),
                 )
@@ -500,7 +507,7 @@ private fun ImageSettingsScreen(graph: AppGraph, onBack: () -> Unit) {
                         )
                     }
                 }
-                SettingsNote("两家都支持 OpenAI 风格的生图接口；别的家没有这个接口。")
+                SettingsNote("这两家都支持通用生图接口；别的家还没有这个接口。")
             }
             SettingsGroup("图片模型") {
                 OutlinedTextField(
@@ -509,7 +516,7 @@ private fun ImageSettingsScreen(graph: AppGraph, onBack: () -> Unit) {
                         store.save(store.current.copy(image = store.current.image.copy(model = it)))
                     },
                     enabled = !arkDrivesImage,
-                    label = { Text("模型 ID") },
+                    label = { Text("模型") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
                     modifier = Modifier.fillMaxWidth(),
@@ -525,7 +532,7 @@ private fun ImageSettingsScreen(graph: AppGraph, onBack: () -> Unit) {
                 }
             }
             if (!arkDrivesImage) {
-                SettingsGroup("生图 Key") {
+                SettingsGroup("生图密钥") {
                     var showImageKey by remember { mutableStateOf(false) }
                     OutlinedTextField(
                         value = stored.image.apiKey,
@@ -548,11 +555,11 @@ private fun ImageSettingsScreen(graph: AppGraph, onBack: () -> Unit) {
                         },
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    SettingsNote("留空就沿用聊天那家的 Key；单独填了就不用给聊天配同一个 Key。")
+                    SettingsNote("留空就沿用聊天那家的密钥；单独填了就不用给聊天配同一把。")
                 }
             }
             SettingsGroup("费用") {
-                SettingsNote("用聊天模型的方舟 Key 生成，一张约 ¥0.12。生成次数不限，费用从你的方舟账号直接扣。")
+                SettingsNote("用聊天模型的方舟密钥生成，一张约 ¥0.12。生成次数不限，费用从你的方舟账号直接扣。")
             }
             SettingsGroup("自拍") {
                 SettingsRow(
@@ -635,11 +642,13 @@ private fun DialogueScreen(graph: AppGraph, onBack: () -> Unit) {
 
 @Composable
 private fun StorageScreen(graph: AppGraph, onBack: () -> Unit) {
+    val context = LocalContext.current
     SettingsSubpage(stringResource(R.string.settings_group_storage), onBack) {
         SettingsGroup("目录") {
-            SettingsRow("技能", graph.skillsDir.path)
-            SettingsRow("记忆", graph.memoryDir.path)
-            SettingsRow("运行记录", graph.tracesDir.path)
+            // §6：内部路径是工程术语，不直接摆给用户；需要时用复制按钮拿。
+            SettingsRow("技能", "点右侧复制路径", onClick = { copyToClipboard(context, graph.skillsDir.path) })
+            SettingsRow("记忆", "点右侧复制路径", onClick = { copyToClipboard(context, graph.memoryDir.path) })
+            SettingsRow("运行记录", "点右侧复制路径", onClick = { copyToClipboard(context, graph.tracesDir.path) })
         }
         SettingsNote("这些目录都在应用私有空间，覆盖安装不会清空；图片按张数、体积与天数自动回收。")
     }
@@ -660,15 +669,17 @@ private fun ReplyModeSection(value: ReplyMode, onChange: (ReplyMode) -> Unit) {
 @Composable
 private fun SettingsChoice(title: String, selected: Boolean, description: String? = null, onSelect: () -> Unit) {
     val palette = LocalLilyPalette.current
+    // §5/§6：卡片不描边分层。选中态用 accentSoft 底 + accentOnSoft 字，
+    // RadioButton 已经表达了选中，不需要再描一次边。
     Surface(
-        shape = RoundedCornerShape(Radius.md),
-        color = if (selected) palette.accentSoft else palette.surface,
-        border = BorderStroke(1.dp, if (selected) palette.accent.copy(alpha = .35f) else palette.line),
+        shape = RoundedCornerShape(Radius.lg),
+        color = if (selected) palette.accentSoft else palette.surfaceLow,
     ) {
         Row(
             Modifier.fillMaxWidth()
                 .selectable(selected = selected, onClick = onSelect, role = Role.RadioButton)
-                .heightIn(min = 52.dp)
+                // §4：带说明是双行行，最小高 64dp。
+                .heightIn(min = if (description != null) 64.dp else 52.dp)
                 .padding(horizontal = Space.lg, vertical = Space.sm),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Space.sm),
@@ -682,7 +693,8 @@ private fun SettingsChoice(title: String, selected: Boolean, description: String
                 if (description != null) {
                     Text(
                         description,
-                        style = MaterialTheme.typography.bodySmall,
+                        // §3 设置页放大规则：说明性文字按 body（15/24）渲染。
+                        style = MaterialTheme.typography.bodyMedium,
                         color = palette.ink2,
                         modifier = Modifier.padding(top = Space.xs),
                     )
@@ -967,7 +979,12 @@ internal fun ModelSection(
                 }
             },
         ) {
-            Text(stringResource(if (fetching) R.string.models_fetching else R.string.models_fetch_models))
+            if (fetching) {
+                // §8：瞬时状态用动效，屏幕上不出现「正在拉取…」这样的一句话。
+                SpinningArc(description = stringResource(R.string.models_fetching))
+            } else {
+                Text(stringResource(R.string.models_fetch_models))
+            }
         }
     }
     if (model.vendor in failed) SettingsNote(stringResource(R.string.models_fetch_failed))
@@ -1153,6 +1170,13 @@ private fun latestUserRecording(context: android.content.Context): java.io.File?
         ?.filter { it.isFile && it.name.startsWith("u-") && it.name.endsWith(".wav") }
         ?.maxByOrNull { it.name }
 }
+/** 复制一段文本到剪贴板并给个提示。 */
+private fun copyToClipboard(context: android.content.Context, text: String) {
+    context.getSystemService(ClipboardManager::class.java)
+        ?.setPrimaryClip(ClipData.newPlainText("路径", text))
+    Toast.makeText(context, "已复制路径", Toast.LENGTH_SHORT).show()
+}
+
 /** 单行 URL 显示不下时，提供一个复制完整地址的入口。 */
 @Composable
 private fun CopyUrlButton(url: String, context: android.content.Context) {

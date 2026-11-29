@@ -720,7 +720,7 @@ private fun ModelPriceBlock(model: dev.lily.app.settings.ArkModel) {
         Text(
             stringResource(R.string.models_ark_estimate, cost),
             style = MaterialTheme.typography.bodySmall,
-            color = palette.accentOnSoft.copy(alpha = 0.72f),
+            color = palette.ink2,
         )
     }
     if (model.note.isNotBlank()) {

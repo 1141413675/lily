@@ -192,7 +192,7 @@
     <string name="models_ark_model_image_hint">专门生图的模型：给它一段文字描述（或你的头像），它画出一张图。跟前面两个不是一类模型。</string>
     <string name="models_ark_model_tts">朗读模型</string>
     <string name="models_ark_model_asr">识别模型</string>
-    <string name="models_ark_model_hint">从清单里挑，或者直接填模型 ID 自己填。价格按官方在售价，写在下面。</string>
+    <string name="models_ark_model_hint">从清单里挑，或者直接填模型名自己填。价格按官方在售价，写在下面。</string>
     <string name="models_ark_price_unknown">这个模型不在清单里，价格待查。</string>
     <string name="models_ark_estimate">一轮对话大约 ¥%1$s</string>
     <string name="models_ark_key_needed">填了 密钥 才会生效。下面先挑好模型，填上 密钥 就能用。</string>
@@ -417,10 +417,10 @@
     <string name="mcp_failed">没连上：%1$s</string>
     <string name="mcp_missing_key">还差：%1$s</string>
     <string name="mcp_custom_title">其他 MCP 服务</string>
-    <string name="mcp_custom_hint">只加你信得过的服务。地址要 https，支持 Streamable HTTP 的都能接。</string>
+    <string name="mcp_custom_hint">只加你信得过的服务。地址要 https，标准接口的服务都能接。</string>
     <string name="mcp_custom_name">名称</string>
     <string name="mcp_custom_url">地址（https://…）</string>
-    <string name="mcp_custom_auth">Authorization 请求头（可选）</string>
+    <string name="mcp_custom_auth">访问密钥（可选）</string>
     <string name="mcp_custom_confirm">调用前确认</string>
     <string name="mcp_confirm_writes">会改数据时确认</string>
     <string name="mcp_confirm_all">每次都确认</string>
