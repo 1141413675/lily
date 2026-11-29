@@ -147,6 +147,13 @@ enum class VoiceVendor(
             ELEVENLABS -> "ElevenLabs 的 API Key"
         }
 
+    /** 某个用途下可选的模型：朗读与识别各是一套。 */
+    fun modelsFor(purpose: ModelPurpose): List<String> = when (purpose) {
+        ModelPurpose.TTS -> ttsModels
+        ModelPurpose.ASR -> asrModels
+        else -> emptyList()
+    }
+
     companion object {
         /** 火山引擎语音账号级密钥的作用域。 */
         const val SCOPE_VOLC_VOICE = "volcengine-voice"

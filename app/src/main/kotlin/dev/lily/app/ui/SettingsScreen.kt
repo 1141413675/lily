@@ -808,6 +808,7 @@ internal fun FieldLabel(label: String, content: @Composable () -> Unit) {
 @Composable
 internal fun ModelSection(
     model: SettingsForm.ModelForm,
+    purpose: dev.lily.app.settings.ModelPurpose,
     onChange: (SettingsForm.ModelForm) -> Unit,
     onVendor: (ModelVendor) -> Unit,
 ) {
@@ -821,7 +822,15 @@ internal fun ModelSection(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val custom = model.vendor == ModelVendor.CUSTOM
-    val choices = (model.vendor.models + fetched[model.vendor].orEmpty()).distinct()
+    // 候选按用途分流：聊天列聊天的，操作只列能看图的（方舟那边标得准）。
+    val choices = remember(model.vendor, purpose, fetched) {
+        val base = if (model.vendor == ModelVendor.ARK) {
+            dev.lily.app.settings.ArkCatalog.modelsFor(purpose).map { it.id }
+        } else {
+            model.vendor.modelsFor(purpose)
+        }
+        (base + fetched[model.vendor].orEmpty()).distinct()
+    }
 
     FieldLabel("厂商") {
         OutlinedButton(onClick = { vendorMenu = true }, modifier = Modifier.fillMaxWidth()) {
@@ -862,8 +871,19 @@ internal fun ModelSection(
             )
             DropdownMenu(expanded = modelMenu, onDismissRequest = { modelMenu = false }) {
                 choices.forEach { name ->
+                    val known = dev.lily.app.settings.ArkCatalog.byId(name)
                     DropdownMenuItem(
-                        text = { Text(name) },
+                        text = {
+                            Column {
+                                Text(known?.displayName ?: name)
+                                if (known != null) {
+                                    Text(
+                                        known.priceText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                            }
+                        },
                         onClick = {
                             modelMenu = false
                             onChange(model.copy(model = name))

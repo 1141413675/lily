@@ -242,6 +242,19 @@ object ArkCatalog {
     fun image(id: String): ArkModel? = imageModels.firstOrNull { it.id == id }
 
     /**
+     * 某个用途下可选的模型。
+     *
+     * 操作模型必须是能看图的（[ArkModel.vision]）——它要看手机截图才知道该点哪里，
+     * 纯文字模型列进去只会让用户白试一次。
+     */
+    fun modelsFor(purpose: ModelPurpose): List<ArkModel> = when (purpose) {
+        ModelPurpose.CHAT -> chatModels
+        ModelPurpose.OPERATOR -> chatModels.filter { it.vision }
+        ModelPurpose.IMAGE -> imageModels
+        ModelPurpose.TTS, ModelPurpose.ASR -> emptyList()
+    }
+
+    /**
      * 用户可能自己填了清单里没有的模型 ID。
      * 这种情况下不编价格——宁可空着，也不给一个错的数字。
      */

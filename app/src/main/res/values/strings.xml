@@ -153,6 +153,11 @@
     <string name="models_ark_key_hint">方舟控制台创建的密钥（ark- 开头）可以用于聊天、操作与发图；要连朗读与通话一起用，请在火山引擎 IAM 控制台创建密钥，并给它的用户绑定豆包语音权限策略。</string>
     <string name="models_ark_key_ark_only">这个 密钥 看着像方舟的 密钥，它只管方舟的模型，朗读与通话会认证失败。想一起用请换 IAM 的 密钥。</string>
     <string name="models_unified_voice_key">语音密钥</string>
+    <string name="models_purpose_chat">聊天模型：她跟你说话用的。越聪明越贵。</string>
+    <string name="models_purpose_operator">操作模型：她帮你在手机上点东西时用的。必须能看图。</string>
+    <string name="models_purpose_image">发图模型：她主动发照片给你时用的，按张计费。</string>
+    <string name="models_purpose_tts">朗读模型：她开口说话时用的，把文字变成声音。</string>
+    <string name="models_purpose_asr">识别模型：她听懂你说话时用的，把语音变成文字。</string>
     <string name="models_unified_voice_key_hint">朗读、识别与通话要另一把：在火山引擎 IAM 控制台创建的账号级密钥。留空就沿用你自己配好的那套语音设置，不会被这里的方舟密钥覆盖。</string>
     <string name="models_unified_voice_key_ark_only">这个语音密钥是方舟的，调不了豆包语音，朗读与通话会认证失败。请换成 IAM 的账号级密钥。</string>
     <string name="models_ark_use_all">所有模型都用火山方舟</string>

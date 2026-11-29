@@ -262,6 +262,18 @@ enum class ModelVendor(
     /** 这一家能不能生图。 */
     val supportsImage: Boolean get() = imageModels.isNotEmpty()
 
+    /**
+     * 某个用途下可选的模型。
+     *
+     * 文本类的用途（聊天、操作）这一家只有一份清单——除方舟外我们无法从预设里
+     * 看出哪个支持看图，所以操作模型在这里仍给全量，由界面提示用户按厂商文档挑。
+     */
+    fun modelsFor(purpose: ModelPurpose): List<String> = when (purpose) {
+        ModelPurpose.CHAT, ModelPurpose.OPERATOR -> models
+        ModelPurpose.IMAGE -> imageModels
+        ModelPurpose.TTS, ModelPurpose.ASR -> emptyList()
+    }
+
     /** 该厂商标注的 Key 提示；自定义或有地址但没有提示时退回通用文案。 */
     val keyHintText: String get() = keyHint.ifBlank { "该厂商的 API Key" }
 

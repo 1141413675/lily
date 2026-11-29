@@ -145,6 +145,7 @@ fun ModelsScreen(graph: AppGraph, onBack: () -> Unit) {
                     KeyHint(stringResource(R.string.models_vendor_key_hint))
                     ModelSection(
                         model = form.chat,
+                        purpose = dev.lily.app.settings.ModelPurpose.CHAT,
                         onChange = {
                             form = form.copy(chat = it)
                             saved = false
@@ -160,6 +161,7 @@ fun ModelsScreen(graph: AppGraph, onBack: () -> Unit) {
                     KeyHint(stringResource(R.string.models_vendor_key_hint))
                     ModelSection(
                         model = form.operator,
+                        purpose = dev.lily.app.settings.ModelPurpose.OPERATOR,
                         onChange = {
                             form = form.copy(operator = it)
                             saved = false

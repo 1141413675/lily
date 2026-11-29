@@ -273,6 +273,7 @@ internal fun UnifiedSection(
         hint = stringResource(R.string.models_ark_model_chat_hint),
         value = form.chatModel,
         vendor = form.vendor,
+        purpose = dev.lily.app.settings.ModelPurpose.CHAT,
         onChange = { onChange(form.copy(chatModel = it)) },
     )
     UnifiedModelField(
@@ -280,7 +281,7 @@ internal fun UnifiedSection(
         hint = stringResource(R.string.models_ark_model_operator_hint),
         value = form.operatorModel,
         vendor = form.vendor,
-        requireVision = true,
+        purpose = dev.lily.app.settings.ModelPurpose.OPERATOR,
         onChange = { onChange(form.copy(operatorModel = it)) },
     )
     // 发图：只有服务方真有这个接口才在这里挑。
@@ -289,9 +290,10 @@ internal fun UnifiedSection(
             label = stringResource(R.string.models_ark_model_image),
             value = form.imageModel.ifBlank { provider.effectiveImageModel },
             vendor = form.vendor,
-            imageOnly = true,
+            purpose = dev.lily.app.settings.ModelPurpose.IMAGE,
             onChange = { onChange(form.copy(imageModel = it)) },
         )
+        SettingsNote(stringResource(R.string.models_purpose_image))
     } else {
         SettingsNote(stringResource(R.string.models_unified_no_image_hint))
     }
@@ -300,6 +302,7 @@ internal fun UnifiedSection(
     if (form.vendor == ModelVendor.ARK) {
         // 先选第几代豆包语音，再选模型。
         // 2.0 是 WebSocket 双向流；3.0 支持复刻与设计音色。
+        SettingsNote(stringResource(R.string.models_purpose_tts))
         UnifiedVoiceModelField(
             label = stringResource(R.string.models_ark_model_tts),
             value = form.ttsVendor.displayName,
@@ -313,6 +316,7 @@ internal fun UnifiedSection(
                 onChange(form.copy(ttsVendor = vendor, ttsModel = vendor.ttsModels.firstOrNull().orEmpty()))
             },
         )
+        SettingsNote(stringResource(R.string.models_purpose_asr))
         UnifiedVoiceModelField(
             label = stringResource(R.string.models_ark_model_asr),
             value = form.asrModel,
@@ -404,6 +408,19 @@ private fun ArkAccountSection(
 }
 
 /**
+ * 语音模型 id 翻成人话。
+ *
+ * 用户看到 `volc.seedasr.sauc.duration` 不知道是什么，只知道"那得是识别用的"。
+ */
+private fun voiceModelLabel(id: String): String = when {
+    id.contains("seed-tts-3") -> "豆包 3.0（新一代）"
+    id.contains("seed-tts-2") -> "豆包 2.0（稳定版）"
+    id.contains("seedasr") -> "语音识别"
+    id.contains("cosyvoice") -> "CosyVoice"
+    else -> id
+}
+
+/**
  * 语音模型的选择。
  *
  * 豆包语音的模型不多，直接列出即可；没选就用那家的默认。
@@ -432,7 +449,12 @@ private fun UnifiedVoiceModelField(
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 choices.forEach { id ->
                     DropdownMenuItem(
-                        text = { Text(id) },
+                        text = {
+                            Column {
+                                Text(voiceModelLabel(id))
+                                Text(id, style = MaterialTheme.typography.bodySmall)
+                            }
+                        },
                         onClick = {
                             menu = false
                             onChange(id)
@@ -473,17 +495,17 @@ private fun UnifiedModelField(
     label: String,
     value: String,
     vendor: ModelVendor,
+    purpose: dev.lily.app.settings.ModelPurpose,
     hint: String = "",
-    imageOnly: Boolean = false,
-    requireVision: Boolean = false,
     onChange: (String) -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
-    val choices = remember(vendor, imageOnly) {
+    // 候选按用途分流：聊天列聊天的，发图列生图的，操作只列能看图的。
+    val choices = remember(vendor, purpose) {
         if (vendor == ModelVendor.ARK) {
-            if (imageOnly) ArkCatalog.imageModels.map { it.id } else ArkCatalog.chatModels.map { it.id }
+            ArkCatalog.modelsFor(purpose).map { it.id }
         } else {
-            vendor.models
+            vendor.modelsFor(purpose)
         }
     }
     val selected = ArkCatalog.byId(value)
@@ -510,12 +532,15 @@ private fun UnifiedModelField(
                                 Text(model?.displayName ?: id)
                                 if (model != null) {
                                     Text(model.priceText, style = MaterialTheme.typography.bodySmall)
-                                    if (!model.vision) {
-                                        Text(
-                                            stringResource(R.string.models_ark_text_only),
-                                            style = MaterialTheme.typography.labelSmall,
-                                        )
-                                    }
+                                }
+                                // 这一项能不能干这个用途，说清楚，别让用户自己猜。
+                                if (purpose == dev.lily.app.settings.ModelPurpose.OPERATOR &&
+                                    model != null && !model.vision
+                                ) {
+                                    Text(
+                                        stringResource(R.string.models_ark_text_only),
+                                        style = MaterialTheme.typography.labelSmall,
+                                    )
                                 }
                             }
                         },
@@ -533,7 +558,7 @@ private fun UnifiedModelField(
     if (selected != null) {
         ModelPriceBlock(selected)
         // 操作模型必须能看图，否则它看不清屏幕，操作会一直失败。
-        if (requireVision && !selected.vision) {
+        if (purpose == dev.lily.app.settings.ModelPurpose.OPERATOR && !selected.vision) {
             SettingsNote(stringResource(R.string.models_ark_needs_vision))
         }
     } else if (value.isNotBlank()) {
