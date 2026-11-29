@@ -122,14 +122,32 @@ class UsageStoreTest {
                 ChatResponse("ok", usage = Usage(12, 34))
         }
         var seen: Triple<String, Int, Int>? = null
-        val client = UsageRecordingClient(inner) { model, input, output ->
+        var seenCached: Int = -1
+        val client = UsageRecordingClient(inner) { model, input, output, cached ->
             seen = Triple(model, input, output)
+            seenCached = cached
         }
 
         val response = client.complete(ChatRequest(emptyList()))
 
         assertEquals("ok", response.text)
         assertEquals(Triple("m", 12, 34), seen)
+        assertEquals(0, seenCached, "缓存命中 token 要传下去")
+    }
+
+    @Test
+    fun `缓存命中的 token 会传给记账`() = runTest {
+        val inner = object : dev.lily.api.LlmClient {
+            override val config = ModelConfig(ModelRole.CHAT, "https://x", "m", "k")
+            override suspend fun complete(request: ChatRequest) =
+                ChatResponse("ok", usage = Usage(100, 20, cachedPromptTokens = 60))
+        }
+        var seenCached = -1
+        val client = UsageRecordingClient(inner) { _, _, _, cached -> seenCached = cached }
+
+        client.complete(ChatRequest(emptyList()))
+
+        assertEquals(60, seenCached)
     }
 
     @Test
@@ -139,7 +157,7 @@ class UsageStoreTest {
             override suspend fun complete(request: ChatRequest) =
                 ChatResponse("ok", usage = Usage(12, 34))
         }
-        val client = UsageRecordingClient(inner) { _, _, _ -> error("写盘失败") }
+        val client = UsageRecordingClient(inner) { _, _, _, _ -> error("写盘失败") }
 
         // 不该抛异常。
         val response = client.complete(ChatRequest(emptyList()))
@@ -153,7 +171,7 @@ class UsageStoreTest {
             override suspend fun complete(request: ChatRequest) = ChatResponse("ok")
         }
         var calls = 0
-        val client = UsageRecordingClient(inner) { _, _, _ -> calls++ }
+        val client = UsageRecordingClient(inner) { _, _, _, _ -> calls++ }
         client.complete(ChatRequest(emptyList()))
         assertEquals(0, calls)
     }

@@ -25,12 +25,21 @@ data class OfficialPrice(
     val inputPerMTok: Double? = null,
     /** 元 / 百万 tokens。 */
     val outputPerMTok: Double? = null,
+    /**
+     * 元 / 百万 tokens，缓存命中的输入。
+     *
+     * 缓存命中比普通输入便宜好几倍（方舟是 1/5），不区分就会把花费高估一大截
+     * ——实测真实账号的输入里七成以上是缓存命中。
+     */
+    val cacheHitPerMTok: Double? = null,
     /** 元 / 张。 */
     val perImage: Double? = null,
     /** 计价档位的说明，例如「输入 ≤32K 档」。 */
     val note: String = "",
 ) {
-    val isEmpty: Boolean get() = inputPerMTok == null && outputPerMTok == null && perImage == null
+    val isEmpty: Boolean
+        get() = inputPerMTok == null && outputPerMTok == null &&
+            cacheHitPerMTok == null && perImage == null
 }
 
 /**
@@ -142,6 +151,7 @@ object PriceBook {
         return base.copy(
             inputPerMTok = official.inputPerMTok ?: base.inputPerMTok,
             outputPerMTok = official.outputPerMTok ?: base.outputPerMTok,
+            cacheHitPerMTok = official.cacheHitPerMTok ?: base.cacheHitPerMTok,
             perImage = official.perImage ?: base.perImage,
             note = official.note.ifBlank { base.note },
         )
@@ -188,6 +198,7 @@ private fun parsePrice(group: JsonObject): OfficialPrice? {
     val items = group["PriceItems"] as? JsonArray ?: return null
     var input: Double? = null
     var output: Double? = null
+    var cacheHit: Double? = null
     var image: Double? = null
     items.forEach { element ->
         val item = element as? JsonObject ?: return@forEach
@@ -197,12 +208,13 @@ private fun parsePrice(group: JsonObject): OfficialPrice? {
         when (label) {
             "Prompt" -> input = perMillionTokens(unit, raw)
             "Completion" -> output = perMillionTokens(unit, raw)
-            "ToICompletion" -> image = perImage(unit, raw)
+            "CacheHit" -> cacheHit = perMillionTokens(unit, raw)
+            "ToICompletion", "ToILayerCompletion" -> image = perImage(unit, raw)
         }
     }
-    if (input == null && output == null && image == null) return null
+    if (input == null && output == null && cacheHit == null && image == null) return null
     val note = windowNote(group)
-    return OfficialPrice(input, output, image, note)
+    return OfficialPrice(input, output, cacheHit, image, note)
 }
 
 /**
@@ -210,25 +222,40 @@ private fun parsePrice(group: JsonObject): OfficialPrice? {
  *
  * 单位码不认识就返回 null——宁可不用在线价，也不能显示一个差了几百倍的数字。
  */
-private fun perMillionTokens(unitCode: String, raw: Double): Double? {
-    val code = unitCode.uppercase()
-    val perMillion = when {
-        code.endsWith("PER_MILLION_TOKEN") -> raw
-        code.endsWith("PER_THOUSAND_TOKEN") -> raw * 1_000.0
-        code.endsWith("PER_TOKEN") -> raw * 1_000_000.0
+internal fun perMillionTokens(unitCode: String, raw: Double): Double? {
+    val code = unitCode.trim()
+    // 官方实际返回的是中文单位码（「千tokens」），英文码只是留个兼容。
+    return when {
+        code.endsWith("PER_MILLION_TOKEN", ignoreCase = true) -> raw
+        code.endsWith("PER_THOUSAND_TOKEN", ignoreCase = true) -> raw * 1_000.0
+        code.endsWith("PER_TOKEN", ignoreCase = true) -> raw * 1_000_000.0
+        code.contains("百万token") -> raw
+        code.contains("千token") -> raw * 1_000.0
+        code.contains("token") -> raw * 1_000_000.0
         else -> null
     }
-    return perMillion
 }
 
 /** 元/张。单位码不认识就返回 null。 */
-private fun perImage(unitCode: String, raw: Double): Double? {
-    val code = unitCode.uppercase()
+internal fun perImage(unitCode: String, raw: Double): Double? {
+    val code = unitCode.trim()
     return when {
-        code.endsWith("PER_IMAGE") || code.endsWith("PER_PICTURE") -> raw
+        code.endsWith("PER_IMAGE", ignoreCase = true) ||
+            code.endsWith("PER_PICTURE", ignoreCase = true) -> raw
+        code.contains("张") -> raw
         else -> null
     }
 }
+
+/**
+ * 模型 id 的「基础名」——去掉末尾的日期后缀。
+ *
+ * 定价接口只认基础名：`doubao-seed-2-1-pro-260915` 查不到，
+ * `doubao-seed-2-1-pro` 才有。目录里存的是带版本号的完整 id，
+ * 所以查价格前要先去掉 `-260915` 这种后缀。
+ */
+internal fun baseModelName(modelId: String): String =
+    modelId.replace(Regex("-\\d{6}$"), "")
 
 /** 计价档位说明，例如「输入≤32K 档」。 */
 private fun windowNote(group: JsonObject): String {

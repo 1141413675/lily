@@ -1,0 +1,1 @@
+HMAC-SHA256 Credential=AKLTESTEXAMPLEKEYID000000/20270115/cn-beijing/ark/request, SignedHeaders=host;x-content-sha256;x-date;x-security-token, Signature=aa16dff2695b472879740151090227c68b00a041218180d964f12c1bf9759f5e

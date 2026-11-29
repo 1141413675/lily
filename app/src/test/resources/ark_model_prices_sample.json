@@ -1,0 +1,331 @@
+{
+  "ResponseMetadata": {
+    "Action": "ListModelPrices",
+    "Service": "ark",
+    "Region": "cn-beijing",
+    "Version": "2024-01-01"
+  },
+  "Result": {
+    "ModelPrices": [
+      {
+        "FoundationModelName": "doubao-seed-2-1-pro",
+        "PriceGroups": [
+          {
+            "UsageUnit": "token",
+            "Dimensions": [
+              {
+                "Name": "service_type",
+                "Value": "infer"
+              }
+            ],
+            "PriceItems": [
+              {
+                "Label": "Prompt",
+                "Price": 0.006,
+                "PriceUnitCode": "千tokens",
+                "OriginalPrice": 0.006
+              },
+              {
+                "Label": "Completion",
+                "Price": 0.03,
+                "PriceUnitCode": "千tokens",
+                "OriginalPrice": 0.03
+              },
+              {
+                "Label": "CacheHit",
+                "Price": 0.0012,
+                "PriceUnitCode": "千tokens",
+                "OriginalPrice": 0.0012
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "FoundationModelName": "doubao-seed-2-1-lite",
+        "PriceGroups": [
+          {
+            "UsageUnit": "token",
+            "Dimensions": [
+              {
+                "Name": "service_type",
+                "Value": "infer"
+              }
+            ],
+            "PriceItems": [
+              {
+                "Label": "Prompt",
+                "Price": 0.0008,
+                "PriceUnitCode": "千tokens",
+                "OriginalPrice": 0.0008
+              },
+              {
+                "Label": "Completion",
+                "Price": 0.0027,
+                "PriceUnitCode": "千tokens",
+                "OriginalPrice": 0.0027
+              },
+              {
+                "Label": "CacheHit",
+                "Price": 0.00016,
+                "PriceUnitCode": "千tokens",
+                "OriginalPrice": 0.00016
+              },
+              {
+                "Label": "AudioPrompt",
+                "Price": 0.012,
+                "PriceUnitCode": "千tokens",
+                "OriginalPrice": 0.012
+              },
+              {
+                "Label": "AudioCacheHit",
+                "Price": 0.0024,
+                "PriceUnitCode": "千tokens",
+                "OriginalPrice": 0.0024
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "FoundationModelName": "doubao-seed-character",
+        "PriceGroups": [
+          {
+            "UsageUnit": "token",
+            "Dimensions": [
+              {
+                "Name": "service_type",
+                "Value": "infer"
+              },
+              {
+                "Name": "window",
+                "Value": "输入<=32k"
+              }
+            ],
+            "PriceItems": [
+              {
+                "Label": "Prompt",
+                "Price": 0.0008,
+                "PriceUnitCode": "千tokens",
+                "OriginalPrice": 0.0008
+              },
+              {
+                "Label": "Completion",
+                "Price": 0.002,
+                "PriceUnitCode": "千tokens",
+                "OriginalPrice": 0.002
+              },
+              {
+                "Label": "CacheHit",
+                "Price": 0.00016,
+                "PriceUnitCode": "千tokens",
+                "OriginalPrice": 0.00016
+              }
+            ]
+          },
+          {
+            "UsageUnit": "token",
+            "Dimensions": [
+              {
+                "Name": "service_type",
+                "Value": "infer"
+              },
+              {
+                "Name": "window",
+                "Value": "32k<输入<=128K"
+              }
+            ],
+            "PriceItems": [
+              {
+                "Label": "Prompt",
+                "Price": 0.0012,
+                "PriceUnitCode": "千tokens",
+                "OriginalPrice": 0.0012
+              },
+              {
+                "Label": "Completion",
+                "Price": 0.006,
+                "PriceUnitCode": "千tokens",
+                "OriginalPrice": 0.006
+              },
+              {
+                "Label": "CacheHit",
+                "Price": 0.00016,
+                "PriceUnitCode": "千tokens",
+                "OriginalPrice": 0.00016
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "FoundationModelName": "doubao-seed-2-0-mini",
+        "PriceGroups": [
+          {
+            "UsageUnit": "token",
+            "Dimensions": [
+              {
+                "Name": "service_type",
+                "Value": "infer"
+              },
+              {
+                "Name": "window",
+                "Value": "输入小于≤32k"
+              }
+            ],
+            "PriceItems": [
+              {
+                "Label": "Prompt",
+                "Price": 0.0002,
+                "PriceUnitCode": "千tokens",
+                "OriginalPrice": 0.0002
+              },
+              {
+                "Label": "Completion",
+                "Price": 0.002,
+                "PriceUnitCode": "千tokens",
+                "OriginalPrice": 0.002
+              },
+              {
+                "Label": "CacheHit",
+                "Price": 4e-05,
+                "PriceUnitCode": "千tokens",
+                "OriginalPrice": 4e-05
+              },
+              {
+                "Label": "AudioPrompt",
+                "Price": 0.003,
+                "PriceUnitCode": "千tokens",
+                "OriginalPrice": 0.003
+              },
+              {
+                "Label": "AudioCacheHit",
+                "Price": 0.0006,
+                "PriceUnitCode": "千tokens",
+                "OriginalPrice": 0.0006
+              }
+            ]
+          },
+          {
+            "UsageUnit": "token",
+            "Dimensions": [
+              {
+                "Name": "service_type",
+                "Value": "infer"
+              },
+              {
+                "Name": "window",
+                "Value": "32k<输入<=128K"
+              }
+            ],
+            "PriceItems": [
+              {
+                "Label": "Prompt",
+                "Price": 0.0004,
+                "PriceUnitCode": "千tokens",
+                "OriginalPrice": 0.0004
+              },
+              {
+                "Label": "Completion",
+                "Price": 0.004,
+                "PriceUnitCode": "千tokens",
+                "OriginalPrice": 0.004
+              },
+              {
+                "Label": "CacheHit",
+                "Price": 8e-05,
+                "PriceUnitCode": "千tokens",
+                "OriginalPrice": 8e-05
+              },
+              {
+                "Label": "AudioPrompt",
+                "Price": 0.006,
+                "PriceUnitCode": "千tokens",
+                "OriginalPrice": 0.006
+              },
+              {
+                "Label": "AudioCacheHit",
+                "Price": 0.0012,
+                "PriceUnitCode": "千tokens",
+                "OriginalPrice": 0.0012
+              }
+            ]
+          },
+          {
+            "UsageUnit": "token",
+            "Dimensions": [
+              {
+                "Name": "service_type",
+                "Value": "infer"
+              },
+              {
+                "Name": "window",
+                "Value": "128k<输入<=256K"
+              }
+            ],
+            "PriceItems": [
+              {
+                "Label": "Prompt",
+                "Price": 0.0008,
+                "PriceUnitCode": "千tokens",
+                "OriginalPrice": 0.0008
+              },
+              {
+                "Label": "Completion",
+                "Price": 0.008,
+                "PriceUnitCode": "千tokens",
+                "OriginalPrice": 0.008
+              },
+              {
+                "Label": "CacheHit",
+                "Price": 0.00016,
+                "PriceUnitCode": "千tokens",
+                "OriginalPrice": 0.00016
+              },
+              {
+                "Label": "AudioPrompt",
+                "Price": 0.012,
+                "PriceUnitCode": "千tokens",
+                "OriginalPrice": 0.012
+              },
+              {
+                "Label": "AudioCacheHit",
+                "Price": 0.0024,
+                "PriceUnitCode": "千tokens",
+                "OriginalPrice": 0.0024
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "FoundationModelName": "doubao-seedream-5-0-flash",
+        "PriceGroups": [
+          {
+            "UsageUnit": "piece",
+            "Dimensions": [
+              {
+                "Name": "service_type",
+                "Value": "infer"
+              }
+            ],
+            "PriceItems": [
+              {
+                "Label": "ToICompletion",
+                "Price": 0.12,
+                "PriceUnitCode": "张",
+                "OriginalPrice": 0.12
+              },
+              {
+                "Label": "ToILayerCompletion",
+                "Price": 0.12,
+                "PriceUnitCode": "张",
+                "OriginalPrice": 0.12
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

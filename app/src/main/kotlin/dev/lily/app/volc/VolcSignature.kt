@@ -47,6 +47,13 @@ object VolcSignature {
         query: String,
         body: String,
         host: String = HOST,
+        /**
+         * STS 临时凭证的 token。
+         *
+         * 用临时凭证时必须带上 `X-Security-Token` 头，**而且它要参与签名**——
+         * 签名里少了这一头，服务端算出来的签名与请求头对不上，直接认证失败。
+         */
+        sessionToken: String = "",
     ): String {
         val requestDate = formatDate(date)
         val day = requestDate.take(8)
@@ -57,6 +64,9 @@ object VolcSignature {
             "x-content-sha256" to contentSha,
             "x-date" to requestDate,
         )
+        if (sessionToken.isNotBlank()) {
+            headers["x-security-token"] = sessionToken
+        }
         val canonicalHeaders = headers.entries.joinToString("") { (k, v) -> "$k:$v\n" }
         val signedHeaders = headers.keys.joinToString(";")
 

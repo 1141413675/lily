@@ -25,6 +25,13 @@ data class ArkModel(
     val modality: ArkModality,
     val inputPerMTok: Double? = null,
     val outputPerMTok: Double? = null,
+    /**
+     * 元 / 百万 tokens，缓存命中的输入。
+     *
+     * 缓存命中比普通输入便宜好几倍（方舟是 1/5）；实测真实账号的输入里
+     * 七成以上是缓存命中，不区分就会把花费高估一大截。
+     */
+    val cacheHitPerMTok: Double? = null,
     val perImage: Double? = null,
     /** 补充说明：分段计费、时段差异、模型特点。 */
     val note: String = "",
@@ -81,6 +88,7 @@ object ArkCatalog {
             modality = ArkModality.CHAT,
             inputPerMTok = 6.00,
             outputPerMTok = 30.00,
+            cacheHitPerMTok = 1.20,
             note = "1024K 上下文，综合最强",
         ),
         ArkModel(
@@ -89,6 +97,7 @@ object ArkCatalog {
             modality = ArkModality.CHAT,
             inputPerMTok = 0.80,
             outputPerMTok = 2.70,
+            cacheHitPerMTok = 0.16,
             note = "1024K 上下文，又快又便宜",
         ),
         ArkModel(
@@ -113,6 +122,7 @@ object ArkCatalog {
             modality = ArkModality.CHAT,
             inputPerMTok = 0.20,
             outputPerMTok = 2.00,
+            cacheHitPerMTok = 0.04,
             note = "长期支持版；最便宜",
         ),
         ArkModel(
@@ -129,6 +139,7 @@ object ArkCatalog {
             modality = ArkModality.CHAT,
             inputPerMTok = 0.80,
             outputPerMTok = 2.00,
+            cacheHitPerMTok = 0.16,
             note = "角色扮演；输入超过 32K 后单价更高",
         ),
         ArkModel(

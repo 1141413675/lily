@@ -31,8 +31,13 @@ class UsageStore(
         val inputTokens: Long = 0,
         val outputTokens: Long = 0,
         val requests: Long = 0,
+        /** 其中命中上下文缓存的输入 token；这部分便宜得多。 */
+        val cachedInputTokens: Long = 0,
     ) {
         val totalTokens: Long get() = inputTokens + outputTokens
+
+        /** 没命中缓存的输入。 */
+        val freshInputTokens: Long get() = (inputTokens - cachedInputTokens).coerceAtLeast(0)
     }
 
     /** 一天，按模型拆开。 */
@@ -62,7 +67,7 @@ class UsageStore(
 
     /** 记一笔调用。模型名空着或 token 都是 0 时不记。 */
     @Synchronized
-    fun record(model: String, inputTokens: Int, outputTokens: Int) {
+    fun record(model: String, inputTokens: Int, outputTokens: Int, cachedInputTokens: Int = 0) {
         val name = model.trim()
         if (name.isEmpty()) return
         if (inputTokens <= 0 && outputTokens <= 0) return
@@ -74,6 +79,7 @@ class UsageStore(
                 inputTokens = entry.inputTokens + inputTokens,
                 outputTokens = entry.outputTokens + outputTokens,
                 requests = entry.requests + 1,
+                cachedInputTokens = entry.cachedInputTokens + cachedInputTokens.coerceAtMost(inputTokens),
             )),
         )
         prune()
@@ -200,13 +206,11 @@ fun estimateCost(byModel: Map<String, UsageStore.Entry>): Double? {
     var total = 0.0
     var priced = false
     byModel.forEach { (model, entry) ->
-        val price = ArkCatalog.byId(model) ?: return@forEach
-        val input = price.inputPerMTok
-        val output = price.outputPerMTok
-        if (input == null && output == null) return@forEach
-        total += (input ?: 0.0) * entry.inputTokens / 1_000_000.0
-        total += (output ?: 0.0) * entry.outputTokens / 1_000_000.0
-        priced = true
+        val cost = estimateCost(model, entry)
+        if (cost != null) {
+            total += cost
+            priced = true
+        }
     }
     return if (priced) total else null
 }
@@ -217,6 +221,12 @@ fun estimateCost(model: String, entry: UsageStore.Entry): Double? {
     val input = price.inputPerMTok
     val output = price.outputPerMTok
     if (input == null && output == null) return null
-    return (input ?: 0.0) * entry.inputTokens / 1_000_000.0 +
+    // 缓存命中的输入按缓存价算——它比普通输入便宜好几倍，
+    // 混在一起算会把花费高估一大截。
+    val cached = entry.cachedInputTokens
+    val fresh = entry.freshInputTokens
+    val cachePrice = price.cacheHitPerMTok ?: input
+    return (input ?: 0.0) * fresh / 1_000_000.0 +
+        (cachePrice ?: 0.0) * cached / 1_000_000.0 +
         (output ?: 0.0) * entry.outputTokens / 1_000_000.0
 }

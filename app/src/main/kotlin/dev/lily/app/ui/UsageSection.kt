@@ -154,7 +154,13 @@ private fun OfficialUsageBlock(ark: dev.lily.app.settings.UnifiedProvider) {
         UsageRow(
             title = stringResource(R.string.models_usage_official_title),
             value = "",
-            detail = tokenText(current.inputTokens, current.outputTokens, current.requests),
+            detail = tokenText(current.inputTokens, current.outputTokens, current.requests) +
+                // 缓存命中只按缓存价计费，单独说清楚，别让人以为全是原价。
+                if (current.cachedInputTokens > 0) {
+                    "（其中 ${current.cachedInputTokens} 命中缓存，按缓存价算）"
+                } else {
+                    ""
+                },
         )
     }
     if (error != null) SettingsNote(error!!)

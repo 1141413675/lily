@@ -16,7 +16,7 @@ import dev.lily.api.ModelConfig
  */
 class UsageRecordingClient(
     private val inner: LlmClient,
-    private val record: (model: String, inputTokens: Int, outputTokens: Int) -> Unit,
+    private val record: (model: String, inputTokens: Int, outputTokens: Int, cachedInputTokens: Int) -> Unit,
 ) : LlmClient {
 
     override val config: ModelConfig get() = inner.config
@@ -24,7 +24,9 @@ class UsageRecordingClient(
     override suspend fun complete(request: ChatRequest): ChatResponse {
         val response = inner.complete(request)
         runCatching {
-            response.usage?.let { record(config.model, it.promptTokens, it.completionTokens) }
+            response.usage?.let {
+                record(config.model, it.promptTokens, it.completionTokens, it.cachedPromptTokens)
+            }
         }
         return response
     }

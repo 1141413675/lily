@@ -189,7 +189,13 @@ class OpenAiCompatibleClient(
             ToolCall(call.string("id").orEmpty(), function.string("name").orEmpty(), args)
         }
         val usage = (root["usage"] as? JsonObject)?.let {
-            Usage(it.int("prompt_tokens") ?: 0, it.int("completion_tokens") ?: 0)
+            Usage(
+                promptTokens = it.int("prompt_tokens") ?: 0,
+                completionTokens = it.int("completion_tokens") ?: 0,
+                // 方舟与 OpenAI 兼容：usage.prompt_tokens_details.cached_tokens
+                cachedPromptTokens = (it["prompt_tokens_details"] as? JsonObject)?.int("cached_tokens") ?: 0,
+                reasoningTokens = (it["completion_tokens_details"] as? JsonObject)?.int("reasoning_tokens") ?: 0,
+            )
         }
         return ChatResponse(contentText(message["content"]), toolCalls, choice.string("finish_reason"), usage)
     }

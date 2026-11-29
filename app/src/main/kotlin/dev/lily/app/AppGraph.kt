@@ -101,8 +101,8 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
 
     /** 包一层记用量；记账出问题也不该影响对话。 */
     private val llm: LlmClientFactory = LlmClientFactory { config ->
-        dev.lily.app.usage.UsageRecordingClient(baseLlm.create(config)) { model, input, output ->
-            usageStore.record(model, input, output)
+        dev.lily.app.usage.UsageRecordingClient(baseLlm.create(config)) { model, input, output, cached ->
+            usageStore.record(model, input, output, cached)
         }
     }
 

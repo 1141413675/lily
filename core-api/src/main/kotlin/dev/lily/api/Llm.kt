@@ -75,7 +75,19 @@ data class ChatRequest(
     val jsonMode: Boolean = false,
 )
 
-data class Usage(val promptTokens: Int, val completionTokens: Int)
+data class Usage(
+    val promptTokens: Int,
+    val completionTokens: Int,
+    /**
+     * 输入里命中上下文缓存的 token 数。
+     *
+     * 缓存命中比普通输入便宜好几倍（方舟是 1/5），不算进来花费会高估一大截
+     * ——实测真实账号的输入里七成以上是缓存命中。
+     */
+    val cachedPromptTokens: Int = 0,
+    /** 推理模型花在思考上的 token；已包含在 completionTokens 里。 */
+    val reasoningTokens: Int = 0,
+)
 
 data class ChatResponse(
     val text: String,

@@ -200,7 +200,12 @@ class AnthropicClient(
             )
         }
         val usage = (root["usage"] as? JsonObject)?.let {
-            Usage(it.int("input_tokens") ?: 0, it.int("output_tokens") ?: 0)
+            Usage(
+                promptTokens = it.int("input_tokens") ?: 0,
+                completionTokens = it.int("output_tokens") ?: 0,
+                // Anthropic 的缓存命中是单独一项
+                cachedPromptTokens = it.int("cache_read_input_tokens") ?: 0,
+            )
         }
         return ChatResponse(text, toolCalls, root.string("stop_reason"), usage)
     }
