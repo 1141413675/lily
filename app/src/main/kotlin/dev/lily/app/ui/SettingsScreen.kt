@@ -1002,7 +1002,7 @@ internal fun TtsSection(form: SettingsForm.TtsForm, onChange: (SettingsForm.TtsF
  * 走的是真实朗读链路，所以报出来的原因跟实际通话会遇到的完全一样。
  */
 @Composable
-private fun VoiceTestButton(config: SettingsForm.VoiceForm) {
+internal fun VoiceTestButton(config: SettingsForm.VoiceForm) {
     var testing by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()

@@ -51,6 +51,7 @@ import dev.lily.app.settings.ArkCatalog
 import dev.lily.app.settings.ModelVendor
 import dev.lily.app.settings.ProvisioningMode
 import dev.lily.app.settings.SettingsForm
+import dev.lily.app.settings.VoiceVendor
 import dev.lily.app.volc.ArkControlPlane
 import dev.lily.app.volc.PriceBook
 import dev.lily.app.volc.VolcCredential
@@ -277,6 +278,30 @@ internal fun UnifiedSection(
             runCatching { context.startActivity(intent) }
         }) {
             Text(stringResource(R.string.models_unified_voice_key_where))
+        }
+        // 填完当场验证，别等下次说话才发现认证失败。
+        // 这里测的就是「记住」之后真正生效的那套配置。
+        val effectiveVoiceKey = when {
+            form.voiceApiKey.isNotBlank() -> form.voiceApiKey
+            // 上面那把是 IAM 类型的话，一把就通吃。
+            !form.apiKey.trim().startsWith("ark-", ignoreCase = true) -> form.apiKey
+            // ark- 密钥调不了语音，得单独填语音密钥。
+            else -> null
+        }
+        if (effectiveVoiceKey == null) {
+            SettingsNote(stringResource(R.string.models_unified_voice_key_need_one))
+        } else {
+            val preset = form.ttsVendor.ttsPreset()
+            VoiceTestButton(
+                SettingsForm.VoiceForm(
+                    baseUrl = form.ttsVendor.ttsBaseUrl,
+                    model = provider.ttsModelForVendor,
+                    apiKey = effectiveVoiceKey,
+                    voice = preset.voice,
+                    // 豆包 2.0 把模型版本放在 X-Api-Resource-Id 头里；3.0 不需要。
+                    resourceId = if (form.ttsVendor == VoiceVendor.DOUBAO) provider.ttsModelForVendor else "",
+                ),
+            )
         }
     }
 

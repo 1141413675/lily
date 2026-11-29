@@ -56,6 +56,20 @@ class UnifiedPanelScreenshotTest {
         )
     }
 
+    /** 补了语音密钥：下面就该冒出「测试语音」按钮，能当场验证。 */
+    @Test fun withVoiceKey() = shot {
+        UnifiedSection(
+            SettingsForm.UnifiedForm(
+                vendor = ModelVendor.ARK,
+                apiKey = "ark-example-key",
+                voiceApiKey = "speech-example-key",
+                chatModel = "doubao-seed-2-1-pro-260915",
+                operatorModel = "doubao-seed-2-1-lite-260915",
+            ),
+            onChange = {},
+        )
+    }
+
     /** 换了别家：没有生图模型，语音也不归它。 */
     @Test fun anotherVendor() = shot {
         UnifiedSection(
