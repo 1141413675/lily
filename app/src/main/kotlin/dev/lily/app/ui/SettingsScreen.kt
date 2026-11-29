@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.Api
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Palette
@@ -113,6 +114,7 @@ fun SettingsScreen(
     var safety by remember { mutableStateOf(false) }
     var skills by remember { mutableStateOf(false) }
     var services by remember { mutableStateOf(false) }
+    var healthPage by remember { mutableStateOf(false) }
     var models by remember { mutableStateOf(false) }
     var appearancePage by remember { mutableStateOf(false) }
     var backgroundPage by remember { mutableStateOf(false) }
@@ -124,6 +126,19 @@ fun SettingsScreen(
     // 无障碍服务是「她能操作手机」的前提：这里给一个能直达系统开关的入口。
     val context = LocalContext.current
     var accessibilityOn by remember { mutableStateOf(accessibilityEnabled(context)) }
+    // 健康数据的接入状态：接上了就说接了哪些，没接上说清楚为什么。
+    var healthStatus by remember { mutableStateOf("未接入") }
+    LaunchedEffect(Unit) {
+        healthStatus = runCatching {
+            val health = graph.health
+            if (health.connectAvailable()) {
+                val labels = health.grantedLabels()
+                if (labels.isEmpty()) "未授权" else "已接入"
+            } else {
+                "传感器"
+            }
+        }.getOrDefault("未接入")
+    }
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -132,7 +147,7 @@ fun SettingsScreen(
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
-    val subpage = models || skills || services || safety ||
+    val subpage = models || skills || services || safety || healthPage ||
         appearancePage || backgroundPage || imagePage || dialoguePage || storagePage || profilePage ||
         trashPage
     LaunchedEffect(subpage) { onSubpageChange(subpage) }
@@ -151,6 +166,10 @@ fun SettingsScreen(
     }
     if (safety) {
         SubpageEnter { SafetyScreen(graph, onBack = { safety = false }) }
+        return
+    }
+    if (healthPage) {
+        SubpageEnter { HealthScreen(graph, onBack = { healthPage = false }) }
         return
     }
     if (appearancePage) {
@@ -245,6 +264,10 @@ fun SettingsScreen(
                 SettingsHomeRow(stringResource(R.string.settings_services_entry), Icons.Outlined.Hub) {
                     services = true
                 }
+                SettingsHomeRow(
+                    stringResource(R.string.settings_health_entry), Icons.Outlined.FavoriteBorder,
+                    healthStatus,
+                ) { healthPage = true }
                 SettingsHomeRow(stringResource(R.string.settings_safety_entry), Icons.Outlined.Shield) {
                     safety = true
                 }

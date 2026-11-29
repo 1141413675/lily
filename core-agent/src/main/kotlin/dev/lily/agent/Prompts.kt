@@ -38,6 +38,17 @@ object Prompts {
     const val CHAT_SKILL_PHONE_REFUSED = "这是聊天工作流，不能通过 phone_task 执行，请直接在对话里按技能说明完成"
     const val NO_SKILLS = "（暂无技能，phone_task 将直接按目标操作）"
     const val MEMORY_HEADER = "## 可能相关的记忆"
+    /**
+     * 健康数据的使用规矩。
+     *
+     * 她看见的是观察，不是诊断——不说「你身体有问题」，也不主动建议就医；
+     * 只有用户先提起健康话题时才展开。
+     */
+    const val HEALTH_RULES = """关于健康数据：
+- 这些是观察，不是诊断。不要下健康结论，也不要建议用户去看病。
+- 只有用户先提到健康、累了、不舒服之类的话时才提；不要每轮都扯上。
+- 说事实：今天走了多少步、睡了多久。不要夸大也不要安慰。"""
+
     const val EARLIER_HEADER = "## 更早的对话（摘要）"
     const val RULES_HEADER = "## 已确认的长期规则"
     const val RULES_HINT = "这些是用户确认过的长期规律，回答时默认遵守；与用户当前的说法冲突时，以当前说法为准。"

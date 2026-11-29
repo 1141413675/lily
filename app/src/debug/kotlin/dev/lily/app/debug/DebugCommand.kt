@@ -28,6 +28,9 @@ sealed class DebugCommand {
     /** 逐项体检火山引擎的各项能力。 */
     data object Capability : DebugCommand()
 
+    /** 读一次健康数据，把结果写文件。 */
+    data object Health : DebugCommand()
+
     /** 探一次实时通道的建连，把服务端真实原因写文件。 */
 
 
@@ -40,6 +43,7 @@ sealed class DebugCommand {
         const val ACTION_COMPANION_TOOL = "dev.lily.debug.COMPANION_TOOL"
         const val ACTION_ASR_TEST = "dev.lily.debug.ASR_TEST"
         const val ACTION_CAPABILITY = "dev.lily.debug.CAPABILITY"
+        const val ACTION_HEALTH = "dev.lily.debug.HEALTH"
         const val EXTRA_TEXT = "text"
         const val EXTRA_GOAL = "goal"
         const val EXTRA_SKILL = "skill"
@@ -59,6 +63,7 @@ sealed class DebugCommand {
             ACTION_CALL_NOTIFICATION -> CallNotification
             ACTION_ASR_TEST -> AsrTest
             ACTION_CAPABILITY -> Capability
+            ACTION_HEALTH -> Health
             ACTION_COMPANION_TOOL -> extra(EXTRA_TOOL)?.trim()?.takeIf { it.isNotEmpty() }
                 ?.let { CompanionTool(it, extra(EXTRA_TEXT).orEmpty()) }
             else -> null

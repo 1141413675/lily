@@ -37,6 +37,8 @@ internal class ChatTools(
     private val sendImage: (suspend (description: String, selfie: Boolean?) -> String)? = null,
     /** 发一条动态；null 表示这台设备没有这项能力。 */
     private val postDynamic: (suspend (text: String) -> String)? = null,
+    /** 查健康数据；null 表示这台设备没接健康数据，工具不会出现在清单里。 */
+    private val healthQuery: (suspend (metric: String, date: String?) -> String)? = null,
 ) {
     /**
      * 这一轮里已经用过的「身体」能力。
@@ -61,6 +63,8 @@ internal class ChatTools(
                 ?: error("这里发不出图片，请告诉用户你没法现在拍给他看")
             AgentTools.POST_DYNAMIC -> postDynamic?.let { dynamic(args, it) }
                 ?: error("这里发不了动态，请告诉用户你没法现在发一条")
+            AgentTools.HEALTH_QUERY -> healthQuery?.let { health(args, it) }
+                ?: error("这里还读不到健康数据，请告诉用户先在设置里接上健康数据")
             else -> external(call, taskId, emit)
         }
     } catch (e: CancellationException) {
@@ -72,6 +76,23 @@ internal class ChatTools(
     }
 
     private fun error(message: String) = buildJsonObject { put("error", message) }.toString()
+
+    /**
+     * 查健康数据。
+     *
+     * 返回的是能直接读的句子，不是原始记录——她要回答的是「你今天走了多少步」，
+     * 不是把 8000 条心率记录念一遍。
+     */
+    private suspend fun health(
+        args: JsonObject,
+        query: suspend (String, String?) -> String,
+    ): String {
+        val metric = args["metric"]?.let { (it as? JsonPrimitive)?.content }?.trim().orEmpty()
+        if (metric.isEmpty()) throw ToolArgumentException("缺少 metric")
+        val date = args["date"]?.let { (it as? JsonPrimitive)?.content }?.trim()?.takeIf { it.isNotEmpty() }
+        val text = query(metric, date)
+        return buildJsonObject { put("result", text) }.toString()
+    }
 
     private fun parseArgs(raw: String): JsonObject {
         if (raw.isBlank()) return JsonObject(emptyMap())

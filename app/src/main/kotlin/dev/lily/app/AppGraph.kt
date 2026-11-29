@@ -107,6 +107,17 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
     }
 
     val memory by lazy { FileMemoryStore(memoryDir) }
+
+    /**
+     * 健康数据。
+     *
+     * 采集在本机、存在本机（§用户选择：只留本机）。给模型看的是聚合后的句子，
+     * 原始记录不出这台设备。
+     */
+    val health by lazy { dev.lily.app.health.HealthService(app) }
+
+    /** 主角色的记忆库；健康规律往这里记。 */
+    fun primaryMemory(): MemoryStore = memory
     private val embeddingClient by lazy { EmbeddingClient() }
 
     val skills by lazy { DirectorySkillRepository(listOf(bundledSkillsDir, skillsDir)) }
@@ -506,7 +517,36 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
                 null
             },
             postDynamic = { text -> postDynamic(text) },
+            // 健康数据：没接上就不给她这个工具，她也就不会假装读得到。
+            healthQuery = { metric, date -> healthQueryText(metric, date) },
+            // 每轮把今天的数据给她，她才能主动关心。
+            healthContext = { health.contextText() },
         )
+
+    /** 把 agent 的健康查询翻译成一句能直接读的答案。 */
+    private suspend fun healthQueryText(metric: String, date: String?): String {
+        val day = date?.takeIf { it.isNotBlank() } ?: dev.lily.app.health.HealthService.today()
+        val snapshot = health.read(day)
+        if (snapshot.isEmpty) return "没有读到 $day 的健康数据。"
+        val wanted = when (metric.lowercase()) {
+            "steps", "步数" -> setOf("Steps")
+            "sleep", "睡眠" -> setOf("Sleep", "SleepStages")
+            "heart_rate", "心率" -> setOf("HeartRates", "RestingHeartRate")
+            "blood_pressure", "血压" -> setOf("BloodPressure")
+            "weight", "体重" -> setOf("Weight")
+            "calories", "消耗" -> setOf("Calories")
+            "all", "全部" -> emptySet()
+            else -> setOf(metric)
+        }
+        val lines = snapshot.metrics
+            .filter { wanted.isEmpty() || it::class.simpleName.orEmpty() in wanted }
+            .mapNotNull { dev.lily.health.HealthNarrator.describe(it) }
+        return if (lines.isEmpty()) {
+            "没有读到 $day 的「$metric」数据。"
+        } else {
+            lines.joinToString("；")
+        }
+    }
 
     /** 默认角色的会话外壳；彻底删除后可丢弃重建，让记忆索引与缓存一起换新。 */
     private var primaryConversation: Conversation? = null

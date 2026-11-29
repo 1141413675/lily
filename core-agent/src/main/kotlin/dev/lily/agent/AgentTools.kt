@@ -19,8 +19,18 @@ object AgentTools {
     const val PHONE_TASK = "phone_task"
     const val SEND_IMAGE = "send_image"
     const val POST_DYNAMIC = "post_dynamic"
+    const val HEALTH_QUERY = "health_query"
 
     val specs: List<ToolSpec> = listOf(
+        ToolSpec(
+            HEALTH_QUERY,
+            "查用户的健康数据（步数、心率、睡眠、血压等）。问起她今天走了多少步、睡得好不好时用它。",
+            schema(
+                listOf("metric"),
+                "metric" to str("要查什么：steps 步数、sleep 睡眠、heart_rate 心率、blood_pressure 血压、weight 体重、calories 消耗、all 全部"),
+                "date" to str("可选，要查的日期，yyyy-MM-dd；默认今天"),
+            ),
+        ),
         ToolSpec(
             MEMORY_SEARCH, "在用户的记忆笔记中全文搜索（支持中文）。",
             schema(listOf("query"), "query" to str("搜索词"), "limit" to int("最多返回条数，默认 5")),

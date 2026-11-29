@@ -63,6 +63,15 @@ class LilyAgent(
     private val sendImage: (suspend (description: String, selfie: Boolean?) -> String)? = null,
     /** 发一条动态；null 表示这台设备发不了动态。 */
     private val postDynamic: (suspend (text: String) -> String)? = null,
+    /** 查健康数据；null 表示这台设备没接健康数据，工具不会出现在清单里。 */
+    private val healthQuery: (suspend (metric: String, date: String?) -> String)? = null,
+    /**
+     * 每轮注入的健康小节。
+     *
+     * 她要能「主动关心」，光有工具不够——她得先看见今天的数据。
+     * 没有数据时返回空串，这一轮就当没这回事。
+     */
+    private val healthContext: suspend () -> String = { "" },
 ) : Agent {
     private val loop = OperatorLoop(operator, device, sentinel, users, config, safetyAudit)
     private val flows = FlowRunner(loop, users)
@@ -95,6 +104,7 @@ class LilyAgent(
             phoneTasks = config.phoneTasks,
             sendImage = sendImage,
             postDynamic = postDynamic,
+            healthQuery = healthQuery,
             phoneTask = { goal, skill -> runPhoneTask(goal, skill, listener, stop) },
         )
         try {
@@ -184,6 +194,8 @@ class LilyAgent(
             // 这两项是「她的身体」：设备给不了就不出现在清单里，她也就不会假装能做。
             AgentTools.SEND_IMAGE -> sendImage != null
             AgentTools.POST_DYNAMIC -> postDynamic != null
+            // 没接健康数据就不出现在清单里，她也就不会假装读得到。
+            AgentTools.HEALTH_QUERY -> healthQuery != null
             else -> true
         }
     }
@@ -265,6 +277,12 @@ class LilyAgent(
         val context = quietly("") { contextNotes() }.trim()
         if (context.isNotEmpty()) append("\n\n").append(context)
         append("\n\n").append(Prompts.nowSection(LocalTimeContext.describe(clock(), lastInteractionMillis = lastInteraction())))
+        // 健康小节紧跟时间：她先知道「现在是几号」，再看「今天走了多少步」。
+        val health = quietly("") { healthContext() }.trim()
+        if (health.isNotEmpty()) {
+            append("\n\n").append(health)
+            append("\n\n").append(Prompts.HEALTH_RULES)
+        }
         if (earlier.isNotBlank()) {
             append("\n\n").append(Prompts.EARLIER_HEADER).append('\n').append(earlier.trim())
         }

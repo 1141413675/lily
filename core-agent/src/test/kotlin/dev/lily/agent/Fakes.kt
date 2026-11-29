@@ -171,6 +171,10 @@ class Harness(
     /** 「她的身体」：发图与发动态。null 表示这台设备没有这项能力。 */
     val sendImage: (suspend (description: String, selfie: Boolean?) -> String)? = null,
     val postDynamic: (suspend (text: String) -> String)? = null,
+    /** 健康数据：null 表示这台设备没接健康数据。 */
+    val healthQuery: (suspend (metric: String, date: String?) -> String)? = null,
+    /** 每轮注入的健康小节。 */
+    val healthContext: suspend () -> String = { "" },
 ) {
     private var ids = 0
     val safetyAudit = mutableListOf<dev.lily.api.SafetyBlock>()
@@ -190,6 +194,8 @@ class Harness(
         safetyAudit = { safetyAudit += it },
         sendImage = sendImage,
         postDynamic = postDynamic,
+        healthQuery = healthQuery,
+        healthContext = healthContext,
     )
     val events = Events()
     val stop = Stop()
@@ -203,11 +209,14 @@ class Harness(
 fun builtInToolNames(
     sendImage: Boolean = false,
     postDynamic: Boolean = false,
+    health: Boolean = false,
 ): List<String> = AgentTools.specs
     .filter {
         when (it.name) {
             AgentTools.SEND_IMAGE -> sendImage
             AgentTools.POST_DYNAMIC -> postDynamic
+            // 健康数据同理：设备没接上就不出现，她也就不会假装读得到。
+            AgentTools.HEALTH_QUERY -> health
             else -> true
         }
     }

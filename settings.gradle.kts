@@ -18,6 +18,7 @@ rootProject.name = "xiaoman"
 
 include(
     ":core-api",
+    ":core-health",
     ":core-llm",
     ":core-memory",
     ":core-skills",

@@ -75,11 +75,13 @@ dependencies {
     implementation(project(":core-skills"))
     implementation(project(":core-sentinel"))
     implementation(project(":core-agent"))
+    implementation(project(":core-health"))
     implementation(project(":core-mcp"))
     implementation(project(":hands"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.health.connect)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.service)

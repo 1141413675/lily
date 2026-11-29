@@ -99,6 +99,30 @@ class DebugReceiver : BroadcastReceiver() {
                     Log.i(TAG, "debug: asr test done")
                 }
             }
+            DebugCommand.Health -> {
+                val appContext = context.applicationContext
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    val out = StringBuilder()
+                    val health = graph.health
+                    runCatching {
+                        val snapshot = health.read()
+                        out.append("source=${snapshot.source}\n")
+                        out.append("steps=${snapshot.steps}\n")
+                        out.append("sleep=${snapshot.sleepMinutes}\n")
+                        out.append("restingHr=${snapshot.restingHeartRate}\n")
+                        snapshot.metrics.forEach { m ->
+                            out.append("metric: ${dev.lily.health.HealthNarrator.describe(m)}\n")
+                        }
+                        out.append("--- context ---\n")
+                        out.append(health.contextText())
+                    }.onFailure {
+                        out.append("ERROR: ${it.message}\n")
+                    }
+                    runCatching {
+                        appContext.filesDir.resolve("health-test.txt").writeText(out.toString())
+                    }
+                }
+            }
             DebugCommand.Capability -> {
                 val appContext = context.applicationContext
                 val settings = graph.settings.current
