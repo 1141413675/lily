@@ -1002,13 +1002,13 @@ internal fun TtsSection(form: SettingsForm.TtsForm, onChange: (SettingsForm.TtsF
  * 走的是真实朗读链路，所以报出来的原因跟实际通话会遇到的完全一样。
  */
 @Composable
-internal fun VoiceTestButton(config: SettingsForm.VoiceForm) {
+internal fun VoiceTestButton(config: SettingsForm.VoiceForm, enabled: Boolean = true) {
     var testing by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     TextButton(
-        enabled = !testing,
+        enabled = !testing && enabled,
         onClick = {
             testing = true
             result = null
@@ -1043,39 +1043,26 @@ internal fun VoiceTestButton(config: SettingsForm.VoiceForm) {
  * 与其让用户一次次撞报错，不如一次列清楚。
  */
 @Composable
-internal fun VolcCapabilityCheck(voiceKey: String, arkKey: String) {
-    var checking by remember { mutableStateOf(false) }
-    var results by remember { mutableStateOf<List<dev.lily.app.voice.VolcCapability.Result>?>(null) }
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
+internal fun VolcCapabilityCheck(
+    voiceKey: String,
+    checking: Boolean,
+    onCheck: () -> Unit,
+) {
     TextButton(
         enabled = !checking && voiceKey.isNotBlank(),
-        onClick = {
-            checking = true
-            results = null
-            scope.launch {
-                val list = runCatching {
-                    dev.lily.app.voice.VolcCapability(context).probe(voiceKey, arkKey)
-                }.getOrElse { e ->
-                    listOf(
-                        dev.lily.app.voice.VolcCapability.Result(
-                            "error", "体检", false, e.message ?: e.javaClass.simpleName,
-                        ),
-                    )
-                }
-                checking = false
-                results = list
-            }
-        },
+        onClick = onCheck,
     ) {
         Text(
             if (checking) stringResource(R.string.models_unified_voice_testing)
             else stringResource(R.string.models_unified_capability_check),
         )
     }
-    results?.forEach { r ->
-        SettingsNote("${if (r.ok) "✅" else "⚠️"} ${r.title}：${r.detail}")
-    }
+}
+
+/** 体检结果卡：在触发它的按钮下面展开，不用滚到别处找。 */
+@Composable
+internal fun CapabilityResultCard(results: List<dev.lily.app.voice.VolcCapability.Result>) {
+    CapabilityResultList(results)
 }
 
 /**
@@ -1085,13 +1072,13 @@ internal fun VolcCapabilityCheck(voiceKey: String, arkKey: String) {
  * 识别走的是跟「按住说话」完全一样的链路，报错原因也就完全一致。
  */
 @Composable
-internal fun AsrTestButton(asr: SettingsForm.AsrForm) {
+internal fun AsrTestButton(asr: SettingsForm.AsrForm, enabled: Boolean = true) {
     var testing by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     TextButton(
-        enabled = !testing,
+        enabled = !testing && enabled,
         onClick = {
             testing = true
             result = null

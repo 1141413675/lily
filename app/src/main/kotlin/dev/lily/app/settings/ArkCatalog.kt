@@ -51,6 +51,18 @@ data class ArkModel(
         }
 
     /**
+     * 一行放得下的短价格：用在列表右侧。
+     *
+     * 完整价格（"输入 ¥6.00 · 输出 ¥30.00 / 百万 tokens"）在窄屏上会把模型名挤没，
+     * 所以行内只留两个数字，完整说明放到下拉候选和详情里。
+     */
+    val priceShortText: String
+        get() = when (modality) {
+            ArkModality.CHAT -> "¥${money(inputPerMTok)} / ¥${money(outputPerMTok)} 每百万"
+            ArkModality.IMAGE -> "¥${money(perImage)} / 张"
+        }
+
+    /**
      * 一轮对话大概多少钱。
      *
      * 用来给用户一个体感：一千来字进、五百字出，大约是几分钱。

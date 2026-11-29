@@ -201,8 +201,33 @@ internal fun UnifiedSection(
 ) {
     var vendorMenu by remember { mutableStateOf(false) }
     var showKey by remember { mutableStateOf(false) }
+    var capabilityChecking by remember { mutableStateOf(false) }
+    var capabilityResults by remember { mutableStateOf<List<dev.lily.app.voice.VolcCapability.Result>?>(null) }
     val provider = form.toSettings()
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    // 体检：一次问清服务端「哪些开通了、哪些没开通」，免得一项一项撞报错。
+    fun runCapabilityCheck() {
+        capabilityChecking = true
+        capabilityResults = null
+        scope.launch {
+            val list = runCatching {
+                dev.lily.app.voice.VolcCapability(context).probe(
+                    key = form.voiceApiKey.ifBlank { form.apiKey },
+                    arkKey = form.apiKey,
+                )
+            }.getOrElse { e ->
+                listOf(
+                    dev.lily.app.voice.VolcCapability.Result(
+                        "error", "体检", false, e.message ?: e.javaClass.simpleName,
+                    ),
+                )
+            }
+            capabilityChecking = false
+            capabilityResults = list
+        }
+    }
 
     FieldLabel(stringResource(R.string.models_unified_vendor)) {
         OutlinedButton(onClick = { vendorMenu = true }, modifier = Modifier.fillMaxWidth()) {
@@ -237,13 +262,14 @@ internal fun UnifiedSection(
         singleLine = true,
         modifier = Modifier.fillMaxWidth(),
     )
-    SettingsNote(stringResource(R.string.models_unified_key_hint))
+    SettingsNote(
+        stringResource(
+            if (provider.looksLikeArkOnlyKey) R.string.models_unified_key_hint_ark
+            else R.string.models_unified_key_hint,
+        ),
+    )
 
     if (provider.isVolcano) {
-        SettingsNote(stringResource(R.string.models_ark_key_hint))
-        if (provider.looksLikeArkOnlyKey) {
-            SettingsNote(stringResource(R.string.models_ark_key_ark_only))
-        }
         // 语音用另一把密钥：方舟的 `ark-` Key 调不了豆包语音。
         var showVoiceKey by remember { mutableStateOf(false) }
         OutlinedTextField(
@@ -265,25 +291,23 @@ internal fun UnifiedSection(
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        SettingsNote(stringResource(R.string.models_unified_voice_key_hint))
-        if (provider.voiceKeyLooksArkOnly) {
-            SettingsNote(stringResource(R.string.models_unified_voice_key_ark_only))
-        }
-        // 能力体检：一次问清服务端「哪些开通了、哪些没开通」，
-        // 免得一项一项撞报错。
-        VolcCapabilityCheck(
-            voiceKey = form.voiceApiKey.ifBlank { form.apiKey },
-            arkKey = form.apiKey,
+        SettingsNote(
+            stringResource(
+                if (provider.voiceKeyLooksArkOnly) R.string.models_unified_voice_key_hint_ark
+                else R.string.models_unified_voice_key_hint_short,
+            ),
         )
         // 一键直达语音控制台的 API Key 管理页，别让人去方舟控制台白找。
-        TextButton(onClick = {
-            val intent = android.content.Intent(
-                android.content.Intent.ACTION_VIEW,
-                android.net.Uri.parse(VOLC_SPEECH_KEYS_URL),
-            )
-            runCatching { context.startActivity(intent) }
-        }) {
-            Text(stringResource(R.string.models_unified_voice_key_where))
+        InlineActions {
+            TextButton(onClick = {
+                val intent = android.content.Intent(
+                    android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse(VOLC_SPEECH_KEYS_URL),
+                )
+                runCatching { context.startActivity(intent) }
+            }) {
+                Text(stringResource(R.string.models_unified_voice_key_where))
+            }
         }
         // 填完当场验证，别等下次说话才发现认证失败。
         // 这里测的就是「记住」之后真正生效的那套配置。
@@ -294,15 +318,21 @@ internal fun UnifiedSection(
             // ark- 密钥调不了语音，得单独填语音密钥。
             else -> null
         }
-        if (effectiveVoiceKey == null) {
-            SettingsNote(stringResource(R.string.models_unified_voice_key_need_one))
-        } else {
-            val preset = form.ttsVendor.ttsPreset()
+        // 按钮位置固定：不因为「还没填密钥」就消失，用户才知道有这么个功能。
+        // 填了就能点，没填就点不动并说明原因。
+        val preset = form.ttsVendor.ttsPreset()
+        InlineActions {
+            VolcCapabilityCheck(
+                voiceKey = form.voiceApiKey.ifBlank { form.apiKey },
+                checking = capabilityChecking,
+                onCheck = { runCapabilityCheck() },
+            )
             VoiceTestButton(
-                SettingsForm.VoiceForm(
+                enabled = effectiveVoiceKey != null,
+                config = SettingsForm.VoiceForm(
                     baseUrl = form.ttsVendor.ttsBaseUrl,
                     model = provider.ttsModelForVendor,
-                    apiKey = effectiveVoiceKey,
+                    apiKey = effectiveVoiceKey.orEmpty(),
                     voice = preset.voice,
                     // 豆包 2.0 把模型版本放在 X-Api-Resource-Id 头里；3.0 不需要。
                     resourceId = if (form.ttsVendor == VoiceVendor.DOUBAO) provider.ttsModelForVendor else "",
@@ -310,7 +340,8 @@ internal fun UnifiedSection(
             )
             // 识别是另一条接口、另一个资源，密钥通不通要单独验。
             AsrTestButton(
-                SettingsForm.AsrForm(
+                enabled = effectiveVoiceKey != null,
+                asr = SettingsForm.AsrForm(
                     vendor = VoiceVendor.DOUBAO,
                     byVendor = mapOf(
                         VoiceVendor.DOUBAO to SettingsForm.VoiceForm(
@@ -318,7 +349,7 @@ internal fun UnifiedSection(
                             model = provider.asrModel.ifBlank {
                                 dev.lily.app.settings.VoiceSettings.DOUBAO_ASR_RESOURCE_ID
                             },
-                            apiKey = effectiveVoiceKey,
+                            apiKey = effectiveVoiceKey.orEmpty(),
                             resourceId = provider.asrModel.ifBlank {
                                 dev.lily.app.settings.VoiceSettings.DOUBAO_ASR_RESOURCE_ID
                             },
@@ -327,6 +358,11 @@ internal fun UnifiedSection(
                 ),
             )
         }
+        if (effectiveVoiceKey == null) {
+            SettingsNote(stringResource(R.string.models_unified_voice_key_need_one))
+        }
+        // 结果就贴在诊断按钮下面。
+        capabilityResults?.let { CapabilityResultCard(it) }
     }
 
     UnifiedModelField(
@@ -352,9 +388,9 @@ internal fun UnifiedSection(
             value = form.imageModel.ifBlank { provider.effectiveImageModel },
             vendor = form.vendor,
             purpose = dev.lily.app.settings.ModelPurpose.IMAGE,
+            hint = stringResource(R.string.models_purpose_image),
             onChange = { onChange(form.copy(imageModel = it)) },
         )
-        SettingsNote(stringResource(R.string.models_purpose_image))
     } else {
         SettingsNote(stringResource(R.string.models_unified_no_image_hint))
     }
@@ -363,10 +399,10 @@ internal fun UnifiedSection(
     if (form.vendor == ModelVendor.ARK) {
         // 先选第几代豆包语音，再选模型。
         // 2.0 是 WebSocket 双向流；3.0 支持复刻与设计音色。
-        SettingsNote(stringResource(R.string.models_purpose_tts))
         UnifiedVoiceModelField(
             label = stringResource(R.string.models_ark_model_tts),
             value = form.ttsVendor.displayName,
+            hint = stringResource(R.string.models_purpose_tts),
             choices = listOf(
                 dev.lily.app.settings.VoiceVendor.DOUBAO.displayName,
                 dev.lily.app.settings.VoiceVendor.DOUBAO3.displayName,
@@ -377,10 +413,10 @@ internal fun UnifiedSection(
                 onChange(form.copy(ttsVendor = vendor, ttsModel = vendor.ttsModels.firstOrNull().orEmpty()))
             },
         )
-        SettingsNote(stringResource(R.string.models_purpose_asr))
         UnifiedVoiceModelField(
             label = stringResource(R.string.models_ark_model_asr),
             value = form.asrModel,
+            hint = stringResource(R.string.models_purpose_asr),
             choices = dev.lily.app.settings.VoiceVendor.DOUBAO.asrModels,
             onChange = { onChange(form.copy(asrModel = it)) },
         )
@@ -407,6 +443,19 @@ private fun ArkAccountSection(
     var message by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+
+    // 管控面凭证是可选项（只用来查官方实时价格与官方用量），
+    // 不该在主流程里占两块输入框。默认折叠，需要时再展开。
+    var expanded by remember { mutableStateOf(false) }
+    TextButton(onClick = { expanded = !expanded }) {
+        Text(
+            stringResource(
+                if (expanded) R.string.models_ark_account_collapse
+                else R.string.models_ark_account_expand,
+            ),
+        )
+    }
+    if (!expanded) return
 
     SettingsNote(stringResource(R.string.models_ark_account_hint))
 
@@ -480,7 +529,9 @@ private const val VOLC_SPEECH_KEYS_URL =
 private fun voiceModelLabel(id: String): String = when {
     id.contains("seed-tts-3") -> "豆包 3.0（新一代）"
     id.contains("seed-tts-2") -> "豆包 2.0（稳定版）"
-    id.contains("seedasr") -> "语音识别"
+    // 流式识别分两代，资源 ID 不同、分别开通，别把内部代号甩给用户看。
+    id.contains("bigasr") -> "豆包流式识别 1.0（推荐）"
+    id.contains("seedasr") -> "豆包流式识别 2.0"
     id.contains("cosyvoice") -> "CosyVoice"
     else -> id
 }
@@ -494,41 +545,19 @@ private fun voiceModelLabel(id: String): String = when {
 private fun UnifiedVoiceModelField(
     label: String,
     value: String,
+    hint: String = "",
     choices: List<String>,
     onChange: (String) -> Unit,
 ) {
-    var menu by remember { mutableStateOf(false) }
-    FieldLabel(label) {
-        Box {
-            OutlinedTextField(
-                value = value,
-                onValueChange = onChange,
-                singleLine = true,
-                trailingIcon = {
-                    IconButton(onClick = { menu = true }, enabled = choices.isNotEmpty()) {
-                        Icon(Icons.Filled.ArrowDropDown, contentDescription = stringResource(R.string.models_pick_model))
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                choices.forEach { id ->
-                    DropdownMenuItem(
-                        text = {
-                            Column {
-                                Text(voiceModelLabel(id))
-                                Text(id, style = MaterialTheme.typography.bodySmall)
-                            }
-                        },
-                        onClick = {
-                            menu = false
-                            onChange(id)
-                        },
-                    )
-                }
-            }
-        }
-    }
+    CompactPickerRow(
+        label = label,
+        value = voiceModelLabel(value),
+        hint = hint,
+        choices = choices,
+        onChoiceLabel = { voiceModelLabel(it) },
+        choiceDetail = { it },
+        onChange = onChange,
+    )
 }
 
 /**
@@ -564,7 +593,7 @@ private fun UnifiedModelField(
     hint: String = "",
     onChange: (String) -> Unit,
 ) {
-    var menu by remember { mutableStateOf(false) }
+    val context = LocalContext.current
     // 候选按用途分流：聊天列聊天的，发图列生图的，操作只列能看图的。
     val choices = remember(vendor, purpose) {
         if (vendor == ModelVendor.ARK) {
@@ -574,60 +603,32 @@ private fun UnifiedModelField(
         }
     }
     val selected = ArkCatalog.byId(value)
+    val needsVision = purpose == dev.lily.app.settings.ModelPurpose.OPERATOR &&
+        selected != null && !selected.vision
 
-    FieldLabel(label) {
-        Box {
-            OutlinedTextField(
-                value = value,
-                onValueChange = onChange,
-                singleLine = true,
-                trailingIcon = {
-                    IconButton(onClick = { menu = true }, enabled = choices.isNotEmpty()) {
-                        Icon(Icons.Filled.ArrowDropDown, contentDescription = stringResource(R.string.models_pick_model))
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                choices.forEach { id ->
-                    val model = ArkCatalog.byId(id)
-                    DropdownMenuItem(
-                        text = {
-                            Column {
-                                Text(model?.displayName ?: id)
-                                if (model != null) {
-                                    Text(model.priceText, style = MaterialTheme.typography.bodySmall)
-                                }
-                                // 这一项能不能干这个用途，说清楚，别让用户自己猜。
-                                if (purpose == dev.lily.app.settings.ModelPurpose.OPERATOR &&
-                                    model != null && !model.vision
-                                ) {
-                                    Text(
-                                        stringResource(R.string.models_ark_text_only),
-                                        style = MaterialTheme.typography.labelSmall,
-                                    )
-                                }
-                            }
-                        },
-                        onClick = {
-                            menu = false
-                            onChange(id)
-                        },
-                    )
+    CompactPickerRow(
+        label = label,
+        value = selected?.displayName ?: value,
+        price = selected?.priceShortText.orEmpty(),
+        hint = hint,
+        choices = choices,
+        onChoiceLabel = { id -> ArkCatalog.byId(id)?.displayName ?: id },
+        choiceDetail = { id ->
+            val m = ArkCatalog.byId(id) ?: return@CompactPickerRow ""
+            buildString {
+                append(m.id)
+                if (m.priceText.isNotBlank()) append(" · ").append(m.priceText)
+                // 这一项能不能干这个用途，说清楚，别让用户自己猜。
+                if (purpose == dev.lily.app.settings.ModelPurpose.OPERATOR && !m.vision) {
+                    append(" · ").append(context.getString(R.string.models_ark_text_only))
                 }
             }
-        }
-    }
-    if (hint.isNotBlank()) SettingsNote(hint)
-
-    if (selected != null) {
-        ModelPriceBlock(selected)
-        // 操作模型必须能看图，否则它看不清屏幕，操作会一直失败。
-        if (purpose == dev.lily.app.settings.ModelPurpose.OPERATOR && !selected.vision) {
-            SettingsNote(stringResource(R.string.models_ark_needs_vision))
-        }
-    } else if (value.isNotBlank()) {
-        SettingsNote(stringResource(R.string.models_ark_price_unknown))
+        },
+        onChange = onChange,
+    )
+    // 操作模型必须能看图，否则它看不清屏幕，操作会一直失败。
+    if (needsVision) {
+        SettingsNote(stringResource(R.string.models_ark_needs_vision))
     }
 }
 
