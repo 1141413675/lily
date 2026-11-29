@@ -763,10 +763,17 @@ data class SettingsForm(
             val ttsVendor = u.ttsVendor
             val ttsModel = u.ttsModelForVendor
             val asrModel = u.asrModel.ifBlank { VoiceSettings.DOUBAO_ASR_RESOURCE_ID }
-            // 密钥：填了语音密钥就用它；没填就沿用这一家原来存着的。
-            // 豆包 2.0 与 3.0 共用同一把火山语音账号级 Key，
-            // 所以从 2.0 切到 3.0 时旧的那把仍然管用。
-            val ttsKey = u.voiceApiKey.ifBlank { tts.active.apiKey }
+            // 密钥怎么选：
+            // - 单独填了语音密钥 → 用它；
+            // - 统一服务方那把是 IAM API Key → 一把通吃方舟与豆包语音，直接用它；
+            // - 统一服务方那把是 ark- 开头的方舟密钥 → 它调不了语音，
+            //   这时沿用自定义区原来那把语音密钥（用户可能自己有语音控制台的 Key）。
+            val arkKeyOnly = u.apiKey.trim().startsWith("ark-", ignoreCase = true)
+            val ttsKey = when {
+                u.voiceApiKey.isNotBlank() -> u.voiceApiKey
+                arkKeyOnly -> tts.active.apiKey
+                else -> u.apiKey
+            }
             tts = tts.copy(
                 vendor = ttsVendor,
                 byVendor = tts.byVendor + (
@@ -780,8 +787,12 @@ data class SettingsForm(
                     )
                     ),
             )
-            // 识别同理：模型与厂商跟着统一面板走，密钥同样不覆盖用户已有的。
-            val asrKey = u.voiceApiKey.ifBlank { asr.active.apiKey }
+            // 识别同理。
+            val asrKey = when {
+                u.voiceApiKey.isNotBlank() -> u.voiceApiKey
+                arkKeyOnly -> asr.active.apiKey
+                else -> u.apiKey
+            }
             asr = asr.copy(
                 vendor = VoiceVendor.DOUBAO,
                 byVendor = asr.byVendor + (
@@ -793,9 +804,9 @@ data class SettingsForm(
                     )
                     ),
             )
-            // 通话密钥只在填了语音密钥时才换——没填就别动用户原来那把。
-            if (u.voiceEnabled) {
-                realtime = realtime.copy(apiKey = u.voiceApiKey)
+            // 通话密钥同理：IAM API Key 一把通吃；ark- 密钥调不了语音就别动原来那把。
+            if (u.voiceEnabled || !arkKeyOnly) {
+                realtime = realtime.copy(apiKey = if (u.voiceEnabled) u.voiceApiKey else u.apiKey)
             }
         }
         return copy(chat = chat, operator = operator, image = image, tts = tts, asr = asr, realtime = realtime)
