@@ -501,6 +501,12 @@
     <string name="settings_persona_entry">%1$s</string>
     <string name="settings_skills_entry">会做的事</string>
     <string name="settings_health_entry">健康数据</string>
+    <string name="settings_image_entry">发图设置</string>
+    <string name="settings_image_title">发图设置</string>
+    <string name="settings_image_default_group">默认</string>
+    <string name="settings_image_default_title">新角色默认允许发图</string>
+    <string name="settings_image_default_desc">按聊天内容生成图片，或在回忆时复用聊天里的旧图。</string>
+    <string name="settings_image_default_hint">每个角色能不能发图，在那个角色的聊天信息里单独设置；这里的设置是新建角色时的默认值。</string>
     <string name="settings_health_title">健康数据</string>
     <string name="settings_health_intro">接上之后，她知道你今天走了多少步、睡了多久、心率如何，说话时能顺着这些来关心你。数据只存在这台手机上。</string>
     <string name="settings_health_connect">连接系统健康数据</string>

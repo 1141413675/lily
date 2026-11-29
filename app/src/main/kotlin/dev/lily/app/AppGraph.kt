@@ -685,14 +685,49 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
         private val external = File(externalRoot, "agents/$id")
         private fun current(): AppSettings {
             val shared = settings.current
-            return if (isPrimary) shared else checkNotNull(agentDirectory.find(id)).effectiveSettings(shared)
+            return if (isPrimary) {
+                // 主角色也能单独定发图开关；没定过就跟随全局默认。
+                shared.copy(
+                    image = shared.image.copy(
+                        enabled = agentDirectory.primaryState().imagesEnabled ?: shared.image.enabled,
+                    ),
+                )
+            } else {
+                checkNotNull(agentDirectory.find(id)).effectiveSettings(shared)
+            }
         }
 
         val effectiveSettings by lazy {
-            if (isPrimary) settings.settings else combine(settings.settings, agentDirectory.agents) { shared, agents ->
-                agents.first { it.id == id }.effectiveSettings(shared)
-            }.stateIn(scope, SharingStarted.Eagerly, current())
+            if (isPrimary) {
+                combine(settings.settings, agentDirectory.primary) { shared, primary ->
+                    shared.copy(
+                        image = shared.image.copy(
+                            enabled = primary.imagesEnabled ?: shared.image.enabled,
+                        ),
+                    )
+                }.stateIn(scope, SharingStarted.Eagerly, current())
+            } else {
+                combine(settings.settings, agentDirectory.agents) { shared, agents ->
+                    agents.first { it.id == id }.effectiveSettings(shared)
+                }.stateIn(scope, SharingStarted.Eagerly, current())
+            }
         }
+
+        /**
+         * 允许她发图吗。
+         *
+         * null 表示「跟随全局默认」——三态开关（开 / 关 / 跟随），
+         * 这样全局改一次默认不会把所有角色单独定过的都抹掉。
+         */
+        fun imagesEnabledOverride(): Boolean? {
+            val profile = agentDirectory.find(id)
+            return if (isPrimary) agentDirectory.primaryState().imagesEnabled
+            else profile?.imagesEnabled
+        }
+
+        /** 设置这个角色能不能发图；null 表示回到跟随默认。 */
+        fun setImagesEnabled(enabled: Boolean?): Boolean =
+            agentDirectory.setImagesEnabled(id, enabled)
 
         /** 群聊里借她一句话；她的发布/来电/私聊记录都不受影响。 */
         internal suspend fun sayInGroup(prompt: String): String? = session.sayOnce(prompt)

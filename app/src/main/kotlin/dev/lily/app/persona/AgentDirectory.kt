@@ -40,6 +40,13 @@ data class AgentProfile(
     val blocked: Boolean = false,
     /** 收藏：排在会话列表最前面，并留一个记号。 */
     val starred: Boolean = false,
+    /**
+     * 允许她发图吗。
+     *
+     * null 表示跟随全局默认（「我的 → 发图设置 → 新角色默认允许发图」）；
+     * true/false 表示这个角色单独定过，不受别人影响。
+     */
+    val imagesEnabled: Boolean? = null,
 ) {
     fun effectiveSettings(shared: AppSettings): AppSettings {
         val roleVoice = persona.voice.trim()
@@ -54,6 +61,9 @@ data class AgentProfile(
             emojiStyle = emojiStyle,
             relation = relation,
             tts = tts,
+            // 发图是**每个角色自己的**开关：单独定过就听自己的，
+            // 没定过就跟全局默认。整条链路（人设提示、发图工具、生成器）都读这一份。
+            image = shared.image.copy(enabled = imagesEnabled ?: shared.image.enabled),
             realtime = shared.realtime.copy(voice = realtimeVoice),
             personaVoiceNotice = false,
         )
@@ -77,6 +87,8 @@ class AgentDirectory internal constructor(private val file: File) {
         val blocked: Boolean = false,
         /** 收藏：排在会话列表最前面，并留一个记号。 */
         val starred: Boolean = false,
+        /** 允许她发图吗；null 表示跟随全局默认。 */
+        val imagesEnabled: Boolean? = null,
     )
 
     private val primaryFile = File(file.parentFile, "primary-state.json")
@@ -154,6 +166,23 @@ class AgentDirectory internal constructor(private val file: File) {
         val existing = find(id) ?: return false
         if (existing.deletedAt == null) return false
         return replace(existing.copy(deletedAt = null))
+    }
+
+    /**
+     * 允许她发图吗（每个角色单独定）。
+     *
+     * 传 null 表示回到「跟随全局默认」。
+     */
+    @Synchronized
+    fun setImagesEnabled(id: String, enabled: Boolean?): Boolean {
+        if (id == PRIMARY_ID) {
+            val state = _primary.value
+            if (state.imagesEnabled == enabled) return true
+            return savePrimary(state.copy(imagesEnabled = enabled))
+        }
+        val existing = find(id) ?: return false
+        if (existing.imagesEnabled == enabled) return true
+        return replace(existing.copy(imagesEnabled = enabled))
     }
 
     /** 拉黑 / 解除拉黑。拉黑不隐藏她，只断她的主动。 */

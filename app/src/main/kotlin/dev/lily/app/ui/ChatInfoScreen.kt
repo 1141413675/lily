@@ -102,6 +102,35 @@ internal fun ChatInfoScreen(
                 onClick = onOpenPersona,
                 trailing = { ForwardChevron(palette.ink2) },
             )
+            // 发图是**每个角色自己的**开关，所以放在这里，不放在「我的」。
+            // 三态：开 / 关 / 跟随默认（全局默认在「我的 → 发图设置」改）。
+            val override = conversation.imagesEnabledOverride()
+            // 全局默认要用**没被这个角色覆盖过**的那份；
+            // settings 已经是覆盖后的，拿它做比较会切不回「跟随默认」。
+            val globalDefault = graph.settings.current.image.enabled
+            SettingsRow(
+                title = "允许${ta}发图",
+                description = when (override) {
+                    true -> "${ta}可以按聊天内容生成图片"
+                    false -> "${ta}不会发图"
+                    null -> "跟随默认（当前${if (globalDefault) "允许" else "不允许"}）"
+                },
+                trailing = {
+                    LilySwitch(
+                        checked = override ?: globalDefault,
+                        onCheckedChange = { on -> conversation.setImagesEnabled(on) },
+                    )
+                },
+            )
+            // 单独定过就给一条回到「跟随默认」的路——全局改了默认值，
+            // 不该把每个角色单独定过的都抹掉，反过来也该能还回去。
+            if (override != null) {
+                SettingsRow(
+                    title = "跟随默认设置",
+                    description = "以后「我的 → 发图设置」改了默认，${ta}也跟着变",
+                    onClick = { conversation.setImagesEnabled(null) },
+                )
+            }
             SettingsRow(
                 title = "陪伴与回忆",
                 description = "关系、记忆、做梦、通话记录",

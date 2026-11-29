@@ -241,8 +241,8 @@ fun SettingsScreen(
                     stringResource(stored.replyMode.label()),
                 ) { dialoguePage = true }
                 SettingsHomeRow(
-                    "角色发图", Icons.Outlined.Image,
-                    if (stored.image.enabled) "不限次数" else "已关闭",
+                    stringResource(R.string.settings_image_entry), Icons.Outlined.Image,
+                    if (stored.image.enabled) "默认允许" else "默认关闭",
                 ) { imagePage = true }
                 SettingsHomeRow("主题", Icons.Outlined.Palette, stored.appearance.mode.label) {
                     appearancePage = true
@@ -500,17 +500,18 @@ private fun ChatBackgroundScreen(graph: AppGraph, onBack: () -> Unit) {
 private fun ImageSettingsScreen(graph: AppGraph, onBack: () -> Unit) {
     val store = graph.settings
     val stored by store.settings.collectAsStateWithLifecycle()
-    SettingsSubpage("角色发图", onBack) {
-        SettingsGroup("聊天发图") {
+    SettingsSubpage(stringResource(R.string.settings_image_title), onBack) {
+        SettingsGroup(stringResource(R.string.settings_image_default_group)) {
             SettingsRow(
-                title = "允许角色发图",
-                description = "按聊天内容生成图片，或在回忆时复用聊天里的旧图。",
+                title = stringResource(R.string.settings_image_default_title),
+                description = stringResource(R.string.settings_image_default_desc),
                 trailing = {
                     LilySwitch(checked = stored.image.enabled) {
                         store.save(store.current.copy(image = store.current.image.copy(enabled = it)))
                     }
                 },
             )
+            SettingsNote(stringResource(R.string.settings_image_default_hint))
         }
         if (stored.image.enabled) {
             // 方舟一体接管发图时，模型由那边定；这里改了也会被覆盖，干脆只读。
