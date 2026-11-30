@@ -42,6 +42,10 @@ class ProactiveEngine(
     private val sendImage: (suspend (description: String, selfie: Boolean?) -> String)? = null,
     /** 主动开口时顺带发一条动态；null 表示这台设备发不了。 */
     private val postDynamic: (suspend (text: String) -> String)? = null,
+    /** 这个角色的钩子登记簿；null 表示这个角色不记钩子。 */
+    private val hooks: HookStore? = null,
+    /** 兑现钩子时回头重读当时那几句对话。 */
+    private val hookContext: (HookDue) -> String = { "" },
 ) {
     private val running = AtomicBoolean(false)
 
@@ -61,20 +65,57 @@ class ProactiveEngine(
         }
     }
 
-    private suspend fun runOnce() {
+    /**
+     * 看门狗的一趟：只兑现到期的钩子。
+     *
+     * 不顺带发别的主动开口——它半小时一趟，要是顺带发，消息就密了。
+     */
+    fun checkHooks() {
+        if (!running.compareAndSet(false, true)) return
+        scope.launch {
+            try {
+                runOnce(hooksOnly = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log("hook: skipped (${e.javaClass.simpleName})")
+            } finally {
+                running.set(false)
+            }
+        }
+    }
+
+    private suspend fun runOnce(hooksOnly: Boolean = false) {
         val now = clock()
         val relationship = store.load()
         val current = settings()
         val config = current.relation
-        val outcome = ProactiveDecision.evaluate(now, relationship, config, session.busy.value)
+        // 到期的钩子：先扔掉过期的（对话原文只留三十天），再取该问的。
+        val dueHooks = hooks?.let { registry ->
+            registry.expire(now - HookStore.KEEP_MILLIS)
+            registry.due(now)
+        }.orEmpty()
+        val outcome = ProactiveDecision.evaluate(
+            now,
+            relationship,
+            config,
+            session.busy.value,
+            hooks = dueHooks,
+            hooksOnly = hooksOnly,
+        )
         val diagnosis = outcome.diagnosis
         val trigger = outcome.trigger ?: run {
             record(diagnosis, "no-send:${diagnosis.blocker ?: "no-trigger"}")
             return
         }
-        val text = compose(trigger, relationship, current)
-        ProactiveGuard.check(text)?.let { rule ->
+        // 她能引用的证据：这条主动开口里出现的用户原话。
+        val evidence = evidenceOf(trigger)
+        val text = compose(trigger, relationship, current, evidence)
+        val rejected = ProactiveGuard.checkHookText(text, evidence.parts)
+        rejected?.let { rule ->
             record(diagnosis, "rejected:$rule", text)
+            // 问不出来就记一次：同一件事追着不放会让人烦。
+            (trigger as? ProactiveTrigger.Hook)?.let { hooks?.markAttempted(it.hook.id) }
             return
         }
         // A task may have started while the model was composing; do not cut into it.
@@ -92,7 +133,16 @@ class ProactiveEngine(
             habit = (trigger as? ProactiveTrigger.HabitMiss)?.habit,
             clearGreeting = trigger is ProactiveTrigger.Greeting,
         )
-        session.postAssistant(text, if (trigger is ProactiveTrigger.FollowUp) MessageSource.FOLLOW_UP else MessageSource.PROACTIVE)
+        session.postAssistant(
+            text,
+            if (trigger is ProactiveTrigger.FollowUp || trigger is ProactiveTrigger.Hook) {
+                MessageSource.FOLLOW_UP
+            } else {
+                MessageSource.PROACTIVE
+            },
+        )
+        // 兑现过了：这笔账结了，不用再问第二次。
+        (trigger as? ProactiveTrigger.Hook)?.let { hooks?.markDone(it.hook.id) }
         val notified = !uiVisible.value
         if (notified) notify(text)
         record(diagnosis, if (notified) "sent+notified" else "sent", text)
@@ -123,6 +173,7 @@ class ProactiveEngine(
             append(",\"pendingGreetingReady\":").append(diagnosis.pendingGreetingReady)
             append(",\"openTopicCandidates\":").append(diagnosis.openTopicCandidates)
             append(",\"habitCandidates\":").append(diagnosis.habitCandidates)
+            append(",\"hookCandidates\":").append(diagnosis.hookCandidates)
             append(",\"blocker\":").append(diagnosis.blocker?.let { "\"$it\"" } ?: "null")
             append(",\"trigger\":").append(diagnosis.trigger?.let { "\"${it.escape()}\"" } ?: "null")
             append(",\"conclusion\":\"").append(conclusion).append('"')
@@ -140,14 +191,53 @@ class ProactiveEngine(
     private fun String.escape(): String =
         replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "")
 
-    private suspend fun compose(trigger: ProactiveTrigger, relationship: Relationship, current: AppSettings): String {
+    /**
+     * 这条主动开口里能引用的证据：用户当时说过的原话。
+     *
+     * 引号里是用户自己的话——他昨天去过哪儿、他想做什么——照着原话问回来不是编造。
+     * 所以引号里的「不许编造共同经历」那条，只在它确实出自这里时才放行；引号外照旧全查。
+     */
+    private data class Evidence(
+        /** 用户当时说的原话。 */
+        val quote: String,
+        /** 原话前后那几句对话。 */
+        val context: String,
+    ) {
+        /** 能被引用的全部片段。 */
+        val parts: List<String> get() = listOfNotNull(quote.takeIf { it.isNotBlank() }, context.takeIf { it.isNotBlank() })
+    }
+
+    private fun evidenceOf(trigger: ProactiveTrigger): Evidence = when (trigger) {
+        is ProactiveTrigger.Hook -> Evidence(trigger.hook.quote, hookContext(trigger.hook))
+        is ProactiveTrigger.FollowUp -> Evidence(trigger.topic.text, "")
+        is ProactiveTrigger.HabitMiss -> Evidence(trigger.habit.name, "")
+        else -> Evidence("", "")
+    }
+
+    private suspend fun compose(
+        trigger: ProactiveTrigger,
+        relationship: Relationship,
+        current: AppSettings,
+        evidence: Evidence,
+    ): String {
         val config = current.relation
         val fallback = RelationshipPrompt.fallback(trigger, config)
         val chat = current.chat
         if (!chat.configured) return fallback
         return try {
             val client = llm.create(chat.toModelConfig(ModelRole.CHAT))
-            val prompt = RelationshipPrompt.opening(relationship, config, trigger, name = current.persona.nameOr(appName))
+            val prompt = if (trigger is ProactiveTrigger.Hook) {
+                HookPrompt.opening(
+                    hook = trigger.hook,
+                    context = evidence.context,
+                    address = relationship.address,
+                    name = current.persona.nameOr(appName),
+                    neutral = config.neutralTone,
+                    now = clock(),
+                )
+            } else {
+                RelationshipPrompt.opening(relationship, config, trigger, name = current.persona.nameOr(appName))
+            }
             val response = withTimeout(COMPOSE_TIMEOUT_MS) {
                 client.complete(
                     ChatRequest(
@@ -175,7 +265,8 @@ class ProactiveEngine(
                 }
                 follow.text
             }
-            said.trim().takeIf { ProactiveGuard.check(it) == null } ?: fallback
+            // 引号里是用户的原话，守卫对它网开一面：用户说自己昨天去过哪儿，不算她编。
+            said.trim().takeIf { ProactiveGuard.checkHookText(it, evidence.parts) == null } ?: fallback
         } catch (e: TimeoutCancellationException) {
             log("proactive: compose timed out")
             fallback

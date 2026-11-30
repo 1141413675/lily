@@ -51,6 +51,57 @@ class DreamConversationLogTest {
         assertTrue("\"t\": $now" in file.readText())
     }
 
+    @Test fun `a user line is found by the words the user actually said`() {
+        var now = 1_700_000_000_000L
+        val store = DreamStore(files.root, clock = { now })
+        val id = store.record("user", "下周搬家，记得问我进度")
+        now += 1_000
+        store.record("assistant", "好呀，搬完拍张照")
+        now += 1_000
+        store.record("user", "今天天气不错")
+
+        val found = store.findUserLine("下周搬家", now)
+        assertNotNull(found)
+        assertEquals(id, found.id)
+        assertEquals("下周搬家，记得问我进度", found.text)
+
+        // 用户没说过的话找不到——不能把一句没说过的话当成原话。
+        assertNull(store.findUserLine("我下周要结婚", now))
+    }
+
+    @Test fun `the latest user line anchors a note taken mid conversation`() {
+        var now = 1_700_000_000_000L
+        val store = DreamStore(files.root, clock = { now })
+        store.record("user", "第一句")
+        now += 1_000
+        val second = store.record("user", "第二句")
+
+        val latest = store.latestUserLine(now)
+        assertNotNull(latest)
+        assertEquals(second, latest.id)
+    }
+
+    @Test fun `the conversation around a line can be read back`() {
+        var now = 1_700_000_000_000L
+        val store = DreamStore(files.root, clock = { now })
+        repeat(5) { index ->
+            store.record("user", "很久以前的一句$index")
+            now += 1_000
+        }
+        val middle = store.record("user", "下周搬家")
+        now += 1_000
+        store.record("assistant", "搬完拍张照")
+        now += 1_000
+        store.record("user", "今天天气不错")
+
+        val context = store.contextText(middle!!)
+        assertTrue("下周搬家" in context)
+        assertTrue("搬完拍张照" in context)
+        // 只取前后几句，不会把整段聊天都塞进去。
+        assertFalse("很久以前的一句0" in context)
+    }
+
+
     @Test fun `every line gets a stable id and keeps its source`() {
         var now = 1_700_000_000_000L
         val store = DreamStore(files.root, clock = { now })

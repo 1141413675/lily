@@ -63,6 +63,10 @@ class LilyAgent(
     private val sendImage: (suspend (description: String, selfie: Boolean?) -> String)? = null,
     /** 发一条动态；null 表示这台设备发不了动态。 */
     private val postDynamic: (suspend (text: String) -> String)? = null,
+    /**
+     * 记下一件以后要回头问的事；null 表示这台设备没有登记簿（工具不会出现在清单里）。
+     */
+    private val noteFollowUp: (suspend (FollowUpNote) -> String)? = null,
     /** 查健康数据；null 表示这台设备没接健康数据，工具不会出现在清单里。 */
     private val healthQuery: (suspend (metric: String, date: String?) -> String)? = null,
     /** 查日程；null 表示没授权读日历。 */
@@ -142,6 +146,8 @@ class LilyAgent(
             mediaControl = mediaControl,
             playSong = playSong,
             searchSong = searchSong,
+            noteFollowUp = noteFollowUp,
+            currentUser = userMessage,
             phoneTask = { goal, skill -> runPhoneTask(goal, skill, listener, stop) },
         )
         try {
@@ -246,6 +252,8 @@ class LilyAgent(
             // 这两项是「她的身体」：设备给不了就不出现在清单里，她也就不会假装能做。
             AgentTools.SEND_IMAGE -> sendImage != null
             AgentTools.POST_DYNAMIC -> postDynamic != null
+            // 没有登记簿就不提这个工具，她也就不会假装能记住事。
+            AgentTools.NOTE_FOLLOWUP -> noteFollowUp != null
             // 没接健康数据就不出现在清单里，她也就不会假装读得到。
             AgentTools.HEALTH_QUERY -> healthQuery != null
             AgentTools.CALENDAR_QUERY -> calendarQuery != null

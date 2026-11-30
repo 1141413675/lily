@@ -157,6 +157,48 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
         }
     }
 
+    /**
+     * 钩子登记簿：她记着要回头问用户的事。
+     *
+     * **每个角色一份**（`<files>/agents/<id>/hooks.json`）：谁记的只有谁能兑现，
+     * 删掉一个角色，她记着的那件事也跟着一起没。
+     */
+    private val hookStores = java.util.concurrent.ConcurrentHashMap<String, dev.lily.app.relationship.HookStore>()
+
+    /** 这个角色的钩子登记簿；同一个 id 永远是同一个实例。 */
+    internal fun hookStoreFor(agentId: String): dev.lily.app.relationship.HookStore =
+        hookStores.computeIfAbsent(agentId) { id ->
+            dev.lily.app.relationship.HookStore(dev.lily.app.relationship.HookStore.fileFor(app.filesDir, id))
+        }
+
+    /**
+     * 名字 → 角色 id。
+     *
+     * 她把一件事交给别人时只能喊名字——她认识的人就那么几个。
+     */
+    internal fun resolveRoleId(name: String): String? {
+        val wanted = name.trim()
+        if (wanted.isEmpty()) return null
+        if (wanted == settings.current.persona.nickname.trim()) return AgentDirectory.PRIMARY_ID
+        return agentDirectory.agents.value
+            .firstOrNull { it.deletedAt == null && !it.blocked && it.persona.nickname.trim() == wanted }
+            ?.id
+    }
+
+    /**
+     * 这个角色记钩子用的登记员。
+     *
+     * 原话要拿她自己的对话日志核对——只有她能翻自己的记录。
+     */
+    private fun hookRegistrarFor(agentId: String, dream: DreamStore): dev.lily.app.relationship.HookRegistrar =
+        dev.lily.app.relationship.HookRegistrar(
+            agentId = agentId,
+            store = hookStoreFor(agentId),
+            dream = dream,
+            storeOf = { id -> hookStoreFor(id) },
+            resolveRole = { name -> resolveRoleId(name) },
+        )
+
     /** 手机上的日程：系统日历。 */
     val calendar by lazy { dev.lily.app.device.SystemCalendarSource(app) }
 
@@ -433,9 +475,25 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
     }
 
     val proactiveScheduler by lazy {
-        ProactiveScheduler(app) {
-            settings.current.relation.proactive || agentDirectory.agents.value.any { it.relation.proactive }
-        }
+        ProactiveScheduler(app, nextAt = {
+            val on = settings.current.relation.proactive || agentDirectory.agents.value.any { it.relation.proactive }
+            if (on) System.currentTimeMillis() + ProactiveScheduler.PROACTIVE_INTERVAL_MS else null
+        })
+    }
+
+    /**
+     * 钩子的看门狗：到点就响。
+     *
+     * 闹钟定在最近一条钩子到期的那一刻——答应过的事不能等到下一轮主动开口那么久。
+     * 没有挂着的钩子就不响：没待办的事不值得叫醒系统。
+     */
+    val hookScheduler by lazy {
+        ProactiveScheduler(
+            app,
+            nextAt = { nextHookDueAt() },
+            action = dev.lily.app.relationship.HookReceiver.ACTION_CHECK,
+            receiver = dev.lily.app.relationship.HookReceiver::class.java,
+        )
     }
 
     /** 主动开口：频率上限、免打扰、话术守卫都在这里；失败只写日志。 */
@@ -453,6 +511,9 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
             // 主动开口时她也能顺手发一张图或一条动态。
             sendImage = { description, selfie -> chatImages.generateAndPost(description, selfie) },
             postDynamic = { text -> postDynamic(text) },
+            // 她记着要回头问的事：到期了就兑现。
+            hooks = hookStoreFor(AgentDirectory.PRIMARY_ID),
+            hookContext = { hook -> dreamStore.contextText(hook.anchorLineId) },
         )
     }
 
@@ -475,6 +536,19 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
 
     /** 做梦（记忆整理）：文件在 `<files>/dream`，规则写进记忆的 `rules/` 下。 */
     val dreamStore by lazy { DreamStore(File(externalRoot, "dream")) }
+
+    /**
+     * 这个角色的对话日志。
+     *
+     * **每个角色一份**：她只翻得动自己那份对话记录——别人的记录她不该看。
+     * 默认角色在根目录，别的新角色各自一个文件夹。
+     */
+    private val dreamStores = java.util.concurrent.ConcurrentHashMap<String, DreamStore>()
+
+    internal fun dreamStoreFor(agentId: String): DreamStore = dreamStores.computeIfAbsent(agentId) { id ->
+        if (id == AgentDirectory.PRIMARY_ID) dreamStore
+        else DreamStore(File(externalRoot, "agents/$id/dream"), defaultConfig = DreamConfig(enabled = false))
+    }
 
     val rules by lazy { RuleStore(memory) }
 
@@ -585,6 +659,18 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
                 null
             },
             postDynamic = { text -> postDynamic(text) },
+            // 她记下一件以后要回头问的事：原话要拿她自己的对话日志核对。
+            // 不主动开口的角色就不给这个工具——答应了却不去问，比不答应更糟。
+            noteFollowUp = if (current.relation.proactive) {
+                { note ->
+                    val answer = hookRegistrarFor(agentId, dreamStoreFor(agentId)).note(note)
+                    // 记下了就得有闹钟去兑现它。
+                    if (answer.startsWith("记下了")) runCatching { hookScheduler.schedule() }
+                    answer
+                }
+            } else {
+                null
+            },
             // 健康数据：没接上就不给她这个工具，她也就不会假装读得到。
             healthQuery = { metric, date -> healthQueryText(metric, date) },
             // 每轮把今天的数据给她，她才能主动关心。
@@ -759,6 +845,9 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
         otherConversations.remove(id)
         // 她的示例池也跟着走：人没了，语气也不该留着。
         styleSampleStores.remove(id)
+        // 记着要问的那件事也不留：人没了，没人去问。
+        hookStores.remove(id)
+        dreamStores.remove(id)
         runCatching { File(app.filesDir, "agents/$id").deleteRecursively() }
         runCatching { File(externalRoot, "agents/$id").deleteRecursively() }
         runCatching { File(app.filesDir, "memory-vectors/$id.bin").delete() }
@@ -778,6 +867,8 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
         runCatching { File(externalRoot, "agents/${AgentDirectory.PRIMARY_ID}").deleteRecursively() }
         runCatching { File(app.filesDir, "memory-vectors/${AgentDirectory.PRIMARY_ID}.bin").delete() }
         styleSampleStores.remove(AgentDirectory.PRIMARY_ID)
+        hookStores.remove(AgentDirectory.PRIMARY_ID)
+        dreamStores.remove(AgentDirectory.PRIMARY_ID)
         runCatching { File(app.filesDir, "photos").deleteRecursively() }
         runCatching { File(app.filesDir, "images").deleteRecursively() }
         runCatching { File(app.filesDir, "calls").deleteRecursively() }
@@ -933,8 +1024,7 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
             if (isPrimary) this@AppGraph.relationship else RelationshipStore(memory, scope)
         }
         val dreamStore by lazy {
-            if (isPrimary) this@AppGraph.dreamStore
-            else DreamStore(File(external, "dream"), defaultConfig = DreamConfig(enabled = false))
+            dreamStoreFor(id)
         }
         private val dreamScheduler by lazy { DreamScheduler(app, id, dreamStore::config) }
         val dream by lazy {
@@ -967,8 +1057,12 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
                     null
                 },
                 postDynamic = { text -> postDynamic(text) },
+                // 她记着要回头问的事：到期了就兑现。
+                hooks = hookStoreFor(id),
+                hookContext = { hook -> dreamStore.contextText(hook.anchorLineId) },
             )
         }
+
         private val sentinel by lazy { newSentinel(session) }
         private var cached: Pair<AppSettings, Agent>? = null
 
@@ -1055,6 +1149,34 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
         }
     }
 
+    /**
+     * 看门狗的一趟：只问到期该问的事。
+     *
+     * 跟主动开口分开：她答应了要问，就不能等到下一轮主动开口那么久。
+     */
+    internal fun checkHooks() {
+        val primary = agentDirectory.primaryState()
+        if (primary.deletedAt == null && !primary.blocked) proactive.checkHooks()
+        agentDirectory.agents.value
+            .filter { it.deletedAt == null && !it.blocked }
+            .forEach { added -> conversation(added.id)?.proactive?.checkHooks() }
+    }
+
+    /** 最近一条钩子什么时候到期；没有挂着的钩子就是 null。 */
+    private fun nextHookDueAt(): Long? {
+        val now = System.currentTimeMillis()
+        val primary = agentDirectory.primaryState()
+        val mine = if (primary.deletedAt == null && !primary.blocked) {
+            hookStoreFor(AgentDirectory.PRIMARY_ID).pending().map { it.effectiveDueAt() }
+        } else {
+            emptyList()
+        }
+        val others = agentDirectory.agents.value
+            .filter { it.deletedAt == null && !it.blocked }
+            .flatMap { hookStoreFor(it.id).pending().map { hook -> hook.effectiveDueAt() } }
+        return (mine + others).minOrNull()?.coerceAtLeast(now)
+    }
+
     private fun runDueDreams() {
         dream.runIfDue()
         agentDirectory.agents.value
@@ -1062,11 +1184,12 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
             .forEach { added -> conversation(added.id)?.dream?.runIfDue() }
     }
 
-    /** 系统改时区 / 改时间后，按新的本地时间重排墙钟闹钟（23:30 做梦、主动检查）。 */
+    /** 系统改时区 / 改时间后，按新的本地时间重排墙钟闹钟（23:30 做梦、主动检查、钩子看门狗）。 */
     fun rearmSchedules() {
         runCatching { dream.schedule() }
         agentDirectory.agents.value.forEach { added -> runCatching { conversation(added.id)?.dream?.schedule() } }
         runCatching { proactiveScheduler.schedule() }
+        runCatching { hookScheduler.schedule() }
     }
 
     fun start() {

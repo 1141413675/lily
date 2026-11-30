@@ -19,6 +19,7 @@ object AgentTools {
     const val PHONE_TASK = "phone_task"
     const val SEND_IMAGE = "send_image"
     const val POST_DYNAMIC = "post_dynamic"
+    const val NOTE_FOLLOWUP = "note_followup"
     const val HEALTH_QUERY = "health_query"
     const val CALENDAR_QUERY = "calendar_query"
     const val MEDIA_CONTROL = "media_control"
@@ -123,6 +124,18 @@ object AgentTools {
             schema(
                 listOf("text"),
                 "text" to str("动态正文，一到两句中文，不超过 45 字；用第一人称，不写问候语"),
+            ),
+        ),
+        ToolSpec(
+            NOTE_FOLLOWUP,
+            "记下一件以后要回来问用户的事：用户说过一件还没聊完的事、你答应过之后要问的。" +
+                "记下来以后，你自己会找个时候把这事问回来。",
+            schema(
+                listOf("topic"),
+                "topic" to str("要问的那件事，一句话，20 字以内"),
+                "quote" to str("用户当时的原话，照抄别改写；没有把握就留空"),
+                "at" to str("可选，最早什么时候问：ISO-8601 本地时间，如 2026-12-01T09:00；不填就是下次有空时"),
+                "for" to str("可选，交给谁去问：写她的名字；不填就是你自己问"),
             ),
         ),
     )

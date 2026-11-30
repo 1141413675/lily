@@ -129,20 +129,47 @@ class DreamStore(
         else readLog(file).mapNotNull { it.entry }.mapNotNull { it.i.takeIf(String::isNotBlank) }.toMutableSet()
     }
 
-    /** 按 id 回读那一行；id 带着日期，直接去那天的文件里找。 */
+    /**
+     * 最近一条正文包含 [quote] 的用户原话。
+     *
+     * 那是「用户确实这么说过」的证据：找得到才敢把这句话当作原话记下来。
+     * 只翻最近几天——她记的事多半是刚聊完的，翻太远是白费力气。
+     */
     @Synchronized
-    fun findLine(id: String): LoggedLine? {
-        val date = id.substringBefore('#').takeIf { it.isNotBlank() } ?: return null
-        val file = File(logDir, "$date.jsonl")
-        if (!file.isFile) return null
-        return readLog(file).mapNotNull { it.entry }.firstOrNull { it.i == id }?.let { line ->
-            LoggedLine(line.i, line.t, line.r, line.x, sourceOf(line.s))
+    fun findUserLine(quote: String, before: Long = Long.MAX_VALUE): LoggedLine? {
+        val needle = quote.trim()
+        if (needle.isEmpty()) return null
+        var best: LoggedLine? = null
+        for (file in logFiles().take(RECENT_LOG_FILES)) {
+            for (record in readLog(file)) {
+                val entry = record.entry ?: continue
+                if (entry.r != "user" || entry.t > before) continue
+                if (!entry.x.contains(needle)) continue
+                val line = entry.toLogged()
+                if (best == null || line.at > best.at) best = line
+            }
         }
+        return best
     }
 
-    /** id 前后各若干行，按时间顺序；念回一段对话用。跨零点时把前一天也算进来。 */
+    /** 最近一条用户消息；记下「刚才说的那件事」时用它当锚。 */
     @Synchronized
-    fun contextAround(id: String, before: Int = 4, after: Int = 4): List<LoggedLine> {
+    fun latestUserLine(before: Long = Long.MAX_VALUE): LoggedLine? {
+        var best: LoggedLine? = null
+        for (file in logFiles().take(RECENT_LOG_FILES)) {
+            for (record in readLog(file)) {
+                val entry = record.entry ?: continue
+                if (entry.r != "user" || entry.t > before) continue
+                val line = entry.toLogged()
+                if (best == null || line.at > best.at) best = line
+            }
+        }
+        return best
+    }
+
+    /** 那一行前后几句对话；兑现钩子时照着它问。 */
+    @Synchronized
+    fun contextAround(id: String, before: Int = 3, after: Int = 3): List<LoggedLine> {
         val date = id.substringBefore('#').takeIf { it.isNotBlank() } ?: return emptyList()
         val day = runCatching { LocalDate.parse(date) }.getOrNull() ?: return emptyList()
         val previous = day.minusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)
@@ -151,12 +178,28 @@ class DreamStore(
             .sortedBy { it.t }
         val index = entries.indexOfFirst { it.i == id }
         if (index < 0) return emptyList()
-        return entries.subList(maxOf(0, index - before), minOf(entries.size, index + after + 1))
-            .map { LoggedLine(it.i, it.t, it.r, it.x, sourceOf(it.s)) }
+        return entries.subList(maxOf(0, index - before), minOf(entries.size, index + after + 1)).map { it.toLogged() }
     }
 
-    private fun sourceOf(name: String): MessageSource? =
-        if (name.isBlank()) null else MessageSource.entries.firstOrNull { it.name == name }
+    /** 那一行前后几句对话，读成一段可以直接读给她听的文字。 */
+    @Synchronized
+    fun contextText(id: String, before: Int = 3, after: Int = 3): String =
+        contextAround(id, before, after).joinToString("\n") { line ->
+            val who = if (line.role == "user") "用户" else "她"
+            "$who：${line.text}"
+        }
+
+    private fun LogLine.toLogged(): LoggedLine =
+        LoggedLine(i, t, r, x, if (s.isBlank()) null else MessageSource.entries.firstOrNull { it.name == s })
+
+    /** 按 id 回读那一行；id 带着日期，直接去那天的文件里找。 */
+    @Synchronized
+    fun findLine(id: String): LoggedLine? {
+        val date = id.substringBefore('#').takeIf { it.isNotBlank() } ?: return null
+        val file = File(logDir, "$date.jsonl")
+        if (!file.isFile) return null
+        return readLog(file).mapNotNull { it.entry }.firstOrNull { it.i == id }?.toLogged()
+    }
 
     /**
      * 撤回一条原话：从日志里删掉它，夜里做梦不再读到。
@@ -379,5 +422,8 @@ class DreamStore(
         private const val KEEP_DAYS = 30L
         /** 撤回时从新到旧翻几个文件；聊天记录只在内存里，翻太多天是白费力气。 */
         private const val FORGET_SCAN_DAYS = 3
+
+        /** 找用户原话时翻几个文件；她记的事多半是刚聊完的。 */
+        private const val RECENT_LOG_FILES = 3
     }
 }

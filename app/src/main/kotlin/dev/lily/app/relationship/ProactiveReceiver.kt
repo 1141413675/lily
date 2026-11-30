@@ -12,6 +12,8 @@ class ProactiveReceiver : BroadcastReceiver() {
         val graph = (context.applicationContext as LilyApp).graph
         graph.checkProactiveAgents()
         graph.proactiveScheduler.schedule()
+        // 钩子的闹钟也得留着：它跟主动开口是两只。
+        graph.hookScheduler.schedule()
     }
 
     companion object {

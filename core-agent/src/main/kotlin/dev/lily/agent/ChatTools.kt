@@ -24,6 +24,21 @@ import kotlinx.serialization.json.putJsonArray
 
 internal class ToolArgumentException(message: String) : Exception(message)
 
+/**
+ * 她记下一件事的请求。
+ *
+ * [currentUser] 是这一轮用户刚说的话——用来核对 [quote] 是不是用户真说过的
+ * （群聊里的话不留档，只能拿这一轮的话对）。
+ */
+data class FollowUpNote(
+    val topic: String,
+    val quote: String,
+    val currentUser: String,
+    val dueAt: Long?,
+    /** 交给谁去问（角色名）；空 = 她自己问。 */
+    val forRole: String?,
+)
+
 /** Runs the chat model's tool calls. Argument and runtime errors become `{"error": ...}` tool results. */
 internal class ChatTools(
     private val memory: MemoryStore,
@@ -47,6 +62,12 @@ internal class ChatTools(
     private val playSong: (suspend (query: String) -> String)? = null,
     /** 搜歌但不播；null 表示这台设备不能搜歌。 */
     private val searchSong: (suspend (query: String) -> String)? = null,
+    /**
+     * 记下一件以后要回头问的事；null 表示这台设备没有登记簿（工具不会出现在清单里）。
+     */
+    private val noteFollowUp: (suspend (FollowUpNote) -> String)? = null,
+    /** 这一轮用户刚说的话；核对原话时用。 */
+    private val currentUser: String = "",
 ) {
     /**
      * 这一轮里已经用过的「身体」能力。
@@ -56,6 +77,13 @@ internal class ChatTools(
      * 所以不影响下一轮。
      */
     private val usedCompanionTools = HashSet<String>()
+
+    /**
+     * 这一轮记下几件事了。
+     *
+     * 跟「身体」能力分开算：她可以发完图再记一件事，但别一口气记十条。
+     */
+    private var notedFollowUps = 0
 
     suspend fun execute(call: ToolCall, taskId: String, emit: (AgentEvent) -> Unit): String = try {
         val args = parseArgs(call.argumentsJson)
@@ -71,6 +99,8 @@ internal class ChatTools(
                 ?: error("这里发不出图片，请告诉用户你没法现在拍给他看")
             AgentTools.POST_DYNAMIC -> postDynamic?.let { dynamic(args, it) }
                 ?: error("这里发不了动态，请告诉用户你没法现在发一条")
+            AgentTools.NOTE_FOLLOWUP -> noteFollowUp?.let { followUp(args, currentUser, it) }
+                ?: error("这里记不住要问的事，请告诉用户你没法现在记下来")
             AgentTools.HEALTH_QUERY -> healthQuery?.let { health(args, it) }
                 ?: error("这里还读不到健康数据，请告诉用户先在设置里接上健康数据")
             AgentTools.CALENDAR_QUERY -> calendarQuery?.let { calendar(args, it) }
@@ -304,5 +334,40 @@ internal class ChatTools(
         val text = required(args, "text").trim()
         if (text.isEmpty()) throw ToolArgumentException("text 不能为空")
         return post(text)
+    }
+
+    /**
+     * 她记下一件以后要回头问的事。
+     *
+     * [quote] 是用户的原话——她得照抄，不能改写：兑现的时候要照着原话问回来。
+     * [currentUser] 是这一轮用户刚说的话，用来核对那句原话。
+     */
+    private suspend fun followUp(
+        args: JsonObject,
+        currentUser: String,
+        note: suspend (FollowUpNote) -> String,
+    ): String {
+        if (notedFollowUps >= MAX_FOLLOWUPS_PER_TURN) {
+            return "这一轮已经记过 $MAX_FOLLOWUPS_PER_TURN 件了，不用再记。"
+        }
+        notedFollowUps += 1
+        val topic = required(args, "topic").trim()
+        if (topic.isEmpty()) throw ToolArgumentException("topic 不能为空")
+        val quote = JsonText.string(args, "quote").orEmpty().trim()
+        val raw = JsonText.string(args, "at")?.trim()?.takeIf { it.isNotEmpty() }
+        val dueAt = raw?.let {
+            ReminderTimes.parseAtMillis(it)
+                ?: throw ToolArgumentException("at 不是合法的 ISO-8601 本地时间，应为 2026-12-01T09:00 这样的形式")
+        }
+        if (dueAt != null && dueAt <= clock()) {
+            throw ToolArgumentException("那个时间已经过去了，想让我什么时候问？")
+        }
+        val forRole = JsonText.string(args, "for")?.trim()?.takeIf { it.isNotEmpty() }
+        return note(FollowUpNote(topic, quote, currentUser, dueAt, forRole))
+    }
+
+    companion object {
+        /** 一轮里最多记几件；再多就是她在原地打转，不是真的有事要问。 */
+        const val MAX_FOLLOWUPS_PER_TURN = 3
     }
 }

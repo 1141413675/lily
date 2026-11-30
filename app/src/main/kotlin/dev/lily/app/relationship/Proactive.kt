@@ -25,6 +25,16 @@ sealed class ProactiveTrigger {
     data class Absence(val silentHours: Long) : ProactiveTrigger() {
         override val reason = "用户已经 $silentHours 小时没说话"
     }
+
+    /**
+     * 她自己记下的那件事：到时间要回来问。
+     *
+     * 跟未完成的话题不同——这条带着用户的原话和它前后那几句对话，
+     * 兑现时照着原话问，而不是凭印象重编一句。
+     */
+    data class Hook(val hook: HookDue) : ProactiveTrigger() {
+        override val reason = "之前记下要问的那件事"
+    }
 }
 
 /** 一次判断的完整结果：触发原因 + 每条规则的实际取值，便于真机上解释「为什么没发」。 */
@@ -53,6 +63,8 @@ data class ProactiveDiagnosis(
     /** 第一条拦下本次判断的规则；有触发原因时为 null。 */
     val blocker: String?,
     val trigger: String?,
+    /** 到期可以兑现的钩子数。 */
+    val hookCandidates: Int = 0,
 )
 
 data class ProactiveOutcome(val trigger: ProactiveTrigger?, val diagnosis: ProactiveDiagnosis)
@@ -69,7 +81,8 @@ object ProactiveDecision {
         config: RelationSettings,
         busy: Boolean,
         zone: ZoneId = ZoneId.systemDefault(),
-    ): ProactiveTrigger? = evaluate(now, relationship, config, busy, zone).trigger
+        hooks: List<HookDue> = emptyList(),
+    ): ProactiveTrigger? = evaluate(now, relationship, config, busy, zone, hooks).trigger
 
     /** 与 [decide] 同一套规则，但把每条规则的取值也带出来，供诊断文件记录。 */
     fun evaluate(
@@ -78,6 +91,9 @@ object ProactiveDecision {
         config: RelationSettings,
         busy: Boolean,
         zone: ZoneId = ZoneId.systemDefault(),
+        hooks: List<HookDue> = emptyList(),
+        /** 只看钩子：看门狗专用，不去抢别的主动开口。 */
+        hooksOnly: Boolean = false,
     ): ProactiveOutcome {
         val today = Dates.of(now, zone)
         val clock = Instant.ofEpochMilli(now).atZone(zone)
@@ -107,13 +123,18 @@ object ProactiveDecision {
         val topics = followUpCandidates(relationship, today)
         val habits = habitCandidates(relationship, config, today)
         val greeting = greetingReady
+        val dueHooks = hooks.filter { it.dueAt <= now }
         val absenceEligible = hoursSince != null && hoursSince >= config.absenceHours
 
         val trigger = if (blocker != null) {
             null
         } else {
             when {
-                greeting -> ProactiveTrigger.Greeting(relationship.pendingGreetingAt)
+                // 先问候：它写的是「昨晚」，拖过一夜就不对了。
+                !hooksOnly && greeting -> ProactiveTrigger.Greeting(relationship.pendingGreetingAt)
+                // 再兑现钩子：那是她答应过的事，还带着用户当时说的原话。
+                dueHooks.isNotEmpty() -> ProactiveTrigger.Hook(dueHooks.minByOrNull { it.dueAt }!!)
+                hooksOnly -> null
                 topics.isNotEmpty() -> ProactiveTrigger.FollowUp(topics.minByOrNull { Dates.parse(it.notedOn) ?: today }!!)
                 habits.isNotEmpty() -> {
                     val (days, habit) = habits.maxByOrNull { it.first }!!
@@ -148,6 +169,7 @@ object ProactiveDecision {
                 pendingGreetingReady = greeting,
                 openTopicCandidates = topics.size,
                 habitCandidates = habits.size,
+                hookCandidates = dueHooks.size,
                 blocker = blocker ?: if (trigger == null) "no-trigger" else null,
                 trigger = trigger?.reason,
             ),
@@ -221,7 +243,41 @@ object ProactiveGuard {
         return null
     }
 
+    /**
+     * 钩子兑现时的话另判一次：引号里可能是用户的原话。
+     *
+     * 用户自己说过「我昨天去」，她照着原话问回来不算编造；但引号里要是
+     * 冒出钩子里根本没有的话，那就是她在编。所以引号里的「不许编造共同经历」
+     * 那条，只有在它确实出自 [allowed] 里的原话时才放行。
+     */
+    fun checkHookText(text: String, allowed: List<String> = emptyList()): String? {
+        val value = text.trim()
+        if (value.length < MIN_LENGTH) return "too-short"
+        if (value.length > MAX_LENGTH) return "too-long"
+        val quoted = mutableListOf<String>()
+        val outside = value.replace(QUOTED) { match ->
+            quoted += match.value
+            ""
+        }
+        rules.firstOrNull { (_, regex) -> regex.containsMatchIn(outside) }?.let { return it.first }
+        for (span in quoted) {
+            val inner = span.trim('「', '」', '"', '\'', '“', '”', '‘', '’', '《', '》')
+            rules.firstOrNull { (name, regex) ->
+                if (name != "fabricated") {
+                    regex.containsMatchIn(span)
+                } else {
+                    // 引号里的「我昨天去」只有真是用户原话时才放行。
+                    regex.containsMatchIn(span) && allowed.none { it.contains(inner) || inner.contains(it) }
+                }
+            }?.let { return it.first }
+        }
+        return null
+    }
+
     internal fun ruleNames(): List<String> = rules.map { it.first }
+
+    /** 引号里的内容。 */
+    private val QUOTED = Regex("[「」\"'“”‘’][^「」\"'“”‘’]*[「」\"'“”‘’]|[《》][^《》]*[《》]")
 }
 
 /** Prompt text for the relationship section of the system prompt and for proactive openings. */
@@ -298,6 +354,7 @@ object RelationshipPrompt {
         is ProactiveTrigger.Greeting -> "昨晚的电话没接到，今天先来问候一声。今天想聊点什么？"
         is ProactiveTrigger.FollowUp -> "上次你说「${trigger.topic.text.take(40)}」，后来有进展吗？"
         is ProactiveTrigger.HabitMiss -> "已经 ${trigger.missedDays} 天没打卡「${trigger.habit.name}」了，今天补一点吗？"
+        is ProactiveTrigger.Hook -> HookPrompt.fallback(trigger.hook)
         is ProactiveTrigger.Absence -> if (config.neutralTone) {
             "今天还没收到你的消息，有空回一下。"
         } else {

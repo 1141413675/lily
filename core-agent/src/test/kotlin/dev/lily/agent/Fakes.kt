@@ -181,6 +181,8 @@ class Harness(
     val playSong: (suspend (query: String) -> String)? = null,
     /** 搜歌但不播。 */
     val searchSong: (suspend (query: String) -> String)? = null,
+    /** 记下一件以后要回头问的事；null 表示这台设备没有登记簿。 */
+    val noteFollowUp: (suspend (FollowUpNote) -> String)? = null,
 ) {
     private var ids = 0
     val safetyAudit = mutableListOf<dev.lily.api.SafetyBlock>()
@@ -205,6 +207,7 @@ class Harness(
         mediaControl = mediaControl,
         playSong = playSong,
         searchSong = searchSong,
+        noteFollowUp = noteFollowUp,
     )
     val events = Events()
     val stop = Stop()
@@ -221,6 +224,7 @@ fun builtInToolNames(
     health: Boolean = false,
     calendar: Boolean = false,
     media: Boolean = false,
+    followUp: Boolean = false,
 ): List<String> = AgentTools.specs
     .filter {
         when (it.name) {
@@ -230,6 +234,8 @@ fun builtInToolNames(
             AgentTools.HEALTH_QUERY -> health
             AgentTools.CALENDAR_QUERY -> calendar
             AgentTools.MEDIA_CONTROL -> media
+            // 没有登记簿就不出现，她也就不会假装能记住事。
+            AgentTools.NOTE_FOLLOWUP -> followUp
             else -> true
         }
     }

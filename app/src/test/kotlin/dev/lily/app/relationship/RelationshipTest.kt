@@ -105,6 +105,29 @@ class RelationshipTest {
     }
 
     @Test
+    fun `a hook may quote the words the user actually said`() {
+        // 用户说自己昨天去过哪儿——她照着原话问回来，不是她在编。
+        val quoted = "你上次说的「我昨天去买了菜」，后来怎么样了？"
+
+        // 原话有出处：放行。
+        assertNull(ProactiveGuard.checkHookText(quoted, listOf("我昨天去买了菜")))
+        // 引号外还是照旧：她自己说去过，就是编。
+        assertNotNull(ProactiveGuard.checkHookText("我昨天去买了菜，你还记得吗"))
+        // 引号里的话没出处：还是在编。
+        assertNotNull(ProactiveGuard.checkHookText(quoted, listOf("下周搬家")))
+    }
+
+    @Test
+    fun `quoting the user does not excuse the other guard rules`() {
+        // 引号里豁免的只是「不许编造共同经历」，别的规矩一条都不松。
+        val quoted = "你上次说的「别离开我好不好」，现在怎么样？"
+
+        assertNotNull(ProactiveGuard.checkHookText(quoted, listOf("别离开我好不好")))
+        assertNotNull(ProactiveGuard.checkHookText("要不要开通会员继续聊「续费」", listOf("续费")))
+        assertNotNull(ProactiveGuard.checkHookText("把「验证码」发我", listOf("验证码")))
+    }
+
+    @Test
     fun `quiet hours cross midnight`() {
         assertTrue(ProactiveDecision.inQuietHours(23 * 60, "22:30", "08:00"))
         assertTrue(ProactiveDecision.inQuietHours(7 * 60 + 59, "22:30", "08:00"))

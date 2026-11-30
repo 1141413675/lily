@@ -104,6 +104,11 @@
             android:name=".relationship.ProactiveReceiver"
             android:exported="false" />
 
+        <!-- 钩子的看门狗：到点的钩子有人去兑现。 -->
+        <receiver
+            android:name=".relationship.HookReceiver"
+            android:exported="false" />
+
         <!-- 系统改时区 / 改时间后重排 23:30 做梦与主动检查。 -->
         <receiver
             android:name=".TimeChangeReceiver"
