@@ -81,13 +81,47 @@ class HookStoreTest {
         val store = store()
         store.add(hook("h1"))
 
-        store.markAttempted("h1")
-        store.markAttempted("h1")
+        store.markAttempted("h1", 1_000)
+        store.markAttempted("h1", 1_000)
         assertEquals(1, store.pending().size)
 
-        store.markAttempted("h1")
+        store.markAttempted("h1", 1_000)
         assertTrue(store.pending().isEmpty())
         assertEquals(Hook.DROPPED, store.list().single().state)
+    }
+
+    @Test
+    fun `a failed try waits before the next one`() {
+        val store = store()
+        store.add(hook("h1", dueAt = 1_000))
+
+        // 问不出来不是「立刻再问一次」：那样闹钟会一直响。
+        store.markAttempted("h1", 1_000)
+
+        assertTrue(store.due(1_000).isEmpty())
+        assertEquals(listOf("h1"), store.due(1_000 + HookStore.RETRY_DELAY_MS).map { it.id })
+    }
+
+    @Test
+    fun `deferring a hook pushes its next try further out`() {
+        val store = store()
+        store.add(hook("h1", dueAt = 1_000))
+
+        store.defer("h1", 50_000)
+
+        assertTrue(store.due(1_000).isEmpty())
+        assertEquals(listOf("h1"), store.due(50_000).map { it.id })
+    }
+
+    @Test
+    fun `deferring never moves a hook earlier`() {
+        val store = store()
+        store.add(hook("h1", dueAt = 90_000))
+
+        // 往回挪是不行的：那样又变成「马上」。
+        store.defer("h1", 1_000)
+
+        assertEquals(listOf("h1"), store.due(90_000).map { it.id })
     }
 
     @Test

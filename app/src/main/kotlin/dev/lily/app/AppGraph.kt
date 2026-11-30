@@ -992,7 +992,11 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
             } else {
                 agentDirectory.updateRelation(id, relation)
             }
-            if (saved) proactiveScheduler.schedule()
+            if (saved) {
+                proactiveScheduler.schedule()
+                // 开关一开，答应过的事也该有人去问。
+                runCatching { hookScheduler.schedule() }
+            }
             return saved
         }
 
@@ -1153,28 +1157,63 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
      * 看门狗的一趟：只问到期该问的事。
      *
      * 跟主动开口分开：她答应了要问，就不能等到下一轮主动开口那么久。
+     *
+     * 闹钟在这趟做完之后才重排：这一趟可能把钩子问掉了，也可能把它挪到了
+     * 更晚——重排时看到的是「问完之后的账」，不是「正要问的账」。
      */
     internal fun checkHooks() {
         val primary = agentDirectory.primaryState()
-        if (primary.deletedAt == null && !primary.blocked) proactive.checkHooks()
+        val engines = mutableListOf<dev.lily.app.relationship.ProactiveEngine>()
+        if (primary.deletedAt == null && !primary.blocked) engines += proactive
         agentDirectory.agents.value
             .filter { it.deletedAt == null && !it.blocked }
-            .forEach { added -> conversation(added.id)?.proactive?.checkHooks() }
+            .forEach { added -> conversation(added.id)?.proactive?.let { engines += it } }
+        if (engines.isEmpty()) {
+            runCatching { hookScheduler.schedule() }
+            return
+        }
+        // 每个角色做完各自的那一趟就重排一次闹钟：重排时读到的是「问完之后的账」。
+        // schedule() 本身是幂等的（先取消再定），多个角色都排也不打架。
+        engines.forEach { engine ->
+            engine.checkHooks { runCatching { hookScheduler.schedule() } }
+        }
     }
 
-    /** 最近一条钩子什么时候到期；没有挂着的钩子就是 null。 */
+    /**
+     * 最近一条钩子什么时候到期；没有挂着的钩子就是 null。
+     *
+     * 到期的时间可能已经过去了（刚打开 App、或上一趟没问成）。这时不能定在「现在」：
+     * 闹钟会立刻响、立刻又定在「现在」，一直空转。所以过期的一律按
+     * [HookStore.RETRY_DELAY_MS] 之后算——想马上试的那一次由 [rearmSchedules] 直接叫，
+     * 不靠闹钟。
+     *
+     * 主动开关关着的角色不算：她不开口，答应了的事也先不问。
+     */
     private fun nextHookDueAt(): Long? {
         val now = System.currentTimeMillis()
         val primary = agentDirectory.primaryState()
-        val mine = if (primary.deletedAt == null && !primary.blocked) {
+        val mine = if (primary.deletedAt == null && !primary.blocked && settings.current.relation.proactive) {
             hookStoreFor(AgentDirectory.PRIMARY_ID).pending().map { it.effectiveDueAt() }
         } else {
             emptyList()
         }
         val others = agentDirectory.agents.value
-            .filter { it.deletedAt == null && !it.blocked }
+            .filter { it.deletedAt == null && !it.blocked && it.relation.proactive }
             .flatMap { hookStoreFor(it.id).pending().map { hook -> hook.effectiveDueAt() } }
-        return (mine + others).minOrNull()?.coerceAtLeast(now)
+        val earliest = (mine + others).minOrNull() ?: return null
+        return if (earliest > now) earliest else now + dev.lily.app.relationship.HookStore.RETRY_DELAY_MS
+    }
+
+    /** 有没有已经到期、还没问的钩子。 */
+    private fun hasOverdueHook(): Boolean {
+        val now = System.currentTimeMillis()
+        val primary = agentDirectory.primaryState()
+        val mine = primary.deletedAt == null && !primary.blocked &&
+            hookStoreFor(AgentDirectory.PRIMARY_ID).due(now).isNotEmpty()
+        val others = agentDirectory.agents.value
+            .filter { it.deletedAt == null && !it.blocked }
+            .any { hookStoreFor(it.id).due(now).isNotEmpty() }
+        return mine || others
     }
 
     private fun runDueDreams() {
@@ -1190,6 +1229,9 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
         agentDirectory.agents.value.forEach { added -> runCatching { conversation(added.id)?.dream?.schedule() } }
         runCatching { proactiveScheduler.schedule() }
         runCatching { hookScheduler.schedule() }
+        // 打开 App 时已经有到期没问的钩子（上回被杀在半路、或刚过点）：现在就试一次。
+        // 闹钟那边对过期的一律推后，不然会空转；这第一下得由这里直接叫。
+        if (hasOverdueHook()) checkHooks()
     }
 
     fun start() {

@@ -69,8 +69,11 @@ class ProactiveEngine(
      * 看门狗的一趟：只兑现到期的钩子。
      *
      * 不顺带发别的主动开口——它半小时一趟，要是顺带发，消息就密了。
+     *
+     * [onDone] 在这一趟做完时调用：闹钟要在这之后才重排，
+     * 这样重排时看到的才是「真正问出去没有」，而不是「正要问」。
      */
-    fun checkHooks() {
+    fun checkHooks(onDone: () -> Unit = {}) {
         if (!running.compareAndSet(false, true)) return
         scope.launch {
             try {
@@ -81,6 +84,7 @@ class ProactiveEngine(
                 log("hook: skipped (${e.javaClass.simpleName})")
             } finally {
                 running.set(false)
+                onDone()
             }
         }
     }
@@ -106,6 +110,9 @@ class ProactiveEngine(
         val diagnosis = outcome.diagnosis
         val trigger = outcome.trigger ?: run {
             record(diagnosis, "no-send:${diagnosis.blocker ?: "no-trigger"}")
+            // 到期了却发不出去（免打扰、每天上限、太密了）：别让闹钟一直响。
+            // 把它挪到下一个真能说出口的时刻，否则闹钟会在「现在」和「现在」之间空转。
+            deferDueHooks(dueHooks, relationship, config, now)
             return
         }
         // 她能引用的证据：这条主动开口里出现的用户原话。
@@ -115,12 +122,13 @@ class ProactiveEngine(
         rejected?.let { rule ->
             record(diagnosis, "rejected:$rule", text)
             // 问不出来就记一次：同一件事追着不放会让人烦。
-            (trigger as? ProactiveTrigger.Hook)?.let { hooks?.markAttempted(it.hook.id) }
+            (trigger as? ProactiveTrigger.Hook)?.let { hooks?.markAttempted(it.hook.id, now) }
             return
         }
         // A task may have started while the model was composing; do not cut into it.
         if (session.busy.value) {
             record(diagnosis, "aborted:busy", text)
+            deferDueHooks(dueHooks, relationship, config, now)
             return
         }
         if (!settings().relation.proactive) {
@@ -146,6 +154,26 @@ class ProactiveEngine(
         val notified = !uiVisible.value
         if (notified) notify(text)
         record(diagnosis, if (notified) "sent+notified" else "sent", text)
+    }
+
+    /**
+     * 到期了却没问出去：把它们挪到下一个真能说出口的时刻。
+     *
+     * 不挪的话闹钟会一直定在「现在」：响一次、问不出去、再定在「现在」——
+     * 一晚上能响几百次，既费电又吵。这一挪，下次闹钟就定在真能问的时候。
+     */
+    private fun deferDueHooks(
+        dueHooks: List<HookDue>,
+        relationship: Relationship,
+        config: RelationSettings,
+        now: Long,
+    ) {
+        val registry = hooks ?: return
+        if (dueHooks.isEmpty()) return
+        val next = ProactiveDecision.nextAllowedAt(now, relationship, config) ?: return
+        // 挪过去也不能比现在更早——那还是「马上」，还是空转。
+        val at = maxOf(next, now + HookStore.RETRY_DELAY_MS)
+        dueHooks.forEach { registry.defer(it.id, at) }
     }
 
     /** 一行固定前缀的日志 + 同内容落盘；两条通道都失败也不影响主动开口本身。 */

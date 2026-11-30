@@ -132,13 +132,25 @@ class HookStore(private val file: File) {
     /** 作废：用户不要她问了。 */
     fun drop(id: String): Boolean = update(id) { it.copy(state = Hook.DROPPED, dueAt = 0) }
 
+    /**
+     * 这一趟没问出去：过一会儿再来。
+     *
+     * 不记这个时刻的话，闹钟会一直定在「现在」：响一次、问不出去、
+     * 再定在「现在」——一晚上能响几百次。所以要明确写下「下次再来是什么时候」。
+     *
+     * 这不是「问不出来」（那个会消耗尝试次数），只是「现在不方便问」。
+     */
+    fun defer(id: String, until: Long): Boolean = update(id) { hook ->
+        hook.copy(dueAt = maxOf(hook.dueAt, until))
+    }
+
     /** 提过一次但没提出来：记一次，超过次数就不再提了。 */
-    fun markAttempted(id: String): Boolean = update(id) { hook ->
+    fun markAttempted(id: String, now: Long): Boolean = update(id) { hook ->
         val attempts = hook.attempts + 1
         hook.copy(
             attempts = attempts,
             state = if (attempts >= MAX_ATTEMPTS) Hook.DROPPED else hook.state,
-            dueAt = if (attempts >= MAX_ATTEMPTS) 0 else hook.dueAt,
+            dueAt = if (attempts >= MAX_ATTEMPTS) 0 else now + RETRY_DELAY_MS,
         )
     }
 
@@ -209,6 +221,13 @@ class HookStore(private val file: File) {
 
         /** 提不出来几次就不再提了：同一件事追着不放会让人烦。 */
         const val MAX_ATTEMPTS = 3
+
+        /**
+         * 提不出来之后过多久再试。
+         *
+         * 立刻再试只会再失败一次，还把闹钟搅成一个不停响的循环。
+         */
+        const val RETRY_DELAY_MS = 30 * 60 * 1000L
 
         /** 钩子留多久；跟对话原文的保留期一样长。 */
         const val KEEP_DAYS = 30L

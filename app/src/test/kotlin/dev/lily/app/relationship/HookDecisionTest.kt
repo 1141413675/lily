@@ -131,4 +131,73 @@ class HookDecisionTest {
         assertTrue("下周搬家" in text)
         assertTrue("后来怎么样了" in text)
     }
+
+    /**
+     * 闹钟不能定在「现在」。
+     *
+     * 到期的钩子被免打扰、每日上限、最小间隔挡住时，闹钟要是还定在「现在」，
+     * 它就会一直响、一直问不出去——一晚上几百次。
+     */
+    @Test
+    fun `a blocked hook waits for the moment it can actually be asked`() {
+        val now = at(hour = 23)
+        val config = RelationSettings(quietStart = "22:30", quietEnd = "08:00")
+
+        // 夜里：等免打扰结束。
+        val afterQuiet = ProactiveDecision.nextAllowedAt(
+            now,
+            relationship(lastContact = now - 30 * 3_600_000L),
+            config,
+            zone,
+        )
+        assertNotNull(afterQuiet)
+        assertTrue(afterQuiet!! > now, "要等到早上，不是现在")
+
+        // 白天但今天已经开过口：等第二天。
+        val noon = at()
+        val afterCap = ProactiveDecision.nextAllowedAt(
+            noon,
+            relationship(lastContact = noon - 30 * 3_600_000L, proactiveCount = 1),
+            RelationSettings(),
+            zone,
+        )
+        assertNotNull(afterCap)
+        assertTrue(afterCap!! > noon, "要等到明天，不是现在")
+
+        // 刚开过口：等间隔走完。
+        val afterGap = ProactiveDecision.nextAllowedAt(
+            noon,
+            relationship(lastContact = noon - 30 * 3_600_000L, lastProactiveAt = noon - 3_600_000L),
+            RelationSettings(),
+            zone,
+        )
+        assertNotNull(afterGap)
+        assertTrue(afterGap!! > noon, "要等间隔走完，不是现在")
+    }
+
+    @Test
+    fun `an open hook can be asked right away`() {
+        val now = at()
+        val at2 = ProactiveDecision.nextAllowedAt(
+            now,
+            relationship(lastContact = now - 30 * 3_600_000L),
+            RelationSettings(),
+            zone,
+        )
+
+        assertEquals(now, at2)
+    }
+
+    @Test
+    fun `a closed switch means no asking at all`() {
+        val now = at()
+        val at2 = ProactiveDecision.nextAllowedAt(
+            now,
+            relationship(),
+            RelationSettings(proactive = false),
+            zone,
+        )
+
+        assertNull(at2)
+    }
 }

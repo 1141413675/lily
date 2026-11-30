@@ -3,6 +3,7 @@ package dev.lily.app.relationship
 import dev.lily.app.settings.RelationSettings
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
 
 /** Why the agent may speak first this time. */
@@ -174,6 +175,66 @@ object ProactiveDecision {
                 trigger = trigger?.reason,
             ),
         )
+    }
+
+    /**
+     * 下一条主动开口最早能说出口的时刻；null = 永远说不出口（主动开口关了）。
+     *
+     * 钩子到期了、现在却发不出去时（免打扰、每天上限、最小间隔），要等这一刻再问。
+     * 不等的话闹钟会一直醒、一直问不出去：既费电，又像在盯着用户。
+     */
+    fun nextAllowedAt(
+        now: Long,
+        relationship: Relationship,
+        config: RelationSettings,
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): Long? {
+        if (!config.proactive) return null
+        var at = now
+        // 几道限制会互相叠加：过了免打扰可能又撞上每天上限，所以要一直往后推。
+        repeat(4) {
+            val next = pushPastBlockers(at, relationship, config, zone)
+            if (next <= at) return at
+            at = next
+        }
+        return at
+    }
+
+    private fun pushPastBlockers(
+        at: Long,
+        relationship: Relationship,
+        config: RelationSettings,
+        zone: ZoneId,
+    ): Long {
+        val clock = Instant.ofEpochMilli(at).atZone(zone)
+        val minutes = clock.hour * 60 + clock.minute
+        var next = at
+        // 免打扰：等它结束。
+        if (inQuietHours(minutes, config.quietStart, config.quietEnd)) {
+            next = maxOf(next, quietEndAt(clock, config, zone))
+        }
+        // 每天上限：本地时间过了零点才重置。
+        val today = Dates.of(at, zone)
+        if (relationship.proactiveDate == today.toString() && relationship.proactiveCount >= config.maxPerDay) {
+            next = maxOf(next, today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli())
+        }
+        // 最小间隔：等够时间。
+        val gap = config.minGapHours * 3_600_000L
+        if (relationship.lastProactiveAt > 0 && at - relationship.lastProactiveAt < gap) {
+            next = maxOf(next, relationship.lastProactiveAt + gap)
+        }
+        return next
+    }
+
+    /** 免打扰什么时候结束。 */
+    private fun quietEndAt(clock: ZonedDateTime, config: RelationSettings, zone: ZoneId): Long {
+        val from = parseMinutes(config.quietStart) ?: return clock.toInstant().toEpochMilli()
+        val to = parseMinutes(config.quietEnd) ?: return clock.toInstant().toEpochMilli()
+        val minutes = clock.hour * 60 + clock.minute
+        val midnight = clock.toLocalDate().atStartOfDay(zone)
+        // 免打扰跨零点（22:30-08:00）时：夜里这一段要到第二天早上才结束。
+        val day = if (from > to && minutes >= from) midnight.plusDays(1) else midnight
+        return day.plusMinutes(to.toLong()).toInstant().toEpochMilli()
     }
 
     /** `HH:mm` window; `start > end` means it crosses midnight. */

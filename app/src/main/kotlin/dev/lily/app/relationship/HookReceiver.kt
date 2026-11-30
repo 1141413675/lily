@@ -15,8 +15,9 @@ class HookReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_CHECK) return
         val graph = (context.applicationContext as LilyApp).graph
+        // 闹钟由 checkHooks 在这一趟做完之后重排：这一趟可能把钩子问掉了，
+        // 也可能把它挪到了更晚——重排时看到的必须是「问完之后的账」。
         graph.checkHooks()
-        graph.hookScheduler.schedule()
     }
 
     companion object {
