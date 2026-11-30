@@ -111,20 +111,25 @@ object ProactiveDecision {
         val gapBlocked = relationship.lastProactiveAt > 0 && now - relationship.lastProactiveAt < gap
         val hoursSince = if (relationship.lastContactAt > 0) (now - relationship.lastContactAt) / 3_600_000L else null
         val greetingReady = relationship.pendingGreetingAt > 0 && now >= relationship.pendingGreetingAt
+        val dueHooks = hooks.filter { it.dueAt <= now }
+
+        // 她答应过要问的事，不受「每天几条」「隔多久」约束：那是承诺，不是闲聊。
+        // 免打扰和「正忙着」照样管——夜里不吵人，忙时不插嘴。
+        // 问候排在她前面：问候要走平常那条路，所以那一轮不豁免。
+        val promise = dueHooks.isNotEmpty() && (hooksOnly || !greetingReady)
 
         val blocker = when {
             !config.proactive -> "proactive-off"
             busy -> "busy"
             quiet -> "quiet-hours"
-            dailyCapReached -> "daily-cap"
-            gapBlocked -> "min-gap"
+            dailyCapReached && !promise -> "daily-cap"
+            gapBlocked && !promise -> "min-gap"
             else -> null
         }
 
         val topics = followUpCandidates(relationship, today)
         val habits = habitCandidates(relationship, config, today)
         val greeting = greetingReady
-        val dueHooks = hooks.filter { it.dueAt <= now }
         val absenceEligible = hoursSince != null && hoursSince >= config.absenceHours
 
         val trigger = if (blocker != null) {
@@ -182,18 +187,21 @@ object ProactiveDecision {
      *
      * 钩子到期了、现在却发不出去时（免打扰、每天上限、最小间隔），要等这一刻再问。
      * 不等的话闹钟会一直醒、一直问不出去：既费电，又像在盯着用户。
+     *
+     * [promise] 是她答应过要问的事：不受每日上限和最小间隔约束，只等免打扰。
      */
     fun nextAllowedAt(
         now: Long,
         relationship: Relationship,
         config: RelationSettings,
         zone: ZoneId = ZoneId.systemDefault(),
+        promise: Boolean = false,
     ): Long? {
         if (!config.proactive) return null
         var at = now
         // 几道限制会互相叠加：过了免打扰可能又撞上每天上限，所以要一直往后推。
         repeat(4) {
-            val next = pushPastBlockers(at, relationship, config, zone)
+            val next = pushPastBlockers(at, relationship, config, zone, promise)
             if (next <= at) return at
             at = next
         }
@@ -205,6 +213,7 @@ object ProactiveDecision {
         relationship: Relationship,
         config: RelationSettings,
         zone: ZoneId,
+        promise: Boolean,
     ): Long {
         val clock = Instant.ofEpochMilli(at).atZone(zone)
         val minutes = clock.hour * 60 + clock.minute
@@ -213,6 +222,7 @@ object ProactiveDecision {
         if (inQuietHours(minutes, config.quietStart, config.quietEnd)) {
             next = maxOf(next, quietEndAt(clock, config, zone))
         }
+        if (promise) return next
         // 每天上限：本地时间过了零点才重置。
         val today = Dates.of(at, zone)
         if (relationship.proactiveDate == today.toString() && relationship.proactiveCount >= config.maxPerDay) {

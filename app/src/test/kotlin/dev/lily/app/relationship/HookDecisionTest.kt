@@ -79,7 +79,7 @@ class HookDecisionTest {
     }
 
     @Test
-    fun `quiet hours and the daily cap still stop a hook`() {
+    fun `quiet hours still stop a hook`() {
         val now = at(hour = 23)
         val quiet = ProactiveDecision.evaluate(
             now,
@@ -91,18 +91,38 @@ class HookDecisionTest {
         )
         assertNull(quiet.trigger)
         assertEquals("quiet-hours", quiet.diagnosis.blocker)
+    }
 
+    /**
+     * 答应过的事不受「每天几条」「隔多久」约束：那是承诺，不是闲聊。
+     * 但问候排在她前面，那一轮走平常的路，该挡还是挡。
+     */
+    @Test
+    fun `a promise is not stopped by the daily cap or the minimum gap`() {
         val noon = at()
         val capped = ProactiveDecision.evaluate(
             noon,
-            relationship(lastContact = noon - 30 * 3_600_000L, proactiveCount = 1),
+            relationship(lastContact = noon - 30 * 3_600_000L, proactiveCount = 1, lastProactiveAt = noon - 600_000L),
+            RelationSettings(),
+            busy = false,
+            zone = zone,
+            hooks = listOf(hook(dueAt = noon - 1_000)),
+            hooksOnly = true,
+        )
+        assertTrue(capped.trigger is ProactiveTrigger.Hook)
+
+        // 问候待发时不豁免：问候本身受上限管，钩子下一趟再来。
+        val greeting = ProactiveDecision.evaluate(
+            noon,
+            relationship(lastContact = noon - 30 * 3_600_000L, proactiveCount = 1, lastProactiveAt = noon - 600_000L)
+                .copy(pendingGreetingAt = noon - 1_000),
             RelationSettings(),
             busy = false,
             zone = zone,
             hooks = listOf(hook(dueAt = noon - 1_000)),
         )
-        assertNull(capped.trigger)
-        assertEquals("daily-cap", capped.diagnosis.blocker)
+        assertNull(greeting.trigger)
+        assertEquals("daily-cap", greeting.diagnosis.blocker)
     }
 
     @Test
@@ -186,6 +206,24 @@ class HookDecisionTest {
         )
 
         assertEquals(now, at2)
+    }
+
+    @Test
+    fun `a promise only waits for quiet hours`() {
+        val noon = at()
+        val capped = relationship(lastContact = noon - 30 * 3_600_000L, proactiveCount = 1, lastProactiveAt = noon - 600_000L)
+
+        // 上限和间隔都不挡它：现在就能问。
+        assertEquals(noon, ProactiveDecision.nextAllowedAt(noon, capped, RelationSettings(), zone, promise = true))
+
+        // 但夜里还是不问：等到早上。
+        val night = at(hour = 23)
+        val morning = LocalDateTime.of(today.plusDays(1), java.time.LocalTime.of(8, 0))
+            .toInstant(ZoneOffset.UTC).toEpochMilli()
+        assertEquals(
+            morning,
+            ProactiveDecision.nextAllowedAt(night, capped, RelationSettings(), zone, promise = true),
+        )
     }
 
     @Test

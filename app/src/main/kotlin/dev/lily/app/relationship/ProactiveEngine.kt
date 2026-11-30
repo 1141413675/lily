@@ -170,7 +170,7 @@ class ProactiveEngine(
     ) {
         val registry = hooks ?: return
         if (dueHooks.isEmpty()) return
-        val next = ProactiveDecision.nextAllowedAt(now, relationship, config) ?: return
+        val next = ProactiveDecision.nextAllowedAt(now, relationship, config, promise = true) ?: return
         // 挪过去也不能比现在更早——那还是「马上」，还是空转。
         val at = maxOf(next, now + HookStore.RETRY_DELAY_MS)
         dueHooks.forEach { registry.defer(it.id, at) }
