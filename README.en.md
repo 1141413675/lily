@@ -1,34 +1,95 @@
-# Lily
+<p align="center">
+  <img src="docs/images/hero.png" alt="Lily" width="100%">
+</p>
 
-[中文](README.md)
+<h3 align="center">A local-first AI companion app for Android</h3>
 
-Lily is an open-source AI companion for Android. Set up a character, chat by text or voice,
-share private feed posts, and revisit your memories together.
+<p align="center">
+  <a href="https://github.com/1141413675/lily/actions"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/1141413675/lily/ci.yml?style=flat-square"></a>
+  <img alt="Android 11+" src="https://img.shields.io/badge/Android-11%2B-83608C?style=flat-square">
+  <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-2.1-83608C?style=flat-square">
+  <img alt="Jetpack Compose" src="https://img.shields.io/badge/Jetpack%20Compose-Material%203-83608C?style=flat-square">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-83608C?style=flat-square"></a>
+</p>
 
-> AI companionship is like a lily: beautiful, fragrant, and poisonous to cats. Too controllable
-> is frightening; too charming is just as dangerous. Lily wants to be the flower that keeps its
-> own label attached.
+<p align="center">
+  中文 · <a href="README.md">README</a>　|　Chat · Voice calls · Multi-character · Group chat · Feed · Memory
+</p>
 
-Lily also inherits optional assistant features. When enabled, it can help with phone actions
-through Android accessibility or connect to external services. Developers can extend these
-features with skill folders containing `SKILL.md` and an optional `flow.yaml`.
+---
 
-- The Android app requires Android 11 (API 30) or newer.
-- iOS cannot run it on the phone alone (one app may not operate other apps). You can try it from a Mac
-  that drives the iPhone through WebDriverAgent; see [docs/ios.md](docs/ios.md) (Chinese).
-- MCP servers (Amap, Tencent Maps, DiDi, 12306 ...) can serve lookups and bookings without operating
-  the phone; see [docs/mcp.md](docs/mcp.md) (Chinese).
-- A web version (add to the iPhone home screen) offers chat and one-tap MCP services without an app;
-  see [docs/web.md](docs/web.md) (Chinese).
-- Models: any OpenAI-compatible endpoint (Volcano Ark, Bailian, OpenRouter, vLLM, Ollama ...). You
-  configure a chat model and a screen ("operator") model that accepts images.
+Lily is an open-source AI companion for Android. Keep a few characters, talk with them by text or
+voice, watch them post to a private feed, and let them remember what you said and how long you have
+been together.
 
-## Safety
+> AI companionship is like a lily: beautiful, fragrant, and poisonous to cats. Too controllable is
+> frightening; too charming is just as dangerous. Lily wants to be the flower that keeps its own
+> label attached.
 
-Every action passes the Sentinel policy before it reaches the phone, outside the model's control:
-typing into password fields and acting on secure (FLAG_SECURE) screens are denied; taps on things
-like 支付 / 发送 / 删除 / 确认呼叫 need your approval; a skill may only operate the apps it lists.
-Skills can add confirmation words but never remove the built-in ones. Every decision is audited.
+Characters, messages, memories and call records stay on your phone. No account, no cloud sync, no
+analytics SDK.
+
+## Screens
+
+| Character home | Chat settings |
+| --- | --- |
+| ![Character home](docs/images/role-profile.png) | ![Chat settings](docs/images/chat-settings.png) |
+
+| Theme · light | Theme · dark |
+| --- | --- |
+| ![Light theme](docs/images/theme-light.png) | ![Dark theme](docs/images/theme-dark.png) |
+
+## What it does
+
+- **Chat and voice calls** — text, voice notes, images, stickers, forwards, song cards; every message
+  type has a long-press menu. Speech is synthesised sentence by sentence and streamed. Calls are
+  turn-based: stop talking for about a second and the recording ends; recognised, thinking and
+  speaking states each look different. Speaker / earpiece switching, echo cancellation, and a
+  status-bar call bubble so a call survives going to the background.
+- **Many characters, group chats** — each character has its own profile, persona, voice, chat,
+  memory and call history; several agents live in one app. Group chats are one room per file with
+  per-room unread counts.
+- **Feed and image generation** — characters post on their own, with generated images cropped to a
+  fixed ratio. Like, comment, reply and forward.
+- **Memory and relationship** — memories are Basic Memory Markdown notes with optional local vector
+  search and a Chinese keyword fallback; a relationship page tracks days together and how you get
+  along. Overnight "dreams" tidy up the day. Deleted characters and chats go to a trash bin.
+- **Vendor capability packs** — pick one provider and chat, vision, web search, link reading, voice
+  and image generation all switch together; or configure each one separately (Volcano Ark, OpenAI,
+  Anthropic, Gemini, DeepSeek, Moonshot, Zhipu, SiliconFlow, OpenRouter, Ollama / LM Studio ...).
+  Keys are encrypted locally with AndroidX Security Crypto.
+- **Optional phone actions (inherited from upstream)** — with the accessibility service enabled, a
+  character can follow skills (`SKILL.md` / `flow.yaml`) to operate the phone. Every step passes the
+  Sentinel policy layer: password fields and secure screens are denied; payments, sending and
+  deleting ask you first. MCP servers can be attached as well.
+
+## Stack
+
+Kotlin 2.1 · Jetpack Compose + Material 3 with a custom token set · Coroutines / Flow ·
+OkHttp + kotlinx.serialization · JUnit / Robolectric / Paparazzi · Android 11 (API 30) and up.
+
+## Modules
+
+```
+lily/
+├── app/            # UI and feature wiring: chat, calls, feed, memory, settings
+├── core-api/       # contracts and data types, the only thing every module depends on
+├── core-agent/     # orchestration: chat, prompts, tools, operator loop, approvals
+├── core-llm/       # OpenAI / Anthropic compatible model clients
+├── core-memory/    # Basic Memory Markdown notes + retrieval
+├── core-skills/    # skill loading and validation
+├── core-sentinel/  # allow / ask / deny policy with an audit trail
+├── core-mcp/       # MCP client
+├── core-device/, core-health/  # device abstractions, health data and step counting
+├── hands/          # Android accessibility layer
+├── web-server/     # web version server
+├── ios-hands/, ios-runner/     # iOS device interface and Mac runner
+├── cli/, skills/examples/      # skill developer CLI and sample skills
+└── docs/, scripts/             # documentation and build scripts
+```
+
+`core-*` are plain Kotlin/JVM modules with no Android API dependency, so their tests run anywhere.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (Chinese).
 
 ## Build
 
@@ -39,66 +100,30 @@ scripts/gradle.sh --online test :app:assembleDebug   # first run fetches depende
 scripts/gradle.sh test :app:assembleDebug            # later runs work offline
 ```
 
-`scripts/gradle.sh` wraps `./gradlew` and keeps build output outside the checkout; see the script
-header for its environment variables.
-The GitHub Actions CI workflow also builds a Lily debug APK.
+`scripts/gradle.sh` wraps `./gradlew` and keeps build output outside the checkout. GitHub Actions
+builds a debug APK as well.
 
-## Use
+After installing: open **Me → Models and APIs**, pick a provider and enter the API key (address and
+model are prefilled), then go back to **Chat** and start talking. Enable the accessibility service
+only if you want phone actions.
 
-1. Install the debug APK and open Lily.
-2. In Me → Models and APIs, enter the base URL, model name, and API key for the chat and operator models.
-3. Set up your character from Me, then start a conversation in Chat.
-4. To use phone actions, enable Lily's accessibility service when prompted.
+## Privacy
 
-## Skills and developer CLI
+- Everything is written to app-private storage on your device; memories are readable Markdown under
+  `/sdcard/Android/data/dev.lily.app/files/memory/` and can be pulled with `adb`.
+- Keys are encrypted at rest and only sent to the provider you configured, in the request headers.
+- There is no backend, no account system, no analytics and no ad SDK. Nobody else receives your
+  content.
+- Uninstalling removes everything; back up what you care about.
 
-- Format: [docs/skills.md](docs/skills.md); examples in [skills/examples/](skills/examples/).
-- [cli/](cli/README.md) (Python 3, stdlib only) lints skills, pushes them over adb, runs tasks on a
-  debug build and shows traces:
+## Upstream
 
-```
-python3 cli/lily.py lint skills/examples/*
-python3 cli/lily.py push skills/examples/taxi-home
-python3 cli/lily.py run "打开设置里的 Wi-Fi 页面" --skill open-settings-wifi --follow
-python3 cli/lily.py traces show <run_id>
-```
-
-## Layout
-
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): `core-*` are plain Kotlin/JVM modules (contracts,
-LLM client, memory, skills, sentinel, agent), `hands` is the accessibility layer, `app` the UI.
-
-## Memory
-
-Notes are Markdown files in the Basic Memory format under
-`/sdcard/Android/data/dev.lily.app/files/memory/`.
-Forgetting deletes the file.
-
-Those files belong to you, not to the app: pull the whole directory over `adb`, or open it with a
-file manager where you have permission.
-
-## Upstream vs. Lily
-
-Lily is built on the open-source project Xiaoman (MIT, upstream copyright retained). Roughly:
-
-**Inherited from upstream**: the accessibility-driven phone-action loop, the Sentinel policy layer, the
-Basic Memory format and the skill system (`SKILL.md` / `flow.yaml`), MCP connectivity, the iOS WDA and
-web versions, and the TRAE classroom handbook.
-
-**Built for Lily**:
-
-- **Multi-agent companionship** — every character has its own profile, conversations, companionship
-  settings, memories, and call records, and several agents can live in one app.
-- **Semantic memory** — optional vector retrieval on top of keyword search, with a per-character local
-  index and a keyword fallback when embeddings are unavailable.
-- **Group chats** — several agents in one room, with its own group list and session management.
-- **Trash** — deleted agents and conversations can be restored.
-- **Voice** — Doubao 2.0 streaming ASR and TTS with SiliconFlow as fallback; voices belong to a single
-  agent instead of a global setting.
-- **Interface redesign** — a Claude-style design system (paper background, terracotta accent, serif
-  headings, larger body text, ≥48dp touch targets).
+Lily is built on the open-source project Xiaoman (MIT, upstream copyright retained). The
+accessibility-driven phone-action loop, Sentinel, the Basic Memory format, the skill system, MCP,
+the iOS and web versions come from upstream. Multi-character companionship, voice calls, group
+chats, the feed with image generation, memory and relationship tracking, and the interface redesign
+are Lily's own work.
 
 ## License
 
-Lily is based on Xiaoman and retains the upstream MIT license and copyright notice.
-See [LICENSE](LICENSE).
+[MIT](LICENSE), based on Xiaoman with the upstream copyright notice retained.
