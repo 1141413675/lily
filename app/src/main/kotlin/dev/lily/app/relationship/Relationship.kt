@@ -54,11 +54,23 @@ data class Relationship(
     val moodAt: Long = 0,
     /** A late-night missed call asks for one opening after this time (next morning). */
     val pendingGreetingAt: Long = 0,
+    /** 最近一次为生日/纪念日开口的本地日期；同一天只动作一次。 */
+    val lastOccasionOn: String = "",
 ) {
     fun daysKnown(today: LocalDate = LocalDate.now()): Int {
         val start = Dates.parse(since) ?: return 1
         return (ChronoUnit.DAYS.between(start, today).toInt() + 1).coerceAtLeast(1)
     }
+
+    /** 相识纪念日的月日，例如「11 月 30 日」；日期缺失或坏掉就返回空串，不占位置。 */
+    fun anniversaryLabel(): String {
+        val start = Dates.parse(since) ?: return ""
+        return "${start.monthValue} 月 ${start.dayOfMonth} 日"
+    }
+
+    /** 读心情时叠一层自然缓和：生气/冷战过一阵会自己淡下来，存储原值不动。 */
+    fun effectiveMood(now: Long = System.currentTimeMillis()): String =
+        MoodRules.effective(mood, moodAt, now)
 
     /** The tier the counters would unlock; the stored tier never exceeds it (no skipping). */
     fun maxTier(today: LocalDate = LocalDate.now()): Int =
@@ -69,13 +81,7 @@ data class Relationship(
         const val TITLE = "关系档案"
         const val DEFAULT_ADDRESS = "你"
 
-        fun moodLabel(mood: String): String = when (mood) {
-            "ENTHUSIASTIC" -> "兴致高"
-            "LOW" -> "低落"
-            "BUSY" -> "忙碌"
-            "CALM" -> "平静"
-            else -> "未知"
-        }
+        fun moodLabel(mood: String): String = MoodRules.label(mood)
     }
 }
 
@@ -108,6 +114,19 @@ object RelationshipTiers {
         2 -> "累计互动 $CLOSE_INTERACTIONS 次且相处 $CLOSE_DAYS 天"
         3 -> "累计互动 $INTIMATE_INTERACTIONS 次且相处 $INTIMATE_DAYS 天"
         else -> ""
+    }
+
+    /**
+     * 关系阶段给主动开口的额度：越亲近，每天能多说一句，间隔也更短。
+     *
+     * 只放宽额度，不放宽免打扰——夜里不吵人是底线，不随关系改。
+     */
+    data class ProactiveAllowance(val extraPerDay: Int, val gapFactor: Double)
+
+    fun proactiveAllowance(tier: Int): ProactiveAllowance = when {
+        tier >= 3 -> ProactiveAllowance(extraPerDay = 2, gapFactor = 0.5)
+        tier >= 2 -> ProactiveAllowance(extraPerDay = 1, gapFactor = 0.75)
+        else -> ProactiveAllowance(extraPerDay = 0, gapFactor = 1.0)
     }
 }
 
@@ -147,6 +166,7 @@ object RelationshipFormat {
             "moodBasis" to relationship.moodBasis,
             "moodAt" to relationship.moodAt,
             "pendingGreetingAt" to relationship.pendingGreetingAt,
+            "lastOccasionOn" to relationship.lastOccasionOn,
         ),
         body = renderBody(relationship),
     )
@@ -171,6 +191,7 @@ object RelationshipFormat {
             moodBasis = extras["moodBasis"]?.toString()?.trim().orEmpty(),
             moodAt = long(extras["moodAt"]),
             pendingGreetingAt = long(extras["pendingGreetingAt"]),
+            lastOccasionOn = extras["lastOccasionOn"]?.toString()?.trim().orEmpty(),
         )
     }
 

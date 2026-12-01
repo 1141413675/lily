@@ -70,6 +70,9 @@ object PaymentSafety {
             }
             else -> screen?.packageName?.takeIf(::protectedPackage)?.let { return Hit("protected-app", it) }
         }
+        // 滚动只是把后面的内容露出来，不点也不输入；付款、密码词的硬拒绝留给随后真正的点击/输入。
+        // 银行、支付、证券类 App 上面已经整段拒绝，这里不会把页面滑出去。
+        if (action is Action.Scroll || action is Action.ScrollTo) return null
         val node = nodeFor(screen, action)
         if (node?.password == true) return Hit("password-field", node.text ?: "密码输入框")
 

@@ -156,20 +156,30 @@ internal fun DreamScreen(conversation: AppGraph.Conversation, onBack: () -> Unit
                 ) {
                     when {
                         state.loading -> DreamSkeleton()
-                        state.failed -> DreamPlaceholder(stringResource(R.string.dream_night_failed), onRetry = vm::load)
-                        latest == null -> DreamPlaceholder(stringResource(R.string.dream_night_empty))
+                        state.failed -> LilyErrorState(
+                            text = stringResource(R.string.dream_night_failed),
+                            modifier = Modifier.fillMaxWidth().padding(top = Space.md),
+                            onRetry = vm::load,
+                            card = true,
+                        )
+                        latest == null -> LilyEmptyState(
+                            text = stringResource(R.string.dream_night_empty),
+                            modifier = Modifier.fillMaxWidth().padding(top = Space.md),
+                            icon = Icons.Filled.DarkMode,
+                            card = true,
+                        )
                         else -> {
                             val results = latest.items.filter(::isResult)
                             Text(
                                 stringResource(R.string.dream_night_date, nightDate(latest.date)),
-                                style = MaterialTheme.typography.labelMedium,
+                                style = CaptionTextStyle,
                                 fontWeight = FontWeight.SemiBold,
                                 // §3：日期是次要文字，用 ink2。
                                 color = LocalLilyPalette.current.ink2,
                                 modifier = Modifier.padding(top = Space.md),
                             )
                             Text(
-                                stringResource(R.string.dream_night_intro, settings.persona.pronoun, results.size),
+                                stringResource(R.string.dream_night_intro, settings.persona.nameOr(stringResource(R.string.app_name)), results.size),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = LocalLilyPalette.current.ink,
                             )
@@ -183,7 +193,7 @@ internal fun DreamScreen(conversation: AppGraph.Conversation, onBack: () -> Unit
                             }
                             Text(
                                 stringResource(R.string.dream_night_note),
-                                style = MaterialTheme.typography.labelMedium,
+                                style = CaptionTextStyle,
                                 color = LocalLilyPalette.current.ink2,
                                 modifier = Modifier.padding(top = Space.md),
                             )
@@ -208,35 +218,10 @@ internal fun DreamScreen(conversation: AppGraph.Conversation, onBack: () -> Unit
 }
 
 @Composable
-private fun DreamPlaceholder(text: String, onRetry: (() -> Unit)? = null) {
-    val palette = LocalLilyPalette.current
-    Surface(
-        modifier = Modifier.fillMaxWidth().padding(top = Space.md),
-        shape = RoundedCornerShape(Radius.lg),
-        color = palette.surface,
-    ) {
-        Column(
-            Modifier.fillMaxWidth().padding(Space.block),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(Space.sm),
-        ) {
-            Box(Modifier.size(48.dp).background(palette.accentSoft, CircleShape), contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.DarkMode, contentDescription = null, tint = palette.accentOnSoft)
-            }
-            if (onRetry != null) {
-                TextButton(onClick = onRetry, modifier = Modifier.tapTarget()) { Text(text, textAlign = TextAlign.Center) }
-            } else {
-                Text(text, style = MaterialTheme.typography.bodyMedium, color = palette.ink2, textAlign = TextAlign.Center)
-            }
-        }
-    }
-}
-
-@Composable
 private fun DreamTopBar(onBack: () -> Unit) {
     val palette = LocalLilyPalette.current
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = Space.xs, end = Space.page),
+        Modifier.fillMaxWidth().heightIn(min = SizeTokens.rowSingle).padding(start = Space.xs, end = Space.page),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onBack, modifier = Modifier.size(SizeTokens.touchTarget)) {
@@ -332,8 +317,8 @@ private fun DreamSkeleton() {
                 modifier = Modifier.fillMaxWidth().padding(top = Space.sm),
             ) {
                 Column(Modifier.fillMaxWidth().padding(Space.xl), verticalArrangement = Arrangement.spacedBy(Space.sm)) {
-                    Box(Modifier.fillMaxWidth(0.78f).height(12.dp).clip(RoundedCornerShape(6.dp)).background(palette.line))
-                    Box(Modifier.fillMaxWidth(0.5f).height(12.dp).clip(RoundedCornerShape(6.dp)).background(palette.line))
+                    Box(Modifier.fillMaxWidth(0.78f).height(12.dp).clip(RoundedCornerShape(Radius.bubbleTail)).background(palette.line))
+                    Box(Modifier.fillMaxWidth(0.5f).height(12.dp).clip(RoundedCornerShape(Radius.bubbleTail)).background(palette.line))
                 }
             }
         }

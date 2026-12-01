@@ -96,10 +96,12 @@ internal class OperatorLoop(
                 is ParsedReply.Ok -> parsed.action.also { parseFailures = 0 }
             }
 
+            val prep = action is Action.Scroll || action is Action.ScrollTo
             if (constraint != null && action !is Action.Finish) {
                 val matches = when (constraint.kind) {
-                    "tap" -> action is Action.Tap
-                    "type" -> action is Action.TypeText
+                    // 目标没露出来时允许先滚动，滚完继续这一步，不算完成。
+                    "tap" -> action is Action.Tap || prep
+                    "type" -> action is Action.TypeText || prep
                     else -> true
                 }
                 if (!matches) {
@@ -108,11 +110,19 @@ internal class OperatorLoop(
                 }
                 if (action is Action.TypeText && constraint.text != null) action = action.copy(text = constraint.text)
             }
+            // 滚动只是为这一步做准备，执行完还要回到模型继续做原动作。
+            val terminal = constraint != null && when (constraint.kind) {
+                "tap" -> action is Action.Tap
+                "type" -> action is Action.TypeText
+                else -> true
+            }
 
             val nodeId = when (action) {
                 is Action.Tap -> action.nodeId
                 is Action.LongPress -> action.nodeId
                 is Action.TypeText -> action.nodeId
+                is Action.Scroll -> action.nodeId
+                is Action.ScrollTo -> action.nodeId
                 else -> null
             }
             if (nodeId != null && screen.nodes.none { it.id == nodeId }) {
@@ -144,7 +154,7 @@ internal class OperatorLoop(
                     if (!r.ok) feedback += "上一步执行失败：${r.message ?: "未知原因"}"
                     acted = true
                     actedOn = fp
-                    if (constraint != null) {
+                    if (terminal) {
                         return LoopOutcome(r.ok, if (r.ok) ScreenText.describe(action) else (r.message ?: "执行失败"))
                     }
                 }

@@ -7,7 +7,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -56,10 +57,10 @@ internal fun TrashScreen(
     val trash = remember(agents, primaryState, primarySettings.persona.nickname) {
         buildList {
             primaryState.deletedAt?.let { since ->
-                add(TrashEntry(AgentDirectory.PRIMARY_ID, primarySettings.persona.nameOr(appName), since, primarySettings.persona.gender.pronoun))
+                add(TrashEntry(AgentDirectory.PRIMARY_ID, primarySettings.persona.nameOr(appName), since, primarySettings.persona.nameOr(appName)))
             }
             agents.filter { it.deletedAt != null }.forEach { profile ->
-                add(TrashEntry(profile.id, profile.persona.nameOr(appName), profile.deletedAt ?: 0L, profile.persona.gender.pronoun))
+                add(TrashEntry(profile.id, profile.persona.nameOr(appName), profile.deletedAt ?: 0L, profile.persona.nameOr(appName)))
             }
         }.sortedByDescending { it.deletedAt }
     }
@@ -72,25 +73,24 @@ internal fun TrashScreen(
             style = MaterialTheme.typography.bodyMedium,
             color = palette.ink2,
         )
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(Space.page))
 
         if (trash.isEmpty()) {
-            Text(
+            LilyEmptyState(
                 "现在没有人在这里。",
-                style = bodyStyle,
-                color = palette.ink2,
-                modifier = Modifier.padding(vertical = 24.dp),
+                Modifier.fillMaxWidth().padding(vertical = Space.block),
+                icon = Icons.Outlined.DeleteOutline,
             )
         }
 
         trash.forEach { entry ->
             val portrait = graph.conversation(entry.id)?.portrait ?: graph.portrait
             Row(
-                Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                Modifier.fillMaxWidth().padding(vertical = Space.md),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(Space.lg),
             ) {
-                PortraitAvatar(graph, 44.dp, store = portrait)
+                PortraitAvatar(graph, SizeTokens.avatarLg, store = portrait)
                 Column(Modifier.weight(1f)) {
                     Text(
                         entry.name,
@@ -126,27 +126,16 @@ internal fun TrashScreen(
     }
 
     purging?.let { entry ->
-        AlertDialog(
-            onDismissRequest = { purging = null },
-            title = { Text("彻底删除${entry.name}？") },
-            text = {
-                Text("${entry.pronoun}的对话记录、照片、记忆、关系档案、通话记录会立刻清空，这一次没有后悔的余地。")
+        ConfirmDangerDialog(
+            title = "彻底删除${entry.name}？",
+            text = "${entry.pronoun}的对话记录、照片、记忆、关系档案、通话记录会立刻清空，这一次没有后悔的余地。",
+            confirmLabel = "彻底删除",
+            onConfirm = {
+                val id = entry.id
+                purging = null
+                scope.launch { withContext(Dispatchers.IO) { graph.purgeAgent(id) } }
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val id = entry.id
-                        purging = null
-                        scope.launch { withContext(Dispatchers.IO) { graph.purgeAgent(id) } }
-                    },
-                ) {
-                    Text("彻底删除", color = palette.danger)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { purging = null }) { Text("取消", color = palette.ink2) }
-            },
-            containerColor = palette.surface,
+            onDismiss = { purging = null },
         )
     }
 }

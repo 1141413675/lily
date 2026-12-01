@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.dp
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
 import dev.lily.app.appearance.ThemeMode
+import dev.lily.app.settings.ImageSettings
 import dev.lily.app.settings.ModelVendor
 import dev.lily.app.settings.SettingsForm
 import org.junit.Rule
@@ -39,7 +40,12 @@ class UnifiedPanelScreenshotTest {
 
     /** 还没填 Key：只该看到服务方与输入框。 */
     @Test fun empty() = shot {
-        UnifiedSection(SettingsForm.UnifiedForm(), onChange = {})
+        UnifiedSection(
+            SettingsForm.UnifiedForm(),
+            image = ImageSettings(),
+            onChange = {},
+            onImageChange = {},
+        )
     }
 
     /** 填了 Key、挑了模型：价格与估算都在。 */
@@ -53,6 +59,8 @@ class UnifiedPanelScreenshotTest {
                 imageModel = "doubao-seedream-5-0-flash-260915",
             ),
             onChange = {},
+            image = ImageSettings(),
+            onImageChange = {},
         )
     }
 
@@ -67,6 +75,8 @@ class UnifiedPanelScreenshotTest {
                 operatorModel = "doubao-seed-2-1-lite-260915",
             ),
             onChange = {},
+            image = ImageSettings(),
+            onImageChange = {},
         )
     }
 
@@ -80,6 +90,8 @@ class UnifiedPanelScreenshotTest {
                 operatorModel = "deepseek-reasoner",
             ),
             onChange = {},
+            image = ImageSettings(),
+            onImageChange = {},
         )
     }
 

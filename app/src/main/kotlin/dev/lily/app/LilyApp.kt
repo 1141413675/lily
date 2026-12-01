@@ -13,6 +13,14 @@ class LilyApp : Application() {
         dev.lily.app.health.StepCounter.bind(applicationContext)
         graph = AppGraph(this)
         graph.start()
+        // 陪伴时长计时：进出前台 + 每分钟记账，供依赖提醒与未成年人模式使用。
+        dev.lily.app.wellbeing.WellbeingRuntime.install(this)
+        // 隐私开关：应用锁与通知内容隐藏，通知可能在界面之前发出，所以启动时就装好。
+        dev.lily.app.privacy.Privacy.install(this)
+        // 年龄声明：首次进入要问一次，启动前读好，避免先露出界面再弹。
+        dev.lily.app.privacy.AgeGate.install(this)
+        // 未读账本：每个对话读到哪一条，只在打开对话时推进。
+        dev.lily.app.chat.Unread.install(this)
     }
 
     /**

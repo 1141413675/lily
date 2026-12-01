@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.CardDefaults
@@ -113,7 +112,7 @@ internal fun VoiceCloneScreen(
         notice = if (VoiceRouting.realtimeSupports(settings.realtime.baseUrl, uri)) {
             "已设为默认音色 · 朗读与通话音色同步"
         } else {
-            "已设为默认音色 · 实时通话仍用 TA 自己的音色"
+            "已设为默认音色 · 实时通话仍用角色自己的音色"
         }
     }
 
@@ -325,7 +324,7 @@ internal fun VoiceCloneScreen(
                         color = palette.ink2,
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                     dev.lily.app.settings.VoiceVendor.entries
                         .filter { it.supportsVoiceCloning || it == dev.lily.app.settings.VoiceVendor.SILICONFLOW }
                         .forEach { vendor ->
@@ -340,7 +339,7 @@ internal fun VoiceCloneScreen(
                 when (step) {
                     CloneStep.SAMPLE -> {
                         SamplePrompt()
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                             Button(
                                 onClick = {
                                     if (!mic.granted) {
@@ -370,7 +369,7 @@ internal fun VoiceCloneScreen(
                             progress = { (elapsed * 1000f / sampleRange(cloneVendor).last).coerceIn(0f, 1f) },
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                             Button(
                                 enabled = elapsed * 1000L >= sampleRange(cloneVendor).first,
                                 onClick = { finishRecording() },
@@ -398,7 +397,7 @@ internal fun VoiceCloneScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                             TextButton(onClick = { playSample() }) { Text(if (playing) "停止" else "试听样本") }
                             TextButton(onClick = { discardSample() }) { Text("重录") }
                             Button(onClick = {
@@ -424,7 +423,7 @@ internal fun VoiceCloneScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(checked = consent, onCheckedChange = { consent = it })
                             Text(
-                                "这段样本是我本人的声音；不用于仿冒他人或公众人物。",
+                                "这段样本是我本人的声音；不用于仿冒别人或公众人物。",
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }
@@ -449,7 +448,7 @@ internal fun VoiceCloneScreen(
                                 color = MaterialTheme.colorScheme.error,
                             )
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                             Button(
                                 enabled = consent && name.trim().isNotEmpty() && ready && sample != null,
                                 onClick = {
@@ -522,7 +521,7 @@ internal fun VoiceCloneScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                             TextButton(onClick = { playCreated() }) { Text(if (playing) "停止" else "试听") }
                             TextButton(onClick = {
                                 created?.let { setDefault(it.uri) }
@@ -548,33 +547,26 @@ internal fun VoiceCloneScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
-            "朗读与语音消息是合成语音，不是真人录音。禁止仿冒他人或公众人物。",
+            "朗读与语音消息是合成语音，不是真人录音。禁止仿冒别人或公众人物。",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 
     deleting?.let { clone ->
-        AlertDialog(
-            onDismissRequest = { deleting = null },
-            title = { Text("删除「${clone.name}」？") },
-            text = {
-                Text(
-                    if (clone.vendor == dev.lily.app.settings.VoiceVendor.DOUBAO3) {
-                        "火山方舟的音色只能在控制台删除，这里只删本机记录。" +
-                            "云端音色会留着，也还占着音色槽位——要彻底清掉请去火山控制台的音色管理里删。"
-                    } else {
-                        "会先删除云端音色，再删本机记录；如果 TA 正在用这个声音，会回到默认音色。"
-                    },
-                )
+        ConfirmDangerDialog(
+            title = "删除「${clone.name}」？",
+            text = if (clone.vendor == dev.lily.app.settings.VoiceVendor.DOUBAO3) {
+                "火山方舟的音色只能在控制台删除，这里只删本机记录。" +
+                    "云端音色会留着，也还占着音色槽位——要彻底清掉请去火山控制台的音色管理里删。"
+            } else {
+                "会先删除云端音色，再删本机记录；如果角色正在用这个声音，会回到默认音色。"
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    deleting = null
-                    if (isVoiceUsedElsewhere(clone.uri)) {
-                        notice = "其他角色正在使用这个音色，请先为他们更换音色"
-                        return@TextButton
-                    }
+            confirmLabel = "删除",
+            onConfirm = {
+                if (isVoiceUsedElsewhere(clone.uri)) {
+                    notice = "其他角色正在使用这个音色，请先为这些角色更换音色"
+                } else {
                     scope.launch {
                         try {
                             // 火山那边没有删除接口，只删本机记录。
@@ -603,9 +595,9 @@ internal fun VoiceCloneScreen(
                             }
                         }
                     }
-                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                }
             },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("取消") } },
+            onDismiss = { deleting = null },
         )
     }
 }
@@ -655,7 +647,7 @@ private fun StepChips(step: CloneStep) {
 
 @Composable
 private fun SamplePrompt() {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
         Text(
             "「今天有点累，但我还是想听你说完。你先说，我不急。」",
             style = MaterialTheme.typography.bodyMedium,
@@ -807,7 +799,7 @@ private fun VoiceDesignCard(graph: AppGraph, settings: AppSettings) {
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                 // 次按钮：这一屏已经有「生成音色」那个实心主按钮了，
                 // 一屏只能有一个实心主色（DESIGN.md §5）。
                 OutlinedButton(
@@ -850,7 +842,7 @@ private fun VoiceDesignCard(graph: AppGraph, settings: AppSettings) {
                     // 瞬时状态用动效，不用句子（DESIGN.md §8）。
                     if (working) {
                         SpinningArc(
-                            size = 18.dp,
+                            size = IconSize.md,
                             color = palette.accent,
                             description = "正在设计音色",
                         )

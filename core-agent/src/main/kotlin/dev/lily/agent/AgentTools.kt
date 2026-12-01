@@ -23,8 +23,27 @@ object AgentTools {
     const val HEALTH_QUERY = "health_query"
     const val CALENDAR_QUERY = "calendar_query"
     const val MEDIA_CONTROL = "media_control"
+    const val WEB_SEARCH = "web_search"
+    const val READ_URL = "read_url"
 
     val specs: List<ToolSpec> = listOf(
+        ToolSpec(
+            WEB_SEARCH,
+            "联网搜索：查眼下的事、新闻、价格、天气、事实核对。需要外部最新信息时用；" +
+                "查到就依据结果回答，并把来源链接带上。不要连着搜同一个问题。",
+            schema(
+                listOf("query"),
+                "query" to str("搜索词，尽量具体；用户问什么就搜什么"),
+            ),
+        ),
+        ToolSpec(
+            READ_URL,
+            "读取一个网页链接的正文。用户发来链接、或搜索结果里需要打开某一条细读时用。一次只读一个链接。",
+            schema(
+                listOf("url"),
+                "url" to str("要读的 http 或 https 链接"),
+            ),
+        ),
         ToolSpec(
             CALENDAR_QUERY,
             "查用户的日程（今天/明天有什么安排、要不要迟到了）。问起安排、几点有空时用它。",
@@ -35,7 +54,7 @@ object AgentTools {
         ),
         ToolSpec(
             MEDIA_CONTROL,
-            "控制手机上的音乐播放（继续/暂停/下一首/上一首），或者按歌名点歌。她放歌、你说别放了时用。",
+            "控制手机上的音乐播放（继续/暂停/下一首/上一首），或者按歌名点歌。用户放歌、说别放了时用。",
             schema(
                 listOf("action"),
                 "action" to str(
@@ -48,7 +67,7 @@ object AgentTools {
         ),
         ToolSpec(
             HEALTH_QUERY,
-            "查用户的健康数据（步数、心率、睡眠、血压等）。问起她今天走了多少步、睡得好不好时用它。",
+            "查用户的健康数据（步数、心率、睡眠、血压等）。问起用户今天走了多少步、睡得好不好时用它。",
             schema(
                 listOf("metric"),
                 "metric" to str("要查什么：steps 步数、sleep 睡眠、heart_rate 心率、blood_pressure 血压、weight 体重、calories 消耗、all 全部"),
@@ -135,7 +154,7 @@ object AgentTools {
                 "topic" to str("要问的那件事，一句话，20 字以内"),
                 "quote" to str("用户当时的原话，照抄别改写；没有把握就留空"),
                 "at" to str("可选，最早什么时候问：ISO-8601 本地时间，如 2026-12-01T09:00；不填就是下次有空时"),
-                "for" to str("可选，交给谁去问：写她的名字；不填就是你自己问"),
+                "for" to str("可选，交给谁去问：写角色的名字；不填就是你自己问"),
             ),
         ),
     )

@@ -2,7 +2,6 @@ package dev.lily.app.ui
 
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.graphics.BitmapFactory
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
@@ -14,9 +13,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -32,13 +33,13 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.draw.clip
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -56,8 +57,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImagePainter
+import coil3.compose.SubcomposeAsyncImage
+import coil3.compose.rememberAsyncImagePainter
 import dev.lily.app.R
+import dev.lily.app.media.MusicShareLauncher
 import dev.lily.app.session.ChatItem
+import dev.lily.app.session.copyableText
+import dev.lily.app.session.quoteText
+import dev.lily.app.session.reactionOrNull
 import dev.lily.app.voice.AudioPlayer
 import java.io.File
 
@@ -71,6 +79,8 @@ internal fun ChatHeader(
     onIncoming: () -> Unit = {},
     /** 左上角返回会话列表。 */
     onBack: (() -> Unit)? = null,
+    /** 点头像或名字：进她的主页。 */
+    onOpenHome: (() -> Unit)? = null,
     onOpenAgentSettings: (() -> Unit)? = null,
     onOpenCompanionship: (() -> Unit)? = null,
     /** 点「···」直接进聊天信息页；给了这一项就不再弹菜单。 */
@@ -78,14 +88,14 @@ internal fun ChatHeader(
     /** 头像统一走相册头像；没选图时退回原来的浅色圆形占位。 */
     avatar: @Composable () -> Unit = {
         Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(SizeTokens.avatarHeader)) {
-            Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp)) }
+            Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(IconSize.sm)) }
         }
     },
 ) {
     val palette = LocalLilyPalette.current
     Surface(color = palette.surface) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = Space.sm),
+            Modifier.fillMaxWidth().heightIn(min = SizeTokens.rowSingle).padding(horizontal = Space.sm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (onBack != null) {
@@ -98,24 +108,31 @@ internal fun ChatHeader(
                     )
                 }
             }
-            avatar()
-            Column(Modifier.weight(1f).padding(horizontal = Space.sm)) {
-                Text(
-                    name,
-                    fontSize = TypeScale.headline.size,
-                    lineHeight = TypeScale.headline.line,
-                    fontWeight = FontWeight.Medium,
-                    color = palette.ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 1.dp)) {
-                    // 在线点只表示她在，不用于「正在输入」；状态必须有文字。
-                    if (presence == "在") {
-                        Box(Modifier.size(6.dp).clip(CircleShape).background(palette.online))
-                        Spacer(Modifier.width(5.dp))
+            // 头像与名字共用一个 ≥48dp 的点击区：点进去看她的主页，不是只给 28dp 头像加点击。
+            Row(
+                Modifier.weight(1f).heightIn(min = SizeTokens.touchTarget)
+                    .then(if (onOpenHome != null) Modifier.clickable(onClick = onOpenHome) else Modifier),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                avatar()
+                Column(Modifier.padding(horizontal = Space.sm)) {
+                    Text(
+                        name,
+                        fontSize = TypeScale.headline.size,
+                        lineHeight = TypeScale.headline.line,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 1.dp)) {
+                        // 在线点只表示她在，不用于「正在输入」；状态必须有文字。
+                        if (presence == "在") {
+                            Box(Modifier.size(6.dp).clip(CircleShape).background(palette.online))
+                            Spacer(Modifier.width(5.dp))
+                        }
+                        Text(presence, style = MaterialTheme.typography.labelMedium, color = palette.ink2, maxLines = 1)
                     }
-                    Text(presence, style = MaterialTheme.typography.labelMedium, color = palette.ink2, maxLines = 1)
                 }
             }
             HeaderCircleButton(Icons.Outlined.Call, stringResource(R.string.call_start), onCall, palette.accent, palette.accentSoft, onLongPress = onIncoming)
@@ -153,7 +170,7 @@ internal fun ChatHeader(
                     ) {
                         if (onOpenAgentSettings != null) {
                             DropdownMenuItem(
-                                text = { Text("人设设置") },
+                                text = { Text("更多设置") },
                                 leadingIcon = {
                                     Icon(Icons.Outlined.Person, contentDescription = null, modifier = Modifier.size(IconSize.lg))
                                 },
@@ -199,7 +216,7 @@ private fun HeaderCircleButton(
             },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, description, tint = tint, modifier = Modifier.size(18.dp))
+            Icon(icon, description, tint = tint, modifier = Modifier.size(IconSize.md))
         }
     }
 }
@@ -209,7 +226,7 @@ internal fun ChatWelcome(lastSaid: String? = null, onImage: Boolean = false, onE
     // 背景图模式下标题与提示直接压在图上会失真，垫一层近乎不透明的表面保证正文对比度。
     if (onImage) {
         Surface(
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(Radius.bubble),
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -228,7 +245,7 @@ private fun WelcomeBody(topPadding: Dp, lastSaid: String?, onExample: (String) -
         if (!lastSaid.isNullOrBlank()) {
             Surface(
                 onClick = { onExample(lastSaid) },
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(Radius.lg),
                 color = MaterialTheme.colorScheme.surface,
                 shadowElevation = Elevation.card,
                 modifier = Modifier.fillMaxWidth(),
@@ -240,11 +257,11 @@ private fun WelcomeBody(topPadding: Dp, lastSaid: String?, onExample: (String) -
                         style = MaterialTheme.typography.bodyMedium,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 4.dp),
+                        modifier = Modifier.padding(top = Space.xs),
                     )
                     Text(
                         "接着往下说",
-                        style = MaterialTheme.typography.labelSmall,
+                        style = CaptionTextStyle,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(top = 6.dp),
                     )
@@ -266,7 +283,7 @@ private fun Suggestion(text: String, prompt: String, onExample: (String) -> Unit
         text,
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onExample(prompt) }
+        modifier = Modifier.clip(RoundedCornerShape(Radius.sm)).clickable { onExample(prompt) }
             .padding(vertical = Space.xs, horizontal = 2.dp),
     )
 }
@@ -274,14 +291,14 @@ private fun Suggestion(text: String, prompt: String, onExample: (String) -> Unit
 @Composable
 internal fun ProcessCard(entries: List<ChatItem.Progress>) {
     var expanded by rememberSaveable(entries.first().id) { mutableStateOf(false) }
-    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(14.dp),
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(Radius.lg),
         shadowElevation = Elevation.card) {
         Column(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(Space.lg), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.ListAlt, null, modifier = Modifier.size(17.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(Icons.Outlined.ListAlt, null, modifier = Modifier.size(IconSize.md), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("刚才做的事 · ${entries.size} 条", Modifier.weight(1f).padding(horizontal = Space.sm), style = MaterialTheme.typography.labelMedium)
                 Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                    if (expanded) "收起" else "展开", modifier = Modifier.size(20.dp))
+                    if (expanded) "收起" else "展开", modifier = Modifier.size(IconSize.lg))
             }
             if (expanded) Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(Space.sm)) {
                 entries.forEach { Text(it.text, style = MaterialTheme.typography.bodySmall,
@@ -301,19 +318,28 @@ internal fun ChatMessage(
     /** 我已经回过这条，气泡下方显示已读双勾。 */
     seen: Boolean = false,
     /** 对方的名字，用在引用块里。 */
-    peerName: String = "TA",
+    peerName: String = "对方",
     onReply: ((ChatItem.Quote) -> Unit)? = null,
     onReact: ((String?) -> Unit)? = null,
     /** 仅自己发的文字消息可撤回。 */
     onRecall: (() -> Unit)? = null,
+    /** 改自己发出去的文字。 */
+    onEdit: ((ChatItem.User) -> Unit)? = null,
+    /** 重发一条没送出去的消息。 */
+    onRetry: ((ChatItem.User) -> Unit)? = null,
     /** 重新生成她的这条回复。 */
     onRegenerate: (() -> Unit)? = null,
+    /** 转发到另一个角色的会话。 */
+    onForward: ((ChatItem) -> Unit)? = null,
+    /** 只从本机删掉这一条。 */
+    onDelete: ((ChatItem) -> Unit)? = null,
     /** 一组里的最后一条才带 6dp 尾角；同组中间四条角一致。 */
     groupEnd: Boolean = true,
     /** 只有真正新到的那条才做入场；历史消息跟随页面转场，不逐条再动一次。 */
     animateEnter: Boolean = true,
 ) {
     val palette = LocalLilyPalette.current
+    val context = LocalContext.current
     val appear = remember { MutableTransitionState(false).apply { targetState = true } }
     // 撤回、表情、引用变化时高度平滑过渡，不突然跳一格。
     val body: @Composable () -> Unit = {
@@ -321,32 +347,55 @@ internal fun ChatMessage(
     if (item is ChatItem.User && item.recalled) {
         RecalledNotice()
     } else when (item) {
-        is ChatItem.User -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-            CopyableBubble(
+        is ChatItem.User -> {
+            val music = rememberMusicShare(item.text)
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+            MessageActions(
                 mine = true,
-                text = item.text,
-                reaction = item.reaction,
-                onReply = onReply?.let { cb -> { cb(ChatItem.Quote(true, item.text)) } },
-                onReact = onReact,
+                itemId = item.id,
+                copyText = item.copyableText(),
+                hasReaction = item.reaction != null,
+                onReply = onReply?.let { cb -> { cb(ChatItem.Quote(true, item.quoteText())) } },
+                onForward = onForward?.let { cb -> { cb(item) } },
+                onDelete = onDelete?.let { cb -> { cb(item) } },
                 onRecall = onRecall,
+                onEdit = if (item.recalled) null else onEdit?.let { edit -> { edit(item) } },
+                onClick = music?.let { share -> { MusicShareLauncher.open(context, share) } },
             ) { mod ->
-                Surface(color = palette.bubbleUser, contentColor = palette.bubbleUserInk,
-                    shape = RoundedCornerShape(
-                        topStart = Radius.bubble,
-                        topEnd = Radius.bubble,
-                        bottomEnd = if (groupEnd) Radius.bubbleTail else Radius.bubble,
-                        bottomStart = Radius.bubble,
-                    ),
-                    modifier = mod) {
-                    Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                if (music != null) {
+                    Column(modifier = mod) {
                         item.quote?.let { QuoteBlock(it, peerName, palette.bubbleUserInk.copy(alpha = 0.12f)) }
-                        Text(item.text, style = MaterialTheme.typography.bodyMedium)
+                        MusicShareBubble(music)
+                    }
+                } else {
+                    Surface(color = palette.bubbleUser, contentColor = palette.bubbleUserInk,
+                        shape = RoundedCornerShape(
+                            topStart = Radius.bubble,
+                            topEnd = Radius.bubble,
+                            bottomEnd = if (groupEnd) Radius.bubbleTail else Radius.bubble,
+                            bottomStart = Radius.bubble,
+                        ),
+                        modifier = mod) {
+                        Column(Modifier.padding(horizontal = SizeTokens.bubblePadX, vertical = SizeTokens.bubblePadY)) {
+                            item.quote?.let { QuoteBlock(it, peerName, palette.bubbleUserInk.copy(alpha = 0.12f)) }
+                            Text(item.text, style = MaterialTheme.typography.bodyMedium)
+                        }
                     }
                 }
             }
+            if (item.failed) {
+                FailedRow(onRetry?.let { retry -> { retry(item) } })
+            } else if (item.edited) {
+                Text(
+                    "已编辑",
+                    style = CaptionTextStyle,
+                    color = palette.ink3,
+                    modifier = Modifier.padding(top = Space.imageGap, end = Space.xs),
+                )
+            }
             if (item.reaction != null) ReactionPill(item.reaction, Alignment.End)
             if (seen) {
-                Row(Modifier.padding(top = 2.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(top = Space.imageGap, end = Space.xs), verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         Icons.Outlined.DoneAll,
                         contentDescription = "已读",
@@ -355,59 +404,135 @@ internal fun ChatMessage(
                     )
                 }
             }
+            }
         }
-        is ChatItem.UserSticker -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            StickerBubble(item.file)
+        is ChatItem.UserSticker -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+            MessageActions(
+                mine = true,
+                itemId = item.id,
+                hasReaction = item.reaction != null,
+                onReply = onReply?.let { cb -> { cb(ChatItem.Quote(true, item.quoteText())) } },
+                onForward = onForward?.let { cb -> { cb(item) } },
+                onDelete = onDelete?.let { cb -> { cb(item) } },
+            ) { mod -> StickerBubble(item.file, mod) }
+            if (item.reaction != null) ReactionPill(item.reaction, Alignment.End)
         }
-        is ChatItem.UserImage -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            ImageBubble(item.file) { onOpenImage(item.file) }
+        is ChatItem.UserImage -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+            MessageActions(
+                mine = true,
+                itemId = item.id,
+                onReply = onReply?.let { cb -> { cb(ChatItem.Quote(true, item.quoteText())) } },
+                onForward = onForward?.let { cb -> { cb(item) } },
+                onDelete = onDelete?.let { cb -> { cb(item) } },
+                onClick = { onOpenImage(item.file) },
+            ) { mod -> ImageBubble(item.file, mod) }
+            if (item.reaction != null) ReactionPill(item.reaction, Alignment.End)
         }
-        is ChatItem.UserFeedShare -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            FeedShareBubble(item, shareAvatar, onOpenImage)
+        is ChatItem.UserFeedShare -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+            MessageActions(
+                mine = true,
+                itemId = item.id,
+                onReply = onReply?.let { cb -> { cb(ChatItem.Quote(true, item.quoteText())) } },
+                onForward = onForward?.let { cb -> { cb(item) } },
+                onDelete = onDelete?.let { cb -> { cb(item) } },
+            ) { mod -> FeedShareBubble(item, shareAvatar, onOpenImage, mod) }
+            if (item.reaction != null) ReactionPill(item.reaction, Alignment.End)
         }
-        is ChatItem.AssistantImage -> Row(Modifier.fillMaxWidth()) {
-            ImageBubble(item.file) { onOpenImage(item.file) }
-        }
-        is ChatItem.Assistant -> Column(Modifier.fillMaxWidth()) {
-            CopyableBubble(
+        is ChatItem.AssistantImage -> Column(Modifier.fillMaxWidth()) {
+            MessageActions(
                 mine = false,
-                text = item.text,
-                reaction = item.reaction,
-                onReply = onReply?.let { cb -> { cb(ChatItem.Quote(false, item.text)) } },
+                itemId = item.id,
+                hasReaction = item.reaction != null,
+                onReply = onReply?.let { cb -> { cb(ChatItem.Quote(false, item.quoteText())) } },
                 onReact = onReact,
+                onForward = onForward?.let { cb -> { cb(item) } },
+                onDelete = onDelete?.let { cb -> { cb(item) } },
+                onClick = { onOpenImage(item.file) },
+            ) { mod -> ImageBubble(item.file, mod) }
+            if (item.reaction != null) ReactionPill(item.reaction, Alignment.Start)
+        }
+        is ChatItem.AssistantSticker -> Column(Modifier.fillMaxWidth()) {
+            MessageActions(
+                mine = false,
+                itemId = item.id,
+                hasReaction = item.reaction != null,
+                onReply = onReply?.let { cb -> { cb(ChatItem.Quote(false, item.quoteText())) } },
+                onReact = onReact,
+                onForward = onForward?.let { cb -> { cb(item) } },
+                onDelete = onDelete?.let { cb -> { cb(item) } },
+            ) { mod -> StickerBubble(item.file, mod) }
+            if (item.reaction != null) ReactionPill(item.reaction, Alignment.Start)
+        }
+        is ChatItem.Assistant -> {
+            val music = rememberMusicShare(item.text)
+            Column(Modifier.fillMaxWidth()) {
+            MessageActions(
+                mine = false,
+                itemId = item.id,
+                copyText = item.copyableText(),
+                hasReaction = item.reaction != null,
+                onReply = onReply?.let { cb -> { cb(ChatItem.Quote(false, item.quoteText())) } },
+                onReact = onReact,
+                onForward = onForward?.let { cb -> { cb(item) } },
+                onDelete = onDelete?.let { cb -> { cb(item) } },
                 onRegenerate = onRegenerate,
+                onClick = music?.let { share -> { MusicShareLauncher.open(context, share) } },
             ) { mod ->
-                Surface(color = palette.bubbleAgent, contentColor = palette.bubbleAgentInk,
-                    shape = RoundedCornerShape(
-                        topStart = Radius.bubble,
-                        topEnd = Radius.bubble,
-                        bottomEnd = Radius.bubble,
-                        bottomStart = if (groupEnd) Radius.bubbleTail else Radius.bubble,
-                    ),
-                    modifier = mod) {
-                    Text(chatRichText(item.text), Modifier.padding(horizontal = 14.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyMedium)
+                if (music != null) {
+                    MusicShareBubble(music, modifier = mod)
+                } else {
+                    Surface(color = palette.bubbleAgent, contentColor = palette.bubbleAgentInk,
+                        shape = RoundedCornerShape(
+                            topStart = Radius.bubble,
+                            topEnd = Radius.bubble,
+                            bottomEnd = Radius.bubble,
+                            bottomStart = if (groupEnd) Radius.bubbleTail else Radius.bubble,
+                        ),
+                        modifier = mod) {
+                        Text(chatRichText(item.text), Modifier.padding(horizontal = SizeTokens.bubblePadX, vertical = SizeTokens.bubblePadY), style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
             }
             if (item.reaction != null) ReactionPill(item.reaction, Alignment.Start)
+            }
         }
-        is ChatItem.UserVoice -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            VoiceBubble(item.id, item.file, item.durationMs, mine = true, player)
+        is ChatItem.UserVoice -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+            MessageActions(
+                mine = true,
+                itemId = item.id,
+                onReply = onReply?.let { cb -> { cb(ChatItem.Quote(true, item.quoteText())) } },
+                onForward = onForward?.let { cb -> { cb(item) } },
+                onDelete = onDelete?.let { cb -> { cb(item) } },
+                onClick = { if (item.file.isNotBlank()) player.toggle(item.id, File(item.file)) },
+            ) { mod -> VoiceBubble(item.id, item.file, item.durationMs, mine = true, player, mod) }
+            if (item.reaction != null) ReactionPill(item.reaction, Alignment.End)
         }
         is ChatItem.AssistantVoice -> Column(verticalArrangement = Arrangement.spacedBy(Space.sm)) {
             item.songLyrics?.let { lyrics ->
                 Surface(color = palette.bubbleAgent, contentColor = palette.bubbleAgentInk,
                     shape = RoundedCornerShape(Radius.bubble),
                     modifier = Modifier.fillMaxWidth(SizeTokens.bubbleMaxWidth).wrapContentWidth(Alignment.Start)) {
-                    Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                        Text("唱两句给你听", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    Column(Modifier.padding(horizontal = SizeTokens.bubblePadX, vertical = SizeTokens.bubblePadY)) {
+                        Text("唱两句给你听", style = CaptionTextStyle, color = MaterialTheme.colorScheme.primary)
                         Text(chatRichText(lyrics), Modifier.padding(top = Space.xs), style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
-            VoiceBubble(item.id, item.file, item.durationMs, mine = false, player, onRegenerate = onRegenerate)
+            MessageActions(
+                mine = false,
+                itemId = item.id,
+                hasReaction = item.reaction != null,
+                onReply = onReply?.let { cb -> { cb(ChatItem.Quote(false, item.quoteText())) } },
+                onReact = onReact,
+                onForward = onForward?.let { cb -> { cb(item) } },
+                onDelete = onDelete?.let { cb -> { cb(item) } },
+                onRegenerate = onRegenerate,
+                onClick = { if (item.file.isNotBlank()) player.toggle(item.id, File(item.file)) },
+            ) { mod -> VoiceBubble(item.id, item.file, item.durationMs, mine = false, player, mod) }
+            if (item.reaction != null) ReactionPill(item.reaction, Alignment.Start)
         }
         is ChatItem.Question -> NoticeCard(if (item.takeover) "你来弄一下" else "再多说一点", item.text, false)
-        // 失败只说一句人话，不给失败伪造她的气泡；重试在输入区重新发一次。
+        // 没有可重试气泡的失败（比如语音、工具调用）只留一句人话；文字失败在气泡下给重试。
         is ChatItem.Error -> Text(
             item.text,
             style = MaterialTheme.typography.labelMedium,
@@ -439,7 +564,7 @@ internal fun DayDivider(label: String = "今天") {
         style = MaterialTheme.typography.labelMedium,
         color = LocalLilyPalette.current.ink2,
         textAlign = TextAlign.Center,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = Space.group),
     )
 }
 
@@ -463,7 +588,7 @@ internal fun TypingBubble(onStop: (() -> Unit)? = null) {
             ),
         ) {
             PulsingDots(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
+                modifier = Modifier.padding(horizontal = SizeTokens.bubblePadX, vertical = SizeTokens.bubblePadVoiceY),
                 color = palette.ink2,
                 description = "正在输入",
             )
@@ -481,32 +606,92 @@ internal fun TypingBubble(onStop: (() -> Unit)? = null) {
 
 /** 撤回后的原位提示：只留一行灰字，不显示气泡、反应和已读。 */
 @Composable
-private fun RecalledNotice() {
+internal fun RecalledNotice() {
     Text(
         stringResource(R.string.chat_recalled),
         style = CaptionTextStyle,
         color = LocalLilyPalette.current.ink2,
         textAlign = TextAlign.Center,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = Space.imageGap),
     )
 }
 
-/** 长按消息弹出的统一菜单；气泡本身按内容收缩，最多占可用宽度的 84%。 */
+/** 没送出去：气泡下面一行红字，右侧一个可点的重试。 */
 @Composable
-private fun CopyableBubble(
+internal fun FailedRow(onRetry: (() -> Unit)?) {
+    val palette = LocalLilyPalette.current
+    Row(
+        Modifier.fillMaxWidth().padding(top = Space.imageGap, end = Space.xs),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.End,
+    ) {
+        Icon(
+            Icons.Outlined.ErrorOutline,
+            contentDescription = null,
+            tint = palette.danger,
+            modifier = Modifier.size(13.dp),
+        )
+        Text(
+            "没发出去",
+            style = CaptionTextStyle,
+            color = palette.danger,
+            modifier = Modifier.padding(start = Space.imageGap),
+        )
+        if (onRetry != null) {
+            Text(
+                "重试",
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.accent,
+                modifier = Modifier
+                    .tapTarget()
+                    .clip(RoundedCornerShape(Radius.sm))
+                    .clickable(onClick = onRetry)
+                    .padding(start = Space.sm, end = Space.xs)
+                    .wrapContentHeight(Alignment.CenterVertically),
+            )
+        }
+    }
+}
+
+/**
+ * 统一的长按菜单外壳：气泡、图片、语音、表情、动态卡都从这里长按出菜单。
+ *
+ * 有 [onClick] 的气泡（语音播放、看大图）用 combinedClickable，短按和长按互不抢；
+ * 其余用 pointerInput 只认长按。
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun MessageActions(
     mine: Boolean,
-    text: String,
+    itemId: Long,
     modifier: Modifier = Modifier,
-    reaction: String? = null,
+    copyText: String? = null,
+    hasReaction: Boolean = false,
     onReply: (() -> Unit)? = null,
     onReact: ((String?) -> Unit)? = null,
+    onForward: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
     onRecall: (() -> Unit)? = null,
+    onEdit: (() -> Unit)? = null,
     onRegenerate: (() -> Unit)? = null,
+    onClick: (() -> Unit)? = null,
     bubble: @Composable (Modifier) -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     var confirmRecall by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
+    val openMenu = {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        menu = true
+    }
+    val gesture = if (onClick != null) {
+        Modifier.combinedClickable(onClick = onClick, onLongClick = openMenu)
+    } else {
+        Modifier.pointerInput(itemId) {
+            detectTapGestures(onLongPress = { openMenu() })
+        }
+    }
     Box(
         modifier.fillMaxWidth(),
         contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart,
@@ -515,21 +700,19 @@ private fun CopyableBubble(
             Modifier.fillMaxWidth(SizeTokens.bubbleMaxWidth),
             contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart,
         ) {
-            bubble(Modifier.pointerInput(text) {
-                detectTapGestures(onLongPress = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    menu = true
-                })
-            })
+            bubble(gesture)
             MessageMenu(
                 expanded = menu,
                 onDismiss = { menu = false },
-                text = text,
-                hasReaction = reaction != null,
+                text = copyText,
+                hasReaction = hasReaction,
                 onReply = onReply,
                 onReact = onReact,
+                onForward = onForward,
+                onDelete = onDelete,
                 onRecall = if (mine && onRecall != null) ({ confirmRecall = true }) else null,
-                onRegenerate = if (!mine) onRegenerate else null,
+                onEdit = onEdit,
+                onRegenerate = onRegenerate,
             )
         }
     }
@@ -542,6 +725,15 @@ private fun CopyableBubble(
             onDismiss = { confirmRecall = false },
         )
     }
+    if (confirmDelete && onDelete != null) {
+        ConfirmDangerDialog(
+            title = "删掉这条？",
+            text = "只从这台手机删掉这一条，已经发生的事不会改变。",
+            confirmLabel = "删除",
+            onConfirm = { onDelete.invoke() },
+            onDismiss = { confirmDelete = false },
+        )
+    }
 }
 
 /** 菜单统一成一张圆角卡：表情一行、分隔线、下面图标+文字的等距操作行。 */
@@ -549,11 +741,14 @@ private fun CopyableBubble(
 private fun MessageMenu(
     expanded: Boolean,
     onDismiss: () -> Unit,
-    text: String,
+    text: String?,
     hasReaction: Boolean,
     onReply: (() -> Unit)?,
     onReact: ((String?) -> Unit)?,
+    onForward: (() -> Unit)?,
+    onDelete: (() -> Unit)?,
     onRecall: (() -> Unit)?,
+    onEdit: (() -> Unit)? = null,
     onRegenerate: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -577,7 +772,7 @@ private fun MessageMenu(
                         fontSize = 20.sp,
                         modifier = Modifier.clip(CircleShape)
                             .clickable { onReact(emoji); onDismiss() }
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                            .padding(horizontal = 6.dp, vertical = Space.xs),
                     )
                 }
                 if (hasReaction) {
@@ -596,14 +791,22 @@ private fun MessageMenu(
                 color = LocalLilyPalette.current.line.copy(alpha = 0.6f),
             )
         }
-        MenuAction(Icons.Outlined.ContentCopy, "复制") {
-            context.getSystemService(ClipboardManager::class.java)
-                ?.setPrimaryClip(ClipData.newPlainText("消息", text))
-            onDismiss()
+        if (text != null) {
+            MenuAction(Icons.Outlined.ContentCopy, "复制") {
+                context.getSystemService(ClipboardManager::class.java)
+                    ?.setPrimaryClip(ClipData.newPlainText("消息", text))
+                onDismiss()
+            }
         }
         onReply?.let { reply ->
             MenuAction(Icons.AutoMirrored.Outlined.Reply, "回复") {
                 reply()
+                onDismiss()
+            }
+        }
+        onForward?.let { forward ->
+            MenuAction(Icons.Outlined.Share, "转发") {
+                forward()
                 onDismiss()
             }
         }
@@ -613,9 +816,21 @@ private fun MessageMenu(
                 onDismiss()
             }
         }
+        onEdit?.let { edit ->
+            MenuAction(Icons.Outlined.Edit, "编辑") {
+                edit()
+                onDismiss()
+            }
+        }
         onRecall?.let { recall ->
             MenuAction(Icons.AutoMirrored.Outlined.Undo, "撤回", danger = true) {
                 recall()
+                onDismiss()
+            }
+        }
+        onDelete?.let { delete ->
+            MenuAction(Icons.Outlined.DeleteOutline, "删除", danger = true) {
+                delete()
                 onDismiss()
             }
         }
@@ -639,10 +854,10 @@ private fun MenuAction(icon: ImageVector, label: String, danger: Boolean = false
 
 /** 气泡里的引用块：左边一条竖线，上面是说话人，下面是原话摘要。 */
 @Composable
-private fun QuoteBlock(quote: ChatItem.Quote, peerName: String, tint: Color) {
+internal fun QuoteBlock(quote: ChatItem.Quote, peerName: String, tint: Color) {
     Row(
         Modifier.fillMaxWidth().padding(bottom = 5.dp)
-            .clip(RoundedCornerShape(8.dp)).background(tint).padding(horizontal = 8.dp, vertical = 6.dp),
+            .clip(RoundedCornerShape(Radius.sm)).background(tint).padding(horizontal = Space.sm, vertical = 6.dp),
     ) {
         Box(Modifier.width(2.dp).height(30.dp).background(LocalLilyPalette.current.ink3.copy(alpha = 0.6f)))
         Column(Modifier.padding(start = 7.dp)) {
@@ -663,7 +878,7 @@ private fun QuoteBlock(quote: ChatItem.Quote, peerName: String, tint: Color) {
 
 /** 贴在气泡下面的小反应，点一下不会误触。 */
 @Composable
-private fun ReactionPill(emoji: String, alignment: Alignment.Horizontal) {
+internal fun ReactionPill(emoji: String, alignment: Alignment.Horizontal) {
     val scale = remember { Animatable(0.8f) }
     val spec = enterTween()
     LaunchedEffect(emoji) {
@@ -673,15 +888,15 @@ private fun ReactionPill(emoji: String, alignment: Alignment.Horizontal) {
         Surface(
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier.padding(top = 2.dp)
+            modifier = Modifier.padding(top = Space.imageGap)
                 .graphicsLayer { scaleX = scale.value; scaleY = scale.value },
         ) {
-            Text(emoji, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+            Text(emoji, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = Space.imageGap))
         }
     }
 }
 
-/** 微信式语音气泡：只显示秒数与播放状态，点一下播放/停止；气泡里不带文字。 */
+/** 微信式语音气泡：只显示秒数与播放状态；点一下播放/停止，长按走统一菜单。 */
 @Composable
 private fun VoiceBubble(
     id: Long,
@@ -689,17 +904,14 @@ private fun VoiceBubble(
     durationMs: Int,
     mine: Boolean,
     player: AudioPlayer,
-    onRegenerate: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
 ) {
-    var menu by remember { mutableStateOf(false) }
-    val haptic = LocalHapticFeedback.current
     val palette = LocalLilyPalette.current
     val playingId by player.playingId.collectAsState()
     val playing = playingId == id
     val ready = path.isNotBlank()
     val seconds = maxOf(1, durationMs / 1000)
     val width = (112f + minOf(seconds, 60) * 2.2f).coerceAtMost(250f).dp
-    Box {
     Surface(
         color = if (mine) palette.bubbleUser else palette.bubbleAgent,
         contentColor = if (mine) palette.bubbleUserInk else palette.bubbleAgentInk,
@@ -708,11 +920,10 @@ private fun VoiceBubble(
         // 之前我的在右下、她的在左上，上下反着，两条根本不是同一种东西。
         shape = if (mine) RoundedCornerShape(Radius.voiceBubble, Radius.voiceBubble, Radius.voiceBubble, Radius.voiceTail)
         else RoundedCornerShape(Radius.voiceBubble, Radius.voiceTail, Radius.voiceBubble, Radius.voiceBubble),
-        onClick = { if (ready) player.toggle(id, File(path)) },
-        modifier = Modifier.width(width),
+        modifier = Modifier.width(width).then(modifier),
     ) {
         Row(
-            Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            Modifier.padding(horizontal = SizeTokens.bubblePadX, vertical = SizeTokens.bubblePadY),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // 图标永远在秒数左边、声波永远朝右：她的和我的长得一模一样，
@@ -725,32 +936,6 @@ private fun VoiceBubble(
             )
             Spacer(Modifier.weight(1f))
             VoiceStatus(ready = ready, seconds = seconds, playing = playing)
-        }
-    }
-        // 语音回复也要能重新摇一次——否则用语音回复时就找不到这个入口了。
-        if (onRegenerate != null) {
-            Box(
-                Modifier.pointerInput(Unit) {
-                    detectTapGestures(onLongPress = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        menu = true
-                    })
-                },
-            ) {
-                DropdownMenu(
-                    expanded = menu,
-                    onDismissRequest = { menu = false },
-                    shape = RoundedCornerShape(Radius.md),
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 0.dp,
-                    shadowElevation = 8.dp,
-                ) {
-                    MenuAction(Icons.Outlined.Refresh, "重新生成") {
-                        onRegenerate()
-                        menu = false
-                    }
-                }
-            }
         }
     }
 }
@@ -785,17 +970,18 @@ private fun FeedShareBubble(
     item: ChatItem.UserFeedShare,
     avatar: (@Composable () -> Unit)?,
     onOpenImage: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val palette = LocalLilyPalette.current
     // §5：卡片走 LilyCard（不描边分层）。
-    LilyCard(modifier = Modifier.width(252.dp)) {
+    LilyCard(modifier = Modifier.width(252.dp).then(modifier)) {
         Column(Modifier.fillMaxWidth()) {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
+                Modifier.fillMaxWidth().padding(horizontal = Space.md, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                avatar?.let { Box(Modifier.size(24.dp)) { it() } }
-                Column(Modifier.padding(start = if (avatar == null) 0.dp else 8.dp)) {
+                avatar?.let { Box(Modifier.size(SizeTokens.avatarHeader)) { it() } }
+                Column(Modifier.padding(start = if (avatar == null) 0.dp else Space.sm)) {
                     Text(
                         item.authorName,
                         style = MaterialTheme.typography.labelMedium,
@@ -808,25 +994,26 @@ private fun FeedShareBubble(
                 }
             }
             item.images.firstOrNull()?.let { path ->
-                val bitmap = remember(path) {
-                    runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
-                }
+                // 交给 Coil：按显示尺寸解码并复用缓存，不再在组合期同步解整张原图。
+                val painter = rememberAsyncImagePainter(model = File(path))
+                val painterState by painter.state.collectAsState()
+                val failed = painterState is AsyncImagePainter.State.Error
                 Box(
                     Modifier.fillMaxWidth().aspectRatio(4f / 3f)
                         .background(palette.surface2)
-                        .clickable(enabled = bitmap != null) { onOpenImage(path) },
+                        .clickable(enabled = !failed) { onOpenImage(path) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (bitmap != null) {
-                        Image(bitmap, "动态图片", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                    } else {
+                    if (failed) {
                         Icon(Icons.Outlined.Image, null, tint = palette.ink2)
+                    } else {
+                        Image(painter, "动态图片", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                     }
                     if (item.images.size > 1) {
                         Surface(
                             color = Color.Black.copy(alpha = 0.55f),
                             shape = CircleShape,
-                            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                            modifier = Modifier.align(Alignment.TopEnd).padding(Space.sm),
                         ) {
                             Text(
                                 "+${item.images.size - 1}",
@@ -845,7 +1032,7 @@ private fun FeedShareBubble(
                     color = palette.ink,
                     maxLines = 4,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                    modifier = Modifier.padding(horizontal = Space.md, vertical = 9.dp),
                 )
             }
         }
@@ -853,31 +1040,41 @@ private fun FeedShareBubble(
 }
 
 @Composable
-private fun StickerBubble(path: String) {
-    val bitmap = remember(path) { runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull() }
-    if (bitmap != null) {
-        Image(bitmap, contentDescription = "表情", contentScale = ContentScale.Fit, modifier = Modifier.size(104.dp))
-    } else {
-        Box(Modifier.size(104.dp), contentAlignment = Alignment.Center) {
-            Text("表情已删除", style = CaptionTextStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
+private fun StickerBubble(path: String, modifier: Modifier = Modifier) {
+    SubcomposeAsyncImage(
+        model = File(path),
+        contentDescription = "表情",
+        contentScale = ContentScale.Fit,
+        modifier = Modifier.size(SizeTokens.sticker).then(modifier),
+        // 加载中什么都不画，露出气泡底色；文件没了才写字。
+        loading = {},
+        error = {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("表情已删除", style = CaptionTextStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+    )
 }
 
-/** 照片：最长边 240dp、最高 300dp、等比裁切；点开看大图。 */
+/** 照片：最长边 240dp、最高 300dp、等比裁切；点开看大图由外层的统一手势负责。 */
 @Composable
-private fun ImageBubble(path: String, onOpen: () -> Unit) {
-    val bitmap = remember(path) { runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull() }
-    if (bitmap == null) {
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(16.dp)) {
+private fun ImageBubble(path: String, modifier: Modifier = Modifier) {
+    val painter = rememberAsyncImagePainter(model = File(path))
+    val painterState by painter.state.collectAsState()
+    if (painterState is AsyncImagePainter.State.Error) {
+        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(Radius.lg), modifier = modifier) {
             Text("图片已删除", Modifier.padding(horizontal = Space.lg, vertical = 9.dp), style = CaptionTextStyle,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         return
     }
-    val ratio = bitmap.width.toFloat() / bitmap.height.coerceAtLeast(1)
+    // 解码完才有真实宽高比；之前先按 4:3 占位，尺寸变化交给 animateContentSize，避免气泡先缩后涨。
+    val intrinsic = painter.intrinsicSize
+    // 还没解码出来时 intrinsicSize 是 Size.Unspecified，直接读 width 会抛 IllegalStateException。
+    val known = intrinsic.isSpecified && intrinsic.width > 0f && intrinsic.height > 0f
     val maxW = 240f
     val maxH = 300f
+    val ratio = if (known) intrinsic.width / intrinsic.height else 4f / 3f
     val width: Dp
     val height: Dp
     if (ratio >= maxW / maxH) {
@@ -887,12 +1084,21 @@ private fun ImageBubble(path: String, onOpen: () -> Unit) {
         height = maxH.dp
         width = (maxH * ratio).dp
     }
-    Image(
-        bitmap,
-        contentDescription = "照片",
-        contentScale = ContentScale.Crop,
-        modifier = Modifier.size(width, height).clip(RoundedCornerShape(16.dp)).clickable(onClick = onOpen),
-    )
+    Box(
+        Modifier.animateContentSize(sizeTween())
+            .size(width, height)
+            // 解码是异步的，先铺一层底色，避免出现一瞬间的透明空块。
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .clip(RoundedCornerShape(Radius.lg))
+            .then(modifier),
+    ) {
+        Image(
+            painter,
+            contentDescription = "照片",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
 }
 
 @Composable
@@ -901,7 +1107,7 @@ private fun NoticeCard(title: String, body: String, error: Boolean) {
     // 错误卡的颜色成对取自 token：暗色下是深红底 + 浅粉字，正文始终可读。
     val container = if (error) palette.errorContainer else MaterialTheme.colorScheme.secondaryContainer
     val content = if (error) palette.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer
-    Surface(color = container, contentColor = content, shape = RoundedCornerShape(18.dp)) {
+    Surface(color = container, contentColor = content, shape = RoundedCornerShape(Radius.bubble)) {
         Column(Modifier.fillMaxWidth().padding(Space.xl), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall, color = content)
             Text(chatRichText(body), style = MaterialTheme.typography.bodyMedium, color = content)

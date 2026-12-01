@@ -5,14 +5,21 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Live Updates：通话中把通知提升成状态栏胶囊（灵动岛）。Android 16 起才有效，低版本自动忽略。 -->
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+    <!-- 退出 App 后的通话悬浮胶囊；没授权就退回系统的通话通知。 -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- 通话页：按住说话时录音，上传给设置里配置的识别服务。 -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- 通话里「给她看」用 App 内取景取静帧；只拍单张，不录像。 -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <!-- 通话期间切 MODE_IN_COMMUNICATION 并保持外放，让播放走通信路径参与系统回声消除。 -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- lily://alarm/set opens the clock's prefilled new-alarm page (AlarmClock.ACTION_SET_ALARM). -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- 重启后重新排提醒/做梦/主动开口/钩子闹钟；AlarmManager 的闹钟不跨重启存活。 -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- 通话切到后台时继续采集麦克风，前台服务类型必须是 microphone。 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_HEALTH" />
@@ -62,6 +69,7 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
+            android:theme="@style/Theme.Lily.Starting"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -119,6 +127,21 @@
                 <action android:name="android.intent.action.DATE_CHANGED" />
             </intent-filter>
         </receiver>
+
+        <!-- 重启 / 应用更新后重排所有墙钟闹钟（提醒、做梦、主动开口、钩子看门狗）。 -->
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 她过一会儿才来看用户发的动态：到点把点赞/评论补上。 -->
+        <receiver
+            android:name=".feed.FeedReactionReceiver"
+            android:exported="false" />
 
         <!-- 拍照：把 cache 里的临时文件以 content:// 交给相机 App，不需要声明 CAMERA 权限。 -->
         <provider

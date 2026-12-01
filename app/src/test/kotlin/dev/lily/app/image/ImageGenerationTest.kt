@@ -103,7 +103,58 @@ class ImageGenerationTest {
         )
         assertTrue(prompt.contains("参考图"))
         assertTrue(prompt.contains("Lily"))
+        assertTrue(prompt.contains("前置摄像头"))
+        assertTrue(prompt.contains("前臂和手腕"))
+        assertTrue(prompt.contains("不要第三人称视角"))
+        assertFalse(prompt.contains("轻度手持感"))
         assertFalse(ImagePrompt.build(false, "在干嘛", "Lily", LifeSettings()).contains("参考图"))
+    }
+
+    @Test
+    fun bothEntryPointsShareTheSamePromptRules() {
+        val life = LifeSettings(city = "杭州", doing = "在咖啡馆看书")
+        val feedSelfie = FeedImagePrompt.build(FeedPhotoKind.SELFIE, "在咖啡馆喝拿铁", "Lily", life)
+        val chatSelfie = ImagePrompt.build(true, "给你看看我刚点的拿铁", "Lily", life)
+        // 公共规则只写在 PhotoPrompt 一处，两个入口必须拿到同样的段落。
+        listOf(
+            "脸必须和参考图完全一致",
+            "不要对镜自拍",
+            "手机本体在画框外",
+            "前臂和手腕",
+            "非插画、非二次元",
+        ).forEach { rule ->
+            assertTrue(feedSelfie.contains(rule), "feed 自拍缺少公共规则：$rule")
+            assertTrue(chatSelfie.contains(rule), "chat 自拍缺少公共规则：$rule")
+        }
+        // 物件照是另一小段差异：不锁脸、允许拍手机、本人不出镜。
+        val objectShot = ImagePrompt.build(false, "桌上的手机", "Lily", life)
+        assertFalse(objectShot.contains("参考图"))
+        assertTrue(objectShot.contains("本人不出镜"))
+    }
+
+    @Test
+    fun feedPromptLocksFaceAndForbidsMirrorSelfie() {
+        val life = LifeSettings(city = "杭州", doing = "在餐厅吃汉堡")
+        val selfie = FeedImagePrompt.build(FeedPhotoKind.SELFIE, "在餐厅吃汉堡", "Lily", life)
+        assertTrue(selfie.contains("参考图"))
+        assertTrue(selfie.contains("前置摄像头"))
+        assertTrue(selfie.contains("不要对镜自拍"))
+        assertFalse(selfie.contains("第一人称视角"))
+        assertTrue(selfie.contains("4:5"))
+        // 自拍要写清相机物理位置，而不是只写「手臂距离」；也不能再要求双手都入画。
+        assertTrue(selfie.contains("离脸 40–60 厘米"))
+        assertTrue(selfie.contains("前臂和手腕"))
+        assertTrue(selfie.contains("不要第三人称视角"))
+        assertFalse(selfie.contains("头和手都完整"))
+
+        val candid = FeedImagePrompt.build(FeedPhotoKind.CANDID, "朋友帮我拍", "Lily", life)
+        assertTrue(candid.contains("第三人称"))
+        assertTrue(candid.contains("另一个人"))
+
+        val scene = FeedImagePrompt.build(FeedPhotoKind.SCENE, "桌上的汉堡和薯条", "Lily", life)
+        assertTrue(scene.contains("正常"))
+        assertTrue(scene.contains("没有人物正脸"))
+        assertTrue(scene.contains("4:3"))
     }
 
     @Test

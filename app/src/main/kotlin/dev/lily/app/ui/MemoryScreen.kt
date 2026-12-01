@@ -41,6 +41,7 @@ import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -81,6 +82,8 @@ import dev.lily.app.R
 import dev.lily.app.dream.DreamDay
 import dev.lily.app.dream.DreamTypes
 import dev.lily.app.feed.FeedMemory
+import dev.lily.app.relationship.Milestone
+import dev.lily.app.relationship.Milestones
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -89,6 +92,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 
 data class MemoryState(
@@ -118,6 +122,12 @@ private sealed class TimelineEntry {
     data class Dream(val day: DreamDay, val text: String) : TimelineEntry() {
         override val key get() = "d-${day.date}"
         override val at get() = day.appliedAt ?: day.createdAt
+    }
+
+    /** 里程碑不是一条记忆，但日期站得住，和记忆一起排在时间线上。 */
+    data class MilestoneEntry(val milestone: Milestone) : TimelineEntry() {
+        override val key get() = "ml-${milestone.key}"
+        override val at get() = milestone.date.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
     }
 }
 
@@ -186,12 +196,13 @@ internal fun MemoryScreen(
     }
     val state by vm.state.collectAsStateWithLifecycle()
     val settings by conversation.effectiveSettings.collectAsStateWithLifecycle()
+    val relationship by conversation.relationship.state.collectAsStateWithLifecycle()
     val embedding = settings.memoryEmbedding
     val memorySearch = conversation.memorySearch
     val progress by memorySearch.progress.collectAsStateWithLifecycle()
     var searchHits by remember(conversation.id, state.query, embedding) { mutableStateOf(emptySet<String>()) }
     val personaName = settings.persona.nameOr(stringResource(R.string.app_name))
-    val pronoun = settings.persona.pronoun
+    val pronoun = personaName
     LaunchedEffect(Unit) { vm.refresh() }
     LaunchedEffect(embedding) { memorySearch.prepare() }
     LaunchedEffect(state.query, embedding, progress.indexed) {
@@ -230,7 +241,18 @@ internal fun MemoryScreen(
             else -> "语义索引 · ${progress.indexed}/${progress.total} 段"
         }
     } else null
-    MemoryTimeline(state, vm, personaName, pronoun, onBack, onOpenDream, searchHits, indexStatus, indexing)
+    MemoryTimeline(
+        state = state,
+        vm = vm,
+        personaName = personaName,
+        pronoun = pronoun,
+        onBack = onBack,
+        onOpenDream = onOpenDream,
+        searchHits = searchHits,
+        indexStatus = indexStatus,
+        indexing = indexing,
+        since = relationship.since,
+    )
     if (note != null) {
         NoteDetailSheet(
             note = note,
@@ -254,9 +276,18 @@ private fun MemoryTimeline(
     searchHits: Set<String>,
     indexStatus: String?,
     indexing: Boolean,
+    since: String,
 ) {
     val palette = LocalLilyPalette.current
-    val entries = remember(state.notes, state.dreams, state.query, searchHits) {
+    // 搜索时不掺里程碑：找某句话的人不该被节日卡挡住。
+    val milestones = remember(since, state.query) {
+        if (state.query.isBlank()) {
+            Milestones.reachedFrom(since, LocalDate.now())
+        } else {
+            emptyList()
+        }
+    }
+    val entries = remember(state.notes, state.dreams, state.query, searchHits, milestones) {
         val q = state.query.trim()
         val notes = state.notes
             .filter {
@@ -265,7 +296,8 @@ private fun MemoryTimeline(
             }
             .map { TimelineEntry.Memory(it, isInferred(it)) }
         val dreams = state.dreams.map { TimelineEntry.Dream(it, dreamLine(it)) }
-        (notes + dreams).sortedByDescending { it.at }
+        val marks = milestones.map { TimelineEntry.MilestoneEntry(it) }
+        (notes + dreams + marks).sortedByDescending { it.at }
     }
     val groups = remember(entries) { entries.groupBy { monthLabel(it.at) } }
     val lastNight = remember(state.dreams) { state.dreams.firstOrNull()?.let { rememberedCount(it) } ?: 0 }
@@ -273,7 +305,7 @@ private fun MemoryTimeline(
     Column(Modifier.fillMaxSize()) {
         if (onBack != null) {
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = Space.xs, end = Space.xl),
+                Modifier.fillMaxWidth().heightIn(min = SizeTokens.rowSingle).padding(start = Space.xs, end = Space.xl),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onBack, modifier = Modifier.size(SizeTokens.touchTarget)) {
@@ -334,16 +366,19 @@ private fun MemoryTimeline(
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 state.loading -> MemorySkeleton()
-                state.failed -> CenterHint(
+                state.failed -> LilyErrorState(
                     text = stringResource(R.string.memory_load_failed),
-                    onClick = vm::refresh,
+                    modifier = Modifier.fillMaxSize(),
+                    onRetry = vm::refresh,
                 )
-                entries.isEmpty() -> CenterHint(
+                entries.isEmpty() -> LilyEmptyState(
                     text = if (state.query.isBlank()) {
                         stringResource(R.string.memory_empty_timeline, pronoun)
                     } else {
                         stringResource(R.string.memory_no_hits)
                     },
+                    modifier = Modifier.fillMaxSize(),
+                    icon = Icons.AutoMirrored.Outlined.MenuBook,
                 )
                 else -> TimelineList(state, groups, vm, pronoun)
             }
@@ -364,10 +399,10 @@ private fun MemorySearch(query: String, onQueryChange: (String) -> Unit, modifie
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = Space.lg, end = Space.xs),
+            Modifier.fillMaxWidth().heightIn(min = SizeTokens.touchTarget).padding(start = Space.lg, end = Space.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Outlined.Search, contentDescription = null, tint = palette.ink2, modifier = Modifier.size(16.dp))
+            Icon(Icons.Outlined.Search, contentDescription = null, tint = palette.ink2, modifier = Modifier.size(IconSize.sm))
             BasicTextField(
                 value = query,
                 onValueChange = onQueryChange,
@@ -429,6 +464,7 @@ private fun TimelineList(
                                 onClick = { vm.open(entry.note.permalink) },
                             )
                             is TimelineEntry.Dream -> DreamRow(entry.text, pronoun)
+                            is TimelineEntry.MilestoneEntry -> MilestoneRow(entry.milestone)
                         }
                     }
                 }
@@ -497,7 +533,7 @@ private fun NoteRow(note: Note, inferred: Boolean, pronoun: String, onClick: () 
                     lineHeight = TypeScale.micro.line,
                 ),
                 color = palette.ink2,
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = Space.xs),
             )
         }
     }
@@ -550,6 +586,49 @@ private fun DreamRow(text: String, pronoun: String) {
     }
 }
 
+/** 里程碑：浅浅一条，不抢句子的位置，也不能点开——它不是一个可编辑的记忆。 */
+@Composable
+private fun MilestoneRow(milestone: Milestone) {
+    val palette = LocalLilyPalette.current
+    Row(
+        Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+        verticalAlignment = Alignment.Top,
+    ) {
+        TimelineRail(accent = true)
+        Surface(
+            Modifier.weight(1f).padding(end = Space.page, top = 10.dp, bottom = 10.dp),
+            shape = RoundedCornerShape(Radius.md),
+            color = palette.accentSoft,
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.md),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Outlined.Favorite,
+                    contentDescription = null,
+                    tint = palette.accentOnSoft,
+                    modifier = Modifier.size(14.dp),
+                )
+                Text(
+                    milestone.label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.accentOnSoft,
+                    modifier = Modifier.weight(1f).padding(start = Space.sm),
+                )
+                Text(
+                    "${milestone.date.monthValue} 月 ${milestone.date.dayOfMonth} 日",
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = TypeScale.micro.size,
+                        lineHeight = TypeScale.micro.line,
+                    ),
+                    color = palette.accentOnSoft,
+                )
+            }
+        }
+    }
+}
+
 /** 只在有整理结果时显示入口。 */
 @Composable
 private fun NightEntry(count: Int, pronoun: String, onClick: () -> Unit) {
@@ -560,7 +639,7 @@ private fun NightEntry(count: Int, pronoun: String, onClick: () -> Unit) {
         modifier = Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = Space.md),
     ) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onClick)
+            Modifier.fillMaxWidth().heightIn(min = SizeTokens.rowSingle).clickable(onClick = onClick)
                 .padding(horizontal = Space.lg, vertical = Space.sm),
             horizontalArrangement = Arrangement.spacedBy(Space.sm),
             verticalAlignment = Alignment.CenterVertically,
@@ -582,29 +661,6 @@ private fun NightEntry(count: Int, pronoun: String, onClick: () -> Unit) {
     }
 }
 
-@Composable
-private fun CenterHint(text: String, onClick: (() -> Unit)? = null) {
-    val palette = LocalLilyPalette.current
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(
-            Modifier.padding(horizontal = Space.page),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(Space.sm),
-        ) {
-            Box(Modifier.size(48.dp).background(palette.accentSoft, CircleShape), contentAlignment = Alignment.Center) {
-                Icon(Icons.AutoMirrored.Outlined.MenuBook, contentDescription = null, tint = palette.accentOnSoft)
-            }
-            if (onClick != null) {
-                TextButton(onClick = onClick, modifier = Modifier.tapTarget()) {
-                    Text(text, textAlign = TextAlign.Center)
-                }
-            } else {
-                Text(text, style = MaterialTheme.typography.bodyMedium, color = palette.ink2, textAlign = TextAlign.Center)
-            }
-        }
-    }
-}
-
 /** 加载态只给三行句子骨架，不转圈。 */
 @Composable
 private fun MemorySkeleton() {
@@ -612,8 +668,8 @@ private fun MemorySkeleton() {
     Column(Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = Space.md)) {
         repeat(3) {
             Column(Modifier.fillMaxWidth().padding(vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(Space.sm)) {
-                Box(Modifier.fillMaxWidth(0.72f).height(12.dp).clip(RoundedCornerShape(6.dp)).background(palette.line))
-                Box(Modifier.fillMaxWidth(0.42f).height(10.dp).clip(RoundedCornerShape(6.dp)).background(palette.line))
+                Box(Modifier.fillMaxWidth(0.72f).height(12.dp).clip(RoundedCornerShape(Radius.bubbleTail)).background(palette.line))
+                Box(Modifier.fillMaxWidth(0.42f).height(10.dp).clip(RoundedCornerShape(Radius.bubbleTail)).background(palette.line))
             }
         }
     }

@@ -2,7 +2,6 @@ package dev.lily.app.ui
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -29,7 +28,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -40,14 +38,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImagePainter
+import coil3.compose.rememberAsyncImagePainter
+import coil3.request.ImageRequest
 import dev.lily.app.AppGraph
 import dev.lily.app.portrait.PortraitStore
 import kotlinx.coroutines.Dispatchers
@@ -74,10 +73,26 @@ fun PortraitAvatar(
     },
 ) {
     val state by store.state.collectAsStateWithLifecycle()
-    val bitmap = rememberFileBitmap(state.current?.path)
-    if (bitmap != null) {
+    val context = LocalContext.current
+    val current = state.current
+    // 头像固定写 current.jpg：路径不变、内容会变。把保存时间带进缓存键，
+    // 换完头像才能立刻看到新图；解码尺寸交给 Coil 按 26–40dp 的实际显示大小决定。
+    val request = remember(current) {
+        current?.let { c ->
+            val file = File(c.path)
+            ImageRequest.Builder(context)
+                .data(file)
+                .memoryCacheKey("${c.path}#${c.at}")
+                .diskCacheKey("${c.path}#${c.at}")
+                .build()
+        }
+    }
+    val painter = rememberAsyncImagePainter(model = request)
+    // Coil 3 的 painter.state 是 StateFlow，必须收集，直接拿它做 is 判断永远不成立。
+    val painterState by painter.state.collectAsStateWithLifecycle()
+    if (painterState is AsyncImagePainter.State.Success) {
         Image(
-            bitmap = bitmap,
+            painter = painter,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = modifier.size(size).clip(CircleShape),
@@ -161,7 +176,7 @@ fun PortraitCard(graph: AppGraph, store: PortraitStore = graph.portrait) {
         ) {
             Text("现在的样子", style = MaterialTheme.typography.titleSmall)
             Row(horizontalArrangement = Arrangement.spacedBy(Space.md), verticalAlignment = Alignment.CenterVertically) {
-                PortraitAvatar(graph, 64.dp, store = store)
+                PortraitAvatar(graph, SizeTokens.avatarProfile, store = store)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         if (state.current == null) "还没有放照片" else "这张在用",
@@ -197,7 +212,7 @@ fun PortraitCard(graph: AppGraph, store: PortraitStore = graph.portrait) {
 }
 
 /** 解码时按 EXIF 方向摆正，居中裁成正方形，长边压到 [maxSize] 以内。 */
-private fun decodeSquare(context: Context, uri: Uri, maxSize: Int): Bitmap {
+internal fun decodeSquare(context: Context, uri: Uri, maxSize: Int): Bitmap {
     val source = ImageDecoder.createSource(context.contentResolver, uri)
     val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
         val width = info.size.width
@@ -217,7 +232,7 @@ private fun decodeSquare(context: Context, uri: Uri, maxSize: Int): Bitmap {
 
 /** 设计稿的渐变剪影占位：没有头像时使用。 */
 @Composable
-private fun PortraitSilhouette(modifier: Modifier = Modifier) {
+internal fun PortraitSilhouette(modifier: Modifier = Modifier) {
     val palette = LocalLilyPalette.current
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.4f
     val colors = if (dark) listOf(palette.surface2, palette.accentSoft) else listOf(palette.surface2, palette.line2)
@@ -230,19 +245,4 @@ private fun PortraitSilhouette(modifier: Modifier = Modifier) {
             size = Size(size.width * 0.74f, size.height * 0.58f),
         )
     }
-}
-
-/** 只按路径缓存解码结果，避免每次重组都读盘。 */
-@Composable
-private fun rememberFileBitmap(path: String?): ImageBitmap? {
-    val bitmap by produceState<ImageBitmap?>(initialValue = null, path) {
-        value = if (path == null) {
-            null
-        } else {
-            withContext(Dispatchers.IO) {
-                runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
-            }
-        }
-    }
-    return bitmap
 }

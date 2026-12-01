@@ -2,6 +2,7 @@ package dev.lily.app.ui
 
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -13,7 +14,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,6 +46,35 @@ import androidx.compose.ui.unit.dp
 
 /** 三个点里最暗的那个也要看得见——不然动画起点会像坏掉了。 */
 private const val DOT_MIN_ALPHA = 0.32f
+
+/**
+ * 呼吸相位（0..1，循环）：周期变了只改变速度，**不重置相位**。
+ *
+ * 周期本身用 400ms 插值过去，所以「接通」「开口」这些换挡时刻是平滑变速，
+ * 而不是像直接把 duration 写进 infiniteRepeatable 那样从 0 重新起跑、抽一下。
+ */
+@Composable
+internal fun rememberBreathingPhase(periodMillis: Int, enabled: Boolean = true): Float {
+    val target = periodMillis.coerceAtLeast(1).toFloat()
+    val period by animateFloatAsState(
+        targetValue = target,
+        animationSpec = if (enabled) tween(400, easing = Motion.easing) else tween(0),
+        label = "breath-period",
+    )
+    var phase by remember { mutableStateOf(0f) }
+    LaunchedEffect(enabled) {
+        if (!enabled) return@LaunchedEffect
+        var last = withFrameNanos { it }
+        while (true) {
+            withFrameNanos { now ->
+                val elapsedMs = (now - last) / 1_000_000f
+                last = now
+                phase = (phase + elapsedMs / period.coerceAtLeast(1f)) % 1f
+            }
+        }
+    }
+    return if (enabled) phase else 0.5f
+}
 
 /**
  * 三个依次呼吸的点：最通用的一种「还在等」。
@@ -267,21 +302,13 @@ internal fun VoiceOrb(
     description: String? = null,
 ) {
     val motion = LocalMotionEnabled.current
-    val transition = rememberInfiniteTransition(label = "orb")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            tween(
-                durationMillis = when (state) {
-                    OrbState.Waiting -> 3600
-                    OrbState.Listening -> 2400
-                    OrbState.Speaking -> 1150
-                },
-                easing = LinearEasing,
-            ),
-        ),
-        label = "orb-phase",
+    val phase = rememberBreathingPhase(
+        periodMillis = when (state) {
+            OrbState.Waiting -> 3600
+            OrbState.Listening -> 2400
+            OrbState.Speaking -> 1150
+        },
+        enabled = motion,
     )
     Canvas(
         modifier

@@ -131,22 +131,12 @@ fun SafetyScreen(graph: AppGraph, onBack: () -> Unit) {
         }
     }
     if (confirmClear) {
-        AlertDialog(
-            onDismissRequest = { confirmClear = false },
-            title = { Text(stringResource(R.string.safety_clear_title)) },
-            text = { Text(stringResource(R.string.safety_clear_text)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        vm.clear()
-                        confirmClear = false
-                    },
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                ) { Text(stringResource(R.string.safety_clear_yes)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmClear = false }) { Text(stringResource(R.string.cancel)) }
-            },
+        ConfirmDangerDialog(
+            title = stringResource(R.string.safety_clear_title),
+            text = stringResource(R.string.safety_clear_text),
+            confirmLabel = stringResource(R.string.safety_clear_yes),
+            onConfirm = { vm.clear() },
+            onDismiss = { confirmClear = false },
         )
     }
 }

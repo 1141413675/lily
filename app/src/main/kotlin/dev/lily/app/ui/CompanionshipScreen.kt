@@ -45,7 +45,7 @@ internal fun CompanionshipScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Space.lg),
         ) {
-            PortraitAvatar(graph, size = 48.dp, store = conversation.portrait)
+            PortraitAvatar(graph, size = SizeTokens.avatarRow, store = conversation.portrait)
             Text(
                 name,
                 style = MaterialTheme.typography.titleMedium,

@@ -3,7 +3,9 @@ package dev.lily.app.voice
 import android.app.Service
 import android.content.Intent
 import android.os.IBinder
+import dev.lily.app.LilyApp
 import dev.lily.app.Notifier
+import dev.lily.app.R
 
 /**
  * 通话期间的前台服务：让麦克风与通话在后台继续，并在状态栏留一条通话类持续通知。
@@ -29,9 +31,17 @@ class CallService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val startedAt = intent?.getLongExtra(EXTRA_STARTED_AT, 0L)?.takeIf { it > 0 }
             ?: System.currentTimeMillis()
-        startForeground(Notifier.ID_CALL, Notifier(this).call(startedAt))
+        // 通知上写正在通话的是谁，而不是笼统的应用名。
+        startForeground(Notifier.ID_CALL, Notifier(this, ::callerName).call(startedAt))
         return START_NOT_STICKY
     }
+
+    private fun callerName(): String = runCatching {
+        val graph = (application as LilyApp).graph
+        val agentId = graph.activeCallAgentId()
+        graph.conversation(agentId ?: return@runCatching getString(R.string.app_name))
+            ?.effectiveSettings?.value?.persona?.nameOr(getString(R.string.app_name))
+    }.getOrNull() ?: getString(R.string.app_name)
 
     override fun onDestroy() {
         stopForeground(STOP_FOREGROUND_REMOVE)

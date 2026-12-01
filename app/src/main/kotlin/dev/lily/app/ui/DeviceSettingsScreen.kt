@@ -29,7 +29,6 @@ import dev.lily.device.DaySchedule
 internal fun DeviceSettingsScreen(graph: AppGraph, onBack: () -> Unit) {
     var granted by remember { mutableStateOf(false) }
     var schedule by remember { mutableStateOf<DaySchedule?>(null) }
-    var mediaOn by remember { mutableStateOf(true) }
     val context = LocalContext.current
 
     val requestCalendar = rememberLauncherForActivityResult(
@@ -68,14 +67,7 @@ internal fun DeviceSettingsScreen(graph: AppGraph, onBack: () -> Unit) {
             }
         }
 
-        SettingsGroup(stringResource(R.string.settings_device_media)) {
-            SettingsRow(
-                title = stringResource(R.string.settings_device_media),
-                description = stringResource(R.string.settings_device_media_desc),
-                trailing = {
-                    LilySwitch(checked = mediaOn, onCheckedChange = { mediaOn = it })
-                },
-            )
+        SettingsGroup {
             // 通知使用权：系统里手动给的，装 App 时拿不到。
             SettingsRow(
                 title = stringResource(R.string.settings_device_media_know),

@@ -64,6 +64,7 @@ fun ChatBackgroundSection(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var msg by remember { mutableStateOf<String?>(null) }
+    var msgFailed by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
@@ -89,8 +90,10 @@ fun ChatBackgroundSection(
                     blur = maxOf(appearance.blur, 6),
                 )))
                 msg = context.getString(R.string.appearance_image_ready)
+                msgFailed = false
             } else {
                 msg = context.getString(R.string.appearance_image_failed)
+                msgFailed = true
             }
         }
     }
@@ -99,7 +102,7 @@ fun ChatBackgroundSection(
     SettingsGroup("聊天预览") {
         Box(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.lg))
-                .border(1.dp, palette.line, RoundedCornerShape(Radius.lg)),
+                .border(SizeTokens.hairline, palette.line, RoundedCornerShape(Radius.lg)),
         ) {
             Box(Modifier.matchParentSize()) { ChatBackgroundLayer(appearance) }
             Column(
@@ -142,8 +145,8 @@ fun ChatBackgroundSection(
                     onClick = { onChange(appearance.copy(background = appearance.background.copy(backdrop = item))) },
                     shape = RoundedCornerShape(Radius.pill),
                     color = if (selected) palette.accent else palette.surface2,
-                    border = if (selected) null else BorderStroke(1.dp, palette.line2),
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    border = if (selected) null else BorderStroke(SizeTokens.hairline, palette.line2),
+                    modifier = Modifier.weight(1f).heightIn(min = SizeTokens.touchTarget),
                 ) {
                     Box(Modifier.padding(horizontal = Space.sm, vertical = Space.xs), contentAlignment = Alignment.Center) {
                         Text(
@@ -214,7 +217,7 @@ fun ChatBackgroundSection(
                 colors = ButtonDefaults.textButtonColors(contentColor = LocalLilyPalette.current.ink2),
             ) { Text(stringResource(R.string.appearance_image_remove)) }
         }
-        msg?.let { SettingsNote(it) }
+        msg?.let { if (msgFailed) LilyErrorNotice(it) else SettingsNote(it) }
         SettingsNote(stringResource(R.string.appearance_contrast_note))
     }
 }
@@ -246,7 +249,7 @@ private fun AppearanceSlider(
         // 圆点外留一圈表面色，压住轨道边缘，看起来像按键而不是刻度。
         thumb = {
             Box(
-                Modifier.size(20.dp).clip(CircleShape).background(palette.accent)
+                Modifier.size(IconSize.lg).clip(CircleShape).background(palette.accent)
                     .border(2.dp, palette.surface, CircleShape),
             )
         },

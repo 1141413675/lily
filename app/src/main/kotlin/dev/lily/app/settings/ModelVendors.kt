@@ -65,8 +65,9 @@ enum class ModelVendor(
     ),
     DEEPSEEK(
         displayName = "DeepSeek",
-        baseUrl = "https://api.deepseek.com/v1",
-        models = listOf("deepseek-chat", "deepseek-reasoner"),
+        // 官方文档（2026-12 抓取）的 base_url 不带 /v1；/chat/completions 直接挂在域名下。
+        baseUrl = "https://api.deepseek.com",
+        models = listOf("deepseek-flash", "deepseek-v4-pro"),
         keyHint = "DeepSeek 的密钥（sk- 开头）",
     ),
     MOONSHOT(
@@ -224,6 +225,28 @@ enum class ModelVendor(
 
     val defaultModel: String get() = models.firstOrNull().orEmpty()
 
+    /**
+     * [model] 是不是这一家的模型。
+     *
+     * 只拒绝能确认属于别家的名字（比如把 `doubao-*` 发给 DeepSeek、把 `deepseek-*` 发给方舟）；
+     * 用户自己敲的其它模型名一律保留，不在目录里也照样能发。
+     */
+    fun ownsModel(model: String): Boolean {
+        val m = model.trim()
+        if (m.isEmpty()) return false
+        if (this == CUSTOM) return true
+        if (models.any { it.equals(m, ignoreCase = true) }) return true
+        return when (this) {
+            DEEPSEEK -> m.startsWith("deepseek", ignoreCase = true)
+            ARK -> ArkCatalog.byId(m) != null || !m.startsWith("deepseek", ignoreCase = true)
+            else -> true
+        }
+    }
+
+    /** 生图模型只认这一家自己列出的那几个，避免把别家的图片模型带过来。 */
+    fun ownsImageModel(model: String): Boolean =
+        model.trim().isNotEmpty() && imageModels.any { it.equals(model.trim(), ignoreCase = true) }
+
     /** 向量化接口的地址；这一家没有就留空（设置页让用户自己填）。 */
     val embeddingBaseUrl: String
         get() = when (this) {
@@ -269,7 +292,9 @@ enum class ModelVendor(
      * 看出哪个支持看图，所以操作模型在这里仍给全量，由界面提示用户按厂商文档挑。
      */
     fun modelsFor(purpose: ModelPurpose): List<String> = when (purpose) {
-        ModelPurpose.CHAT, ModelPurpose.OPERATOR -> models
+        ModelPurpose.CHAT -> models
+        // 操作模型要读屏，必须是能看图的；DeepSeek 只有 flash 带图。
+        ModelPurpose.OPERATOR -> if (this == DEEPSEEK) listOf("deepseek-flash") else models
         ModelPurpose.IMAGE -> imageModels
         ModelPurpose.TTS, ModelPurpose.ASR -> emptyList()
     }

@@ -28,7 +28,8 @@ class PersonaTest {
         assertTrue(prompt.contains("你是阿岚"))
         assertFalse(prompt.contains("你是Lily"))
         assertTrue(prompt.contains("你的昵称：阿岚"))
-        assertTrue(prompt.contains("「她」"))
+        // 去代词：提示词里不再写「她」，改为明确要求不用第三人称代词。
+        assertTrue(prompt.contains("不要用第三人称代词指代自己"))
         // 安全与行为规则仍然在。
         assertTrue(prompt.contains("付款、转账"))
     }
@@ -45,13 +46,12 @@ class PersonaTest {
     }
 
     @Test
-    fun genderDecidesPronounAndNeverUsesIt() {
-        assertEquals("她", PersonaSettings(gender = Gender.FEMALE).pronoun)
-        assertEquals("他", PersonaSettings(gender = Gender.MALE).pronoun)
-        assertEquals("TA", PersonaSettings(gender = Gender.UNSPECIFIED).pronoun)
+    fun genderNeverEntersThePrompt() {
         Gender.entries.forEach {
-            assertNotEquals("它", it.pronoun)
-            assertTrue(PersonaPrompt.section(PersonaSettings(gender = it)).contains("「${it.pronoun}」"))
+            val prompt = PersonaPrompt.section(PersonaSettings(gender = it))
+            assertFalse(prompt.contains("用「她」"))
+            assertFalse(prompt.contains("用「他」"))
+            assertFalse(prompt.contains("TA"))
         }
     }
 

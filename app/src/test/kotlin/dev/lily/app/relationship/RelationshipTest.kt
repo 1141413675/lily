@@ -227,7 +227,7 @@ class RelationshipTest {
     @Test
     fun `prompt states every hard boundary and the neutral tone`() {
         val section = RelationshipPrompt.section(relationship(), RelationSettings())
-        listOf("不假装拥有身体", "不虚构共同记忆", "愧疚", "不索要隐私", "不诱导付费").forEach {
+        listOf("不要说自己在手机里", "不虚构共同记忆", "愧疚", "不索要隐私", "不诱导付费").forEach {
             assertTrue(section.contains(it), it)
         }
         val neutral = RelationshipPrompt.section(relationship(), RelationSettings(neutralTone = true))

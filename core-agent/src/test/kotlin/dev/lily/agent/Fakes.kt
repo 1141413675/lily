@@ -225,11 +225,14 @@ fun builtInToolNames(
     calendar: Boolean = false,
     media: Boolean = false,
     followUp: Boolean = false,
+    web: Boolean = false,
 ): List<String> = AgentTools.specs
     .filter {
         when (it.name) {
             AgentTools.SEND_IMAGE -> sendImage
             AgentTools.POST_DYNAMIC -> postDynamic
+            // 联网工具也一样：没接搜索/抓取就不出现在清单里，她也就不会假装查得到。
+            AgentTools.WEB_SEARCH, AgentTools.READ_URL -> web
             // 健康数据同理：设备没接上就不出现，她也就不会假装读得到。
             AgentTools.HEALTH_QUERY -> health
             AgentTools.CALENDAR_QUERY -> calendar

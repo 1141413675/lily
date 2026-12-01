@@ -192,8 +192,9 @@ class RunnerSmokeTest {
         val text = out.toString(Charsets.UTF_8)
         assertEquals(1, code, text)
         assertEquals(0, wda.count("/actions"), wda.paths.toString())
-        assertTrue("已自动拒绝" in text, text)
-        assertTrue("被安全模块拦下" in text, text)
+        // 「付款」在任务目标这一层就被硬拒绝，不会进模型，也走不到动作确认。
+        assertTrue("这个得你自己来" in text, text)
+        assertTrue("任务未完成（0 步）" in text, text)
     }
 
     @Test fun askUsesMcpToolsAndDeniesWritesWithoutAUser() {

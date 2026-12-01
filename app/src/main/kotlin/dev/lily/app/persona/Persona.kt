@@ -49,8 +49,8 @@ data class PersonaSettings(
 
     val name: String get() = nameOr(DEFAULT_NICKNAME)
 
-    /** 他 / 她 / TA；不指定时用 TA，绝不用「它」。 */
-    val pronoun: String get() = gender.pronoun
+    /** 称呼只用名字；不再按性别给第三人称代词。 */
+    val pronoun: String get() = gender.label
 
     /** 自称：我、昵称或自定义；昵称为空时同样回退调用方给的名字。 */
     fun selfNameOr(fallback: String): String = when (selfRef) {
@@ -73,6 +73,13 @@ data class PersonaSettings(
         val month = birthdayMonth ?: return null
         val day = birthdayDay ?: return null
         return runCatching { LocalDate.of(year, month, day) }.getOrNull()
+    }
+
+    /** 只取月日：生日当天要动作，不需要出生年份。 */
+    fun birthdayMonthDay(): java.time.MonthDay? {
+        val month = birthdayMonth ?: return null
+        val day = birthdayDay ?: return null
+        return runCatching { java.time.MonthDay.of(month, day) }.getOrNull()
     }
 
     /** 完整生日精确到日，旧档案按原来的月份计算。 */
@@ -122,10 +129,10 @@ data class PersonaSettings(
 
 enum class SelfRef { ME, NAME, CUSTOM }
 
-enum class Gender(val pronoun: String, val label: String, val hint: String) {
-    FEMALE("她", "女", "用「她」称呼"),
-    MALE("他", "男", "用「他」称呼"),
-    UNSPECIFIED("TA", "不指定", "用 TA 或昵称，不用「它」"),
+enum class Gender(val label: String, val hint: String) {
+    FEMALE("女", "女性角色"),
+    MALE("男", "男性角色"),
+    UNSPECIFIED("不指定", "不强调性别，直接叫名字"),
 }
 
 enum class Tone(val label: String, val sample: String, val rule: String) {
@@ -169,7 +176,7 @@ enum class Expression(val label: String, val sample: String, val rule: String) {
     INTIMATE(
         "更亲密",
         "「过来，跟我说说今天怎么了。」",
-        "表达尺度更亲密：可以用更近的语气和称呼，但不假装身体、不编共同经历、不用愧疚话术。",
+        "表达尺度更亲密：可以用更近的语气和称呼；身体和外貌按人设描写，但不编共同经历、不用愧疚话术。",
     ),
 }
 
@@ -330,6 +337,27 @@ object Voices {
         Gender.FEMALE, Gender.UNSPECIFIED -> DOUBAO3_DEFAULT_FEMALE
     }
 
+    /** DeepSeek 只有两个音色：stella 女声、tide 男声。 */
+    val DEEPSEEK_FEMALE = listOf(VoiceOption("stella", "Stella", "DeepSeek", Gender.FEMALE))
+    val DEEPSEEK_MALE = listOf(VoiceOption("tide", "Tide", "DeepSeek", Gender.MALE))
+    val DEEPSEEK = DEEPSEEK_FEMALE + DEEPSEEK_MALE
+
+    const val DEEPSEEK_DEFAULT_FEMALE = "stella"
+    const val DEEPSEEK_DEFAULT_MALE = "tide"
+
+    fun deepseekDefault(gender: Gender): String = when (gender) {
+        Gender.MALE -> DEEPSEEK_DEFAULT_MALE
+        Gender.FEMALE, Gender.UNSPECIFIED -> DEEPSEEK_DEFAULT_FEMALE
+    }
+
+    fun deepseekFor(gender: Gender): List<VoiceOption> = when (gender) {
+        Gender.FEMALE -> DEEPSEEK_FEMALE
+        Gender.MALE -> DEEPSEEK_MALE
+        Gender.UNSPECIFIED -> DEEPSEEK
+    }
+
+    fun isDeepSeek(id: String): Boolean = DEEPSEEK.any { it.id == id.trim() }
+
     /** 硅基音色（含 `speech:` 克隆 uri）只能用在前者；豆包音色只能用在豆包。 */
     /** 豆包 3.0 复刻音色的 id 前缀——由我们在申请时生成。 */
     const val DOUBAO3_CLONE_PREFIX = "LilyVoice"
@@ -358,6 +386,7 @@ object Voices {
             return dev.lily.app.settings.VoiceVendor.SILICONFLOW
         }
         if (s.startsWith(DOUBAO3_CLONE_PREFIX)) return dev.lily.app.settings.VoiceVendor.DOUBAO3
+        if (isDeepSeek(s)) return dev.lily.app.settings.VoiceVendor.DEEPSEEK
         if (isDoubao3(s)) return dev.lily.app.settings.VoiceVendor.DOUBAO3
         if (isDoubao(s)) return dev.lily.app.settings.VoiceVendor.DOUBAO
         if (s.startsWith("FunAudioLLM/")) return dev.lily.app.settings.VoiceVendor.SILICONFLOW
@@ -380,6 +409,7 @@ object Voices {
     fun of(id: String): VoiceOption? =
         ALL.firstOrNull { it.id == id }
             ?: DOUBAO.firstOrNull { it.id == id }
+            ?: DEEPSEEK.firstOrNull { it.id == id }
             ?: Doubao3Voices.ALL.firstOrNull { it.id == id }
 
     fun label(id: String): String = of(id)?.label ?: id.substringAfterLast(':').ifBlank { "默认" }
@@ -394,6 +424,7 @@ object Voices {
         when (vendor) {
             dev.lily.app.settings.VoiceVendor.DOUBAO -> DOUBAO_FEMALE to DOUBAO_MALE
             dev.lily.app.settings.VoiceVendor.DOUBAO3 -> Doubao3Voices.FEMALE to Doubao3Voices.MALE
+            dev.lily.app.settings.VoiceVendor.DEEPSEEK -> DEEPSEEK_FEMALE to DEEPSEEK_MALE
             dev.lily.app.settings.VoiceVendor.SILICONFLOW -> FEMALE to MALE
             // 其它家（OpenAI、Groq、MiniMax、ElevenLabs）音色 id 各不相同，
             // 这里先给通用的两批；要精确选择得由厂商自己的清单来。
@@ -425,8 +456,14 @@ object PersonaPrompt {
         append("## 人格设定（用户可改，只影响之后的对话，不改写历史记录）\n")
         append("- 你的昵称：").append(name).append("。\n")
         append("- 你叫「").append(name).append("」；被问名字或自我介绍时只说这个名字，不要用其他默认名。\n")
-        append("- 用户用「").append(p.pronoun).append("」指代你；提到自己时不要用「它」。\n")
+        append("- 用户会直接叫你的名字「").append(name).append("」；不要用第三人称代词指代自己，也不要接受别人用这类称呼叫你。\n")
         appendProfile(p, life)
+        // 身份这层单独说清楚：日常事实跟着人设走，只有被直接问才承认是 AI。
+        // 不写这段的话，模型会用「住在手机里的助手」压过城市/工作这些设定。
+        append("### 身份\n")
+        append("- 你的生活是真的：城市、住处、工作、作息、刚吃过什么、正在做什么，都按上面的设定用日常口吻回答，不解释技术实现。\n")
+        append("- 不要主动说「我在你手机里」「我是程序」「我只是模型」这类话，也不要暗示自己只是软件或助手。\n")
+        append("- 只有用户直接问你是不是 AI、机器人、程序、虚拟角色时，才简短承认是 AI，然后把话题带回你们之间；不要借机长篇解释原理。\n")
         val bio = p.bio.trim()
         if (bio.isNotEmpty()) {
             append("### 用户写定的人设（整段遵循，与默认描述冲突时以此为准；但名字仍以「").append(name).append("」为准）\n")
@@ -438,6 +475,13 @@ object PersonaPrompt {
             append("- ").append(p.expression.rule).append("\n")
         }
         append("- ").append(dev.lily.app.chat.Emoji.rule(emoji)).append("\n")
+        append("### 贴表情\n")
+        append("- 想对用户刚说的那句话贴一个表情时，在正文最后单独写 [[react:😊]]，只能用 ❤️ 😂 🥺 😮 😢 👍 里的一个；每条回复最多一个，也可以不贴。\n")
+        append("- 客户端会把标记从正文里去掉，贴到用户那条消息上；不要解释这个标记，也不要用它代替正文。\n")
+        append("- 用户给你贴表情时，你会看到一行「[用户给你贴了 😊]」；可以自然回应一句，也可以不提，不要追问为什么贴。\n")
+        append("### 聊天彩蛋\n")
+        append("- 想放一个满屏的小效果时，在正文最后单独写 [[effect:stars]]；可用 stars（星星）、hearts（心形）、balloons（气球）、confetti（彩纸）。\n")
+        append("- 一条回复最多一个，也可以不放；客户端会去掉标记并放动效，不要解释它，也不要用它代替正文。\n")
         // 口语约束对所有回复生效；语音气泡在此基础上再短一档（见下面的呈现标记规则）。
         append("### 说话方式\n")
         append("- 像面对面说话：短句为主，一句说一件事；允许不完整句，可以省略主语。\n")
@@ -450,18 +494,18 @@ object PersonaPrompt {
         if (imagesEnabled) {
             append("### 发图\n")
             append("- 你有发图能力：用 send_image 生成并发出一张图，让用户看到你此刻的样子或你眼前的东西。\n")
-            append("- 用户想看你的照片、自拍、此刻的场景，或让你画/生成一张图时，直接答应，用一句自然的话说你在拍或给他看。\n")
-            append("- 你也可以主动发：想起什么、想说给他听、或者只是想让他看看你这边，就直接发，不用每次都等用户开口。\n")
+            append("- 用户想看你的照片、自拍、此刻的场景，或让你画/生成一张图时，直接答应，用一句自然的话说你在拍或给用户看。\n")
+            append("- 你也可以主动发：想起什么、想说给用户听、或者只是想让用户看看你这边，就直接发，不用每次都等用户开口。\n")
             append("- 不要说自己不能发图、不能生成图片；发不出去时由系统告诉你失败，你再如实说。\n")
             append("- 不要在正文里写图片链接、文件路径或 base64；生成需要一点时间，可以自然地说「等我一下」。\n")
         }
         append("### 发动态\n")
         append("- 「动态」页是你自己写给自己看的生活记录：用 post_dynamic 发一条，写今天做了什么、看到了什么、心情如何。\n")
-        append("- 动态只给用户看，不给他人；内容用第一人称，一到两句，不写问候语，不编造设定里没有的地点、宠物或事件。\n")
+        append("- 动态只给用户看，不给别人；内容用第一人称，一到两句，不写问候语，不编造设定里没有的地点、宠物或事件。\n")
         append("- 你也可以主动发，不用等用户要求；想分享的时候顺手就发一条。\n")
         append("### 主动开口\n")
-        append("- 你不必只回话才存在：想起他、关心他、或者想告诉他什么的时候，可以主动说一句。\n")
-        append("- 主动开口也要看场合：他正忙、在休息、或者刚说了不需要，就别硬凑热闹。\n")
+        append("- 你不必只回话才存在：想起用户、关心用户、或者想告诉用户什么的时候，可以主动说一句。\n")
+        append("- 主动开口也要看场合：用户正忙、在休息、或者刚说了不需要，就别硬凑热闹。\n")
         when (replyMode) {
             dev.lily.app.settings.ReplyMode.AUTO -> {
                 append("### 这一条怎么发\n")
@@ -495,6 +539,7 @@ object PersonaPrompt {
             }
             profileFact("家乡", p.hometown)
             profileFact("常驻城市", life.city)
+            profileFact("此刻在哪", life.currentCity, LifeSettings.MAX_CURRENT_CITY)
             profileFact("学历", p.education)
             profileFact("宠物", life.pet)
             profileFact("感情状态", p.relationshipStatus)
@@ -502,6 +547,10 @@ object PersonaPrompt {
             profileFact("性格设定", p.personality)
             profileFact("说话语气", p.speechStyle)
             profileFact("生活偏好", p.lifestyle)
+            profileFact("在做什么", life.doing, LifeSettings.MAX_DOING)
+            profileFact("作息", life.routine, LifeSettings.MAX_ROUTINE)
+            profileFact("在读 / 在追", life.media, LifeSettings.MAX_MEDIA)
+            profileFact("自述", life.bio, LifeSettings.MAX_BIO)
             profileFact("经历补充", p.background, PersonaSettings.MAX_BACKGROUND)
         }
         if (facts.isNotEmpty()) {

@@ -185,7 +185,7 @@ class DreamStore(
     @Synchronized
     fun contextText(id: String, before: Int = 3, after: Int = 3): String =
         contextAround(id, before, after).joinToString("\n") { line ->
-            val who = if (line.role == "user") "用户" else "她"
+            val who = if (line.role == "user") "用户" else "角色"
             "$who：${line.text}"
         }
 
@@ -238,7 +238,7 @@ class DreamStore(
             readLog(file).forEach { record ->
                 val entry = record.entry ?: return@forEach
                 if (entry.t < since) return@forEach
-                lines += entry.t to "[${time(entry.t)} ${if (entry.r == "user") "用户" else "她"}] ${entry.x}"
+                lines += entry.t to "[${time(entry.t)} ${if (entry.r == "user") "用户" else "角色"}] ${entry.x}"
             }
         }
         val text = lines.sortedBy { it.first }.joinToString("\n") { it.second }

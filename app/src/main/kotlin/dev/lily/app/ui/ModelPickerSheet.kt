@@ -86,7 +86,7 @@ internal fun ModelPickerSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
             LazyColumn(
-                Modifier.fillMaxWidth().heightIn(max = 460.dp).padding(top = Space.sm),
+                Modifier.fillMaxWidth().heightIn(max = SizeTokens.sheetMaxHeight).padding(top = Space.sm),
                 verticalArrangement = Arrangement.spacedBy(Space.xs),
             ) {
                 items(filtered, key = { it.id }) { model ->
@@ -126,7 +126,7 @@ private fun ModelPickerRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
+            .heightIn(min = SizeTokens.rowSingle)
             .clickable(onClick = onClick)
             .padding(vertical = Space.sm),
         verticalAlignment = Alignment.CenterVertically,
@@ -162,7 +162,7 @@ private fun ModelPickerRow(
                 Icons.Filled.Check,
                 contentDescription = null,
                 tint = palette.accent,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(IconSize.lg),
             )
         }
     }
@@ -200,7 +200,7 @@ internal fun VoiceVersionSheet(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 52.dp)
+                        .heightIn(min = SizeTokens.rowSingle)
                         .clickable {
                             onPick(choice)
                             onDismiss()
@@ -220,7 +220,7 @@ internal fun VoiceVersionSheet(
                             Icons.Filled.Check,
                             contentDescription = null,
                             tint = palette.accent,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(IconSize.lg),
                         )
                     }
                 }

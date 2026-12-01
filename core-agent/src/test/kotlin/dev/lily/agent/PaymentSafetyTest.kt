@@ -3,6 +3,7 @@ package dev.lily.agent
 import dev.lily.api.Action
 import dev.lily.api.Bounds
 import dev.lily.api.Point
+import dev.lily.api.ScrollDirection
 import dev.lily.api.ScreenState
 import dev.lily.api.UiNode
 import kotlin.test.Test
@@ -97,6 +98,21 @@ class PaymentSafetyTest {
         assertNull(PaymentSafety.action(Action.Back(), screen("com.icbc")))
         assertNull(PaymentSafety.action(Action.Home(), screen("com.icbc")))
         assertNotNull(PaymentSafety.action(Action.Tap(target = "余额"), screen("com.icbc")))
+    }
+
+    @Test
+    fun `scrolling is low risk but the tap after it is not`() {
+        val payPage = screen("com.tencent.mm", node(1, "转账金额"), node(2, "确认付款"))
+
+        // 滚动只是看更多内容，不点也不输入，不该被付款词拦住。
+        assertNull(PaymentSafety.action(Action.Scroll(direction = ScrollDirection.DOWN), payPage))
+        assertNull(PaymentSafety.action(Action.ScrollTo(text = "确认付款"), payPage))
+
+        // 滑动到付款按钮之后再点，还是原来的硬拒绝。
+        assertNotNull(PaymentSafety.action(Action.Tap(target = "确认付款"), payPage))
+
+        // 银行、支付类 App 里连滚动也不做（整段拒绝的旧规则不变）。
+        assertNotNull(PaymentSafety.action(Action.Scroll(), screen("com.icbc")))
     }
 
     @Test

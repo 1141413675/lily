@@ -1,5 +1,7 @@
 package dev.lily.app.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,8 +25,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.outlined.EmojiEmotions
+import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -33,18 +38,35 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalContext
+import dev.lily.app.media.MusicShareLauncher
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import android.widget.Toast
+import dev.lily.app.session.copyableText
+import dev.lily.app.session.quoteText
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import coil3.compose.SubcomposeAsyncImage
 import dev.lily.app.AppGraph
 import dev.lily.app.chat.GroupChat
+import dev.lily.app.chat.Unread
 import dev.lily.app.persona.AgentDirectory
 import dev.lily.app.session.ChatItem
 import androidx.compose.animation.core.Spring
@@ -103,33 +125,18 @@ private fun GroupIndexPage(
     val palette = LocalLilyPalette.current
     val groups by graph.groupChats.groups.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize().background(palette.surface)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = Space.page, top = Space.xl, end = Space.lg, bottom = Space.md),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                Icons.AutoMirrored.Outlined.ArrowBack,
-                contentDescription = "返回",
-                tint = palette.ink,
-                modifier = Modifier.size(IconSize.xl).clickable(onClick = onBack),
-            )
-            Spacer(Modifier.width(Space.lg))
-            Text("群聊", style = MaterialTheme.typography.titleLarge, color = palette.ink, modifier = Modifier.weight(1f))
-            Text(
-                "新建",
-                color = palette.accent,
-                fontSize = TypeScale.bodySmall.size,
-                lineHeight = TypeScale.bodySmall.line,
-                modifier = Modifier.clickable(onClick = onCreate).padding(horizontal = Space.sm, vertical = Space.sm),
-            )
-        }
+        LilyTopBar(
+            title = "群聊",
+            onBack = onBack,
+            action = {
+                TextButton(onClick = onCreate) { Text("新建") }
+            },
+        )
         if (groups.isEmpty()) {
-            Text(
-                "还没有群。建一个，把她们拉进来一起聊。",
-                color = palette.ink2,
-                fontSize = TypeScale.body.size,
-                lineHeight = TypeScale.body.line,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = Space.block),
+            LilyEmptyState(
+                "还没有群。建一个，把角色拉进来一起聊。",
+                Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = Space.block),
+                icon = Icons.Outlined.Group,
             )
         } else {
             LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
@@ -144,12 +151,17 @@ private fun GroupIndexPage(
 @Composable
 private fun GroupRow(graph: AppGraph, group: GroupChat, onClick: () -> Unit) {
     val palette = LocalLilyPalette.current
+    val room = remember(group.id) { graph.groupRoom(group.id) }
+    val noItems = remember { MutableStateFlow<List<ChatItem>>(emptyList()) }
+    val items by (room?.items ?: noItems).collectAsStateWithLifecycle()
+    val readAt by Unread.readAt.collectAsStateWithLifecycle()
+    val unread = Unread.count(items, readAt[Unread.groupKey(group.id)] ?: 0L)
     Row(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
             .padding(horizontal = Space.page, vertical = Space.lg),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        GroupAvatars(graph, group.memberIds, 44.dp)
+        GroupAvatars(graph, group.memberIds, SizeTokens.avatarRow)
         Spacer(Modifier.width(Space.lg))
         Column(Modifier.weight(1f)) {
             Text(
@@ -170,6 +182,10 @@ private fun GroupRow(graph: AppGraph, group: GroupChat, onClick: () -> Unit) {
                 fontSize = TypeScale.bodySmall.size,
                 lineHeight = TypeScale.bodySmall.line,
             )
+        }
+        if (unread > 0) {
+            UnreadBadge(unread)
+            Spacer(Modifier.width(Space.sm))
         }
         Text("›", color = palette.ink2, fontSize = 18.sp)
     }
@@ -217,7 +233,7 @@ private fun NewGroupPage(graph: AppGraph, onBack: () -> Unit, onCreated: (String
         )
         if (people.size < GroupChat.MIN_MEMBERS) {
             Text(
-                "现在就一个人，凑不成群。先去「添加好友」再回来。",
+                "现在就一个人，凑不成群。先去「添加角色」再回来。",
                 color = palette.ink2,
                 fontSize = TypeScale.body.size,
                 lineHeight = TypeScale.body.line,
@@ -234,7 +250,7 @@ private fun NewGroupPage(graph: AppGraph, onBack: () -> Unit, onCreated: (String
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 graph.conversation(id)?.portrait?.let { store ->
-                    PortraitAvatar(graph, 36.dp, Modifier.clip(CircleShape), store = store)
+                    PortraitAvatar(graph, SizeTokens.avatarRow, Modifier.clip(CircleShape), store = store)
                 }
                 Spacer(Modifier.width(Space.lg))
                 Text(name, color = palette.ink, fontSize = TypeScale.body.size, lineHeight = TypeScale.body.line, modifier = Modifier.weight(1f))
@@ -271,7 +287,7 @@ private fun NewGroupPage(graph: AppGraph, onBack: () -> Unit, onCreated: (String
                         val created = graph.groupChats.create(chosen.toList())
                         if (created != null) onCreated(created.id) else failed = true
                     }
-                    .padding(horizontal = Space.xl, vertical = Space.md),
+                    .padding(horizontal = SizeTokens.bubblePadX, vertical = SizeTokens.bubblePadY),
             ) {
                 Text(
                     "创建群聊",
@@ -295,51 +311,80 @@ private fun GroupRoomPage(graph: AppGraph, groupId: String, onBack: () -> Unit, 
     }
     val items by room.items.collectAsStateWithLifecycle()
     val busy by room.busy.collectAsStateWithLifecycle()
+    val effect by room.effects.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     var draft by rememberSaveable(groupId) { mutableStateOf("") }
+    // 回复、编辑、转发都和私聊共用同一套数据与交互。
+    var replyTo by remember { mutableStateOf<ChatItem.Quote?>(null) }
+    var editing by remember { mutableStateOf<ChatItem.User?>(null) }
+    var forwarding by remember { mutableStateOf<ChatItem?>(null) }
+    // 群里也用同一个表情库、同一个面板；面板本身不在群聊里另写一套。
+    val stickers by graph.stickers.stickers.collectAsStateWithLifecycle()
+    var showStickers by rememberSaveable(groupId) { mutableStateOf(false) }
+    var libraryOpen by rememberSaveable(groupId) { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val importer = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        scope.launch(Dispatchers.IO) {
+            val temp = File(context.cacheDir, "group-sticker-${System.currentTimeMillis()}")
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    temp.outputStream().use { input.copyTo(it) }
+                }
+                graph.stickers.add(temp, "表情", false)
+            }
+        }
+    }
+
+    // 转发：和私聊一样直接落到对方会话；群里现在只有文字与表情。
+    fun forwardItem(item: ChatItem, target: AppGraph.Conversation) {
+        when (item) {
+            is ChatItem.User -> target.session.postForwardedText(item.text)
+            is ChatItem.Assistant -> target.session.postForwardedText(item.text)
+            is ChatItem.UserSticker -> target.session.postForwardedSticker(item.file)
+            is ChatItem.AssistantSticker -> target.session.postForwardedSticker(item.file)
+            else -> return
+        }
+        Toast.makeText(context, "已转发给${graph.agentName(target.id)}", Toast.LENGTH_SHORT).show()
+    }
+
+    if (libraryOpen) {
+        StickerLibraryScreen(
+            store = graph.stickers,
+            stickers = stickers,
+            onBack = { libraryOpen = false },
+            onImport = { importer.launch("image/*") },
+        )
+        return
+    }
+
+    // 只有真正看着这间群的聊天页才标读：在表情库里翻素材不算看过群里的话。
+    LaunchedEffect(items) { Unread.markRead(Unread.groupKey(groupId), items) }
 
     LaunchedEffect(items.size) {
         if (items.isNotEmpty()) listState.animateScrollToItem(items.lastIndex)
     }
 
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().background(palette.surface).imePadding()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = Space.xl, top = Space.xl, end = Space.page, bottom = Space.md),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                Icons.AutoMirrored.Outlined.ArrowBack,
-                contentDescription = "返回",
-                tint = palette.ink,
-                modifier = Modifier.size(IconSize.xl).clickable(onClick = onBack),
-            )
-            Spacer(Modifier.width(Space.lg))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    group.displayName(graph::agentName),
-                    color = palette.ink,
-                    fontSize = TypeScale.body.size,
-                    lineHeight = TypeScale.body.line,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    group.memberIds.joinToString("、") { graph.agentName(it) },
-                    color = palette.ink2,
-                    fontSize = TypeScale.bodySmall.size,
-                    lineHeight = TypeScale.bodySmall.line,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Text(
-                "…",
-                color = palette.ink,
-                fontSize = 20.sp,
-                modifier = Modifier.clickable(onClick = onOpenInfo).padding(horizontal = Space.md, vertical = Space.sm),
-            )
-        }
+        LilyTopBar(
+            title = group.displayName(graph::agentName),
+            onBack = onBack,
+            divider = true,
+            action = {
+                IconButton(onClick = onOpenInfo, modifier = Modifier.size(SizeTokens.touchTarget)) {
+                    Icon(
+                        Icons.Outlined.MoreHoriz,
+                        contentDescription = "群设置",
+                        tint = palette.ink2,
+                        modifier = Modifier.size(IconSize.lg),
+                    )
+                }
+            },
+        )
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxWidth().weight(1f),
@@ -350,14 +395,27 @@ private fun GroupRoomPage(graph: AppGraph, groupId: String, onBack: () -> Unit, 
                 Box(
                     Modifier.animateItem(
                         fadeInSpec = tween(200),
-                        placementSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                        placementSpec = tween(Motion.base),
                     ),
                 ) {
-                    when (item) {
-                        is ChatItem.User -> UserBubble(item.text)
-                        is ChatItem.Assistant -> AgentBubble(graph, item)
-                        else -> Unit
-                    }
+                    GroupMessageItem(
+                        graph = graph,
+                        item = item,
+                        onReply = {
+                            editing = null
+                            replyTo = it
+                        },
+                        onReact = { id, emoji -> room.react(id, emoji) },
+                        onRecall = room::recall,
+                        onEdit = { user ->
+                            editing = user
+                            replyTo = null
+                            draft = user.text
+                        },
+                        onRetry = { user -> room.retry(user.id) },
+                        onForward = { forwarding = it },
+                        onDelete = { id -> room.removeItem(id) },
+                    )
                 }
             }
         }
@@ -370,6 +428,61 @@ private fun GroupRoomPage(graph: AppGraph, groupId: String, onBack: () -> Unit, 
                 gap = 3.dp,
                 description = "正在回应",
             )
+        }
+        editing?.let {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = Space.page),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "正在编辑",
+                    style = CaptionTextStyle,
+                    color = palette.ink2,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    "取消",
+                    style = CaptionTextStyle,
+                    color = palette.accent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(Radius.sm))
+                        .clickable {
+                            editing = null
+                            draft = ""
+                        }
+                        .padding(horizontal = Space.sm, vertical = Space.xs),
+                )
+            }
+        }
+        replyTo?.let { quote ->
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = Space.page),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (quote.fromMe) "回复你" else "回复群友",
+                        style = CaptionTextStyle,
+                        color = palette.ink2,
+                    )
+                    Text(
+                        quote.text.replace('\n', ' '),
+                        style = CaptionTextStyle,
+                        color = palette.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    "取消",
+                    style = CaptionTextStyle,
+                    color = palette.accent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(Radius.sm))
+                        .clickable { replyTo = null }
+                        .padding(horizontal = Space.sm, vertical = Space.xs),
+                )
+            }
         }
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = Space.lg),
@@ -397,68 +510,289 @@ private fun GroupRoomPage(graph: AppGraph, groupId: String, onBack: () -> Unit, 
                 )
             }
             Spacer(Modifier.width(Space.sm))
-            val canSend = draft.isNotBlank() && !busy
+            IconButton(
+                onClick = {
+                    // 和私聊一致：面板和键盘不同时占位，否则群里看起来像点了没反应。
+                    focus.clearFocus(); keyboard?.hide()
+                    showStickers = !showStickers
+                },
+                modifier = Modifier.size(SizeTokens.touchTarget),
+            ) {
+                Icon(
+                    Icons.Outlined.EmojiEmotions,
+                    contentDescription = "表情",
+                    tint = if (showStickers) palette.accent else palette.ink2,
+                    modifier = Modifier.size(IconSize.lg),
+                )
+            }
+            Spacer(Modifier.width(Space.xs))
+            val canSend = draft.isNotBlank() && (editing != null || !busy)
             Box(
                 Modifier.clip(CircleShape).background(if (canSend) palette.accent else palette.surface2)
                     .clickable(enabled = canSend) {
-                        if (room.send(draft)) {
+                        val currentEdit = editing
+                        if (currentEdit != null) {
+                            if (room.edit(currentEdit.id, draft)) {
+                                draft = ""
+                                editing = null
+                            }
+                        } else if (room.send(draft, replyTo)) {
                             graph.chatSounds.sent()
                             draft = ""
+                            replyTo = null
                         }
                     }
-                    .padding(horizontal = Space.xl, vertical = Space.md),
+                    .padding(horizontal = SizeTokens.bubblePadX, vertical = SizeTokens.bubblePadY),
             ) {
                 Text("发送", color = if (canSend) palette.accentInk else palette.ink3, fontSize = TypeScale.bodySmall.size, lineHeight = TypeScale.bodySmall.line)
             }
         }
+        if (showStickers) {
+            StickerTray(
+                stickers = stickers,
+                onSend = { sticker ->
+                    editing = null
+                    replyTo = null
+                    room.sendSticker(sticker.file)
+                    graph.stickers.bumpUse(sticker.id)
+                },
+                onAdd = { importer.launch("image/*") },
+                onManage = { libraryOpen = true },
+            )
+        }
+    }
+        forwarding?.let { pending ->
+            ForwardSheet(
+                graph = graph,
+                excludeId = "",
+                onDismiss = { forwarding = null },
+                onPick = { target ->
+                    forwarding = null
+                    forwardItem(pending, target)
+                },
+            )
+        }
+        ScreenEffectLayer(effect?.toScreenEffect()) { room.effectShown() }
     }
 }
 
+/** 群消息统一入口：长按菜单、回复、编辑、重试都和私聊走同一套。 */
 @Composable
-private fun UserBubble(text: String) {
+private fun GroupMessageItem(
+    graph: AppGraph,
+    item: ChatItem,
+    onReply: (ChatItem.Quote) -> Unit,
+    onReact: (Long, String?) -> Unit,
+    onRecall: (Long) -> Unit,
+    onEdit: (ChatItem.User) -> Unit,
+    onRetry: (ChatItem.User) -> Unit,
+    onForward: (ChatItem) -> Unit,
+    onDelete: (Long) -> Unit,
+) {
+    when (item) {
+        is ChatItem.User -> GroupUserMessage(item, onReply, onRecall, onEdit, onRetry, onForward, onDelete)
+        is ChatItem.UserSticker -> GroupUserStickerMessage(item, onReply, onForward, onDelete)
+        is ChatItem.Assistant -> GroupAgentMessage(graph, item, onReply, onReact, onForward, onDelete)
+        is ChatItem.AssistantSticker -> GroupAgentStickerMessage(graph, item, onReply, onReact, onForward, onDelete)
+        else -> Unit
+    }
+}
+
+/** 我在群里发的文字：右侧气泡，引用块、失败重试、已编辑和反应都在。 */
+@Composable
+private fun GroupUserMessage(
+    item: ChatItem.User,
+    onReply: (ChatItem.Quote) -> Unit,
+    onRecall: (Long) -> Unit,
+    onEdit: (ChatItem.User) -> Unit,
+    onRetry: (ChatItem.User) -> Unit,
+    onForward: (ChatItem) -> Unit,
+    onDelete: (Long) -> Unit,
+) {
+    if (item.recalled) {
+        RecalledNotice()
+        return
+    }
     val palette = LocalLilyPalette.current
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        Box(
-            Modifier.fillMaxWidth(0.78f)
-                .clip(RoundedCornerShape(Radius.bubble)).background(palette.bubbleUser)
-                .padding(horizontal = Space.xl, vertical = Space.md),
-        ) {
+    val context = LocalContext.current
+    val music = rememberMusicShare(item.text)
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+        MessageActions(
+            mine = true,
+            itemId = item.id,
+            copyText = item.copyableText(),
+            hasReaction = item.reaction != null,
+            onReply = { onReply(ChatItem.Quote(true, item.quoteText())) },
+            onForward = { onForward(item) },
+            onDelete = { onDelete(item.id) },
+            onRecall = { onRecall(item.id) },
+            onEdit = { onEdit(item) },
+            onClick = music?.let { share -> { MusicShareLauncher.open(context, share) } },
+        ) { mod ->
+            if (music != null) {
+                Column(modifier = mod) {
+                    item.quote?.let { QuoteBlock(it, "群友", palette.bubbleUserInk.copy(alpha = 0.12f)) }
+                    MusicShareBubble(music)
+                }
+            } else {
+                Box(
+                    mod.clip(RoundedCornerShape(Radius.bubble)).background(palette.bubbleUser)
+                        .padding(horizontal = Space.xl, vertical = Space.md),
+                ) {
+                    Column {
+                        item.quote?.let { QuoteBlock(it, "群友", palette.bubbleUserInk.copy(alpha = 0.12f)) }
+                        Text(
+                            item.text,
+                            color = palette.bubbleUserInk,
+                            fontSize = TypeScale.body.size,
+                            lineHeight = TypeScale.body.line,
+                        )
+                    }
+                }
+            }
+        }
+        if (item.failed) {
+            FailedRow(onRetry = { onRetry(item) })
+        } else if (item.edited) {
             Text(
-                text,
-                color = palette.bubbleUserInk,
-                fontSize = TypeScale.body.size,
-                lineHeight = TypeScale.body.line,
-                modifier = Modifier.align(Alignment.CenterEnd),
+                "已编辑",
+                style = CaptionTextStyle,
+                color = palette.ink3,
+                modifier = Modifier.padding(top = Space.imageGap, end = Space.xs),
             )
         }
+        item.reaction?.let { ReactionPill(it, Alignment.End) }
+    }
+}
+
+/** 我在群里发的表情：靠右、无气泡，尺寸与私聊一致。 */
+@Composable
+private fun GroupUserStickerMessage(
+    item: ChatItem.UserSticker,
+    onReply: (ChatItem.Quote) -> Unit,
+    onForward: (ChatItem) -> Unit,
+    onDelete: (Long) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+        MessageActions(
+            mine = true,
+            itemId = item.id,
+            hasReaction = item.reaction != null,
+            onReply = { onReply(ChatItem.Quote(true, item.quoteText())) },
+            onForward = { onForward(item) },
+            onDelete = { onDelete(item.id) },
+        ) { mod -> StickerImage(item.file, mod) }
+        item.reaction?.let { ReactionPill(it, Alignment.End) }
     }
 }
 
 /** 群里的消息各带各的头像和名字 —— 不然一屏气泡分不清谁在说。 */
 @Composable
-private fun AgentBubble(graph: AppGraph, item: ChatItem.Assistant) {
+private fun GroupAgentMessage(
+    graph: AppGraph,
+    item: ChatItem.Assistant,
+    onReply: (ChatItem.Quote) -> Unit,
+    onReact: (Long, String?) -> Unit,
+    onForward: (ChatItem) -> Unit,
+    onDelete: (Long) -> Unit,
+) {
     val palette = LocalLilyPalette.current
-    val from = item.from
+    val context = LocalContext.current
+    val music = rememberMusicShare(item.text)
     Row(Modifier.fillMaxWidth(0.86f), horizontalArrangement = Arrangement.Start) {
-        val store = from?.let { graph.conversation(it)?.portrait }
-        if (store != null) PortraitAvatar(graph, 30.dp, Modifier.clip(CircleShape), store = store)
+        val store = item.from?.let { graph.conversation(it)?.portrait }
+        if (store != null) PortraitAvatar(graph, SizeTokens.avatarSm, Modifier.clip(CircleShape), store = store)
         Spacer(Modifier.width(Space.sm))
         Column {
             Text(
-                from?.let(graph::agentName)?.takeIf { it.isNotBlank() } ?: "某人",
+                item.from?.let(graph::agentName)?.takeIf { it.isNotBlank() } ?: "某人",
                 color = palette.ink2,
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
+                style = CaptionTextStyle,
                 modifier = Modifier.padding(bottom = Space.xs),
             )
-            Box(
-                Modifier.clip(RoundedCornerShape(Radius.bubble)).background(palette.bubbleAgent)
-                    .padding(horizontal = Space.xl, vertical = Space.md),
-            ) {
-                Text(item.text, color = palette.bubbleAgentInk, fontSize = TypeScale.body.size, lineHeight = TypeScale.body.line)
+            MessageActions(
+                mine = false,
+                itemId = item.id,
+                copyText = item.copyableText(),
+                hasReaction = item.reaction != null,
+                onReply = { onReply(ChatItem.Quote(false, item.quoteText())) },
+                onReact = { emoji -> onReact(item.id, emoji) },
+                onForward = { onForward(item) },
+                onDelete = { onDelete(item.id) },
+                onClick = music?.let { share -> { MusicShareLauncher.open(context, share) } },
+            ) { mod ->
+                if (music != null) {
+                    MusicShareBubble(music, modifier = mod)
+                } else {
+                    Box(
+                        mod.clip(RoundedCornerShape(Radius.bubble)).background(palette.bubbleAgent)
+                            .padding(horizontal = SizeTokens.bubblePadX, vertical = SizeTokens.bubblePadY),
+                    ) {
+                        Text(
+                            item.text,
+                            color = palette.bubbleAgentInk,
+                            fontSize = TypeScale.body.size,
+                            lineHeight = TypeScale.body.line,
+                        )
+                    }
+                }
             }
+            item.reaction?.let { ReactionPill(it, Alignment.Start) }
         }
     }
+}
+
+/** 群里的表情：跟文字一样带名字和头像，靠左；不套气泡。 */
+@Composable
+private fun GroupAgentStickerMessage(
+    graph: AppGraph,
+    item: ChatItem.AssistantSticker,
+    onReply: (ChatItem.Quote) -> Unit,
+    onReact: (Long, String?) -> Unit,
+    onForward: (ChatItem) -> Unit,
+    onDelete: (Long) -> Unit,
+) {
+    val palette = LocalLilyPalette.current
+    Row(Modifier.fillMaxWidth(0.86f), horizontalArrangement = Arrangement.Start) {
+        val store = item.from?.let { graph.conversation(it)?.portrait }
+        if (store != null) PortraitAvatar(graph, SizeTokens.avatarSm, Modifier.clip(CircleShape), store = store)
+        Spacer(Modifier.width(Space.sm))
+        Column {
+            Text(
+                item.from?.let(graph::agentName)?.takeIf { it.isNotBlank() } ?: "某人",
+                color = palette.ink2,
+                style = CaptionTextStyle,
+                modifier = Modifier.padding(bottom = Space.xs),
+            )
+            MessageActions(
+                mine = false,
+                itemId = item.id,
+                hasReaction = item.reaction != null,
+                onReply = { onReply(ChatItem.Quote(false, item.quoteText())) },
+                onReact = { emoji -> onReact(item.id, emoji) },
+                onForward = { onForward(item) },
+                onDelete = { onDelete(item.id) },
+            ) { mod -> StickerImage(item.file, mod) }
+            item.reaction?.let { ReactionPill(it, Alignment.Start) }
+        }
+    }
+}
+
+@Composable
+private fun StickerImage(file: String, modifier: Modifier = Modifier) {
+    val palette = LocalLilyPalette.current
+    SubcomposeAsyncImage(
+        model = File(file),
+        contentDescription = "表情",
+        contentScale = ContentScale.Fit,
+        modifier = Modifier.size(SizeTokens.sticker).then(modifier),
+        loading = {},
+        error = {
+            Box(Modifier.size(SizeTokens.sticker), contentAlignment = Alignment.Center) {
+                Text("表情已删除", color = palette.ink3, style = CaptionTextStyle)
+            }
+        },
+    )
 }
 
 @Composable
@@ -556,26 +890,18 @@ private fun GroupInfoPage(graph: AppGraph, groupId: String, onBack: () -> Unit, 
     }
 
     if (renaming) {
-        AlertDialog(
-            onDismissRequest = { renaming = false },
-            title = { Text("改群名") },
-            text = {
-                BasicTextField(
-                    value = nameDraft,
-                    onValueChange = { nameDraft = it.take(GroupChat.MAX_NAME) },
-                    textStyle = androidx.compose.ui.text.TextStyle(color = palette.ink, fontSize = TypeScale.body.size, lineHeight = TypeScale.body.line),
-                    decorationBox = { inner ->
-                        if (nameDraft.isEmpty()) Text("最多 ${GroupChat.MAX_NAME} 个字", color = palette.ink2, fontSize = TypeScale.bodySmall.size, lineHeight = TypeScale.bodySmall.line)
-                        inner()
-                    },
-                )
+        LilyInputDialog(
+            title = "改群名",
+            initial = nameDraft,
+            hint = "最多 ${GroupChat.MAX_NAME} 个字",
+            maxLength = GroupChat.MAX_NAME,
+            confirmLabel = "改好",
+            onValueChange = { nameDraft = it },
+            onDismiss = { renaming = false },
+            onConfirm = { name ->
+                if (graph.groupChats.rename(groupId, name)) renaming = false
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (graph.groupChats.rename(groupId, nameDraft)) renaming = false
-                }) { Text("改好") }
-            },
-            dismissButton = {
+            dismiss = {
                 TextButton(onClick = {
                     graph.groupChats.resetName(groupId)
                     renaming = false
@@ -584,19 +910,17 @@ private fun GroupInfoPage(graph: AppGraph, groupId: String, onBack: () -> Unit, 
         )
     }
     if (dissolving) {
-        AlertDialog(
-            onDismissRequest = { dissolving = false },
-            title = { Text("解散这个群？") },
-            text = { Text("群里的对话会一起消失，她们各自的私聊不受影响。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    graph.groupRoom(groupId)?.clear()
-                    graph.groupChats.delete(groupId)
-                    dissolving = false
-                    onDissolved()
-                }) { Text("解散", color = palette.danger) }
+        ConfirmDangerDialog(
+            title = "解散这个群？",
+            text = "群里的对话会一起消失，角色各自的私聊不受影响。",
+            confirmLabel = "解散",
+            onConfirm = {
+                graph.groupRoom(groupId)?.clear()
+                graph.groupChats.delete(groupId)
+                dissolving = false
+                onDissolved()
             },
-            dismissButton = { TextButton(onClick = { dissolving = false }) { Text("再想想") } },
+            onDismiss = { dissolving = false },
         )
     }
 }

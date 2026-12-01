@@ -4,7 +4,6 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -13,12 +12,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -31,12 +28,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
 import dev.lily.app.media.SceneryStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -48,7 +45,7 @@ import java.io.File
  * 设计稿暂无这一屏，按设置页现有区块样式实现（见报告）。
  */
 @Composable
-internal fun ScenerySection(store: dev.lily.app.media.SceneryStore, pronoun: String = "TA") {
+internal fun ScenerySection(store: dev.lily.app.media.SceneryStore, pronoun: String = "角色") {
     val palette = LocalLilyPalette.current
     val items by store.items.collectAsStateWithLifecycle()
     val city by store.city.collectAsStateWithLifecycle()
@@ -140,16 +137,17 @@ internal fun ScenerySection(store: dev.lily.app.media.SceneryStore, pronoun: Str
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(Modifier.padding(start = Space.md, end = Space.xs, top = Space.sm, bottom = Space.sm), verticalAlignment = Alignment.CenterVertically) {
-                        val bitmap = remember(s.file) {
-                            runCatching { android.graphics.BitmapFactory.decodeFile(s.file)?.asImageBitmap() }.getOrNull()
-                        }
                         Box(
                             Modifier.size(44.dp).clip(RoundedCornerShape(Radius.sm))
                                 .background(MaterialTheme.colorScheme.surfaceContainerLow),
                         ) {
-                            if (bitmap != null) {
-                                Image(bitmap, contentDescription = s.place, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                            }
+                            // 44dp 的缩略图让 Coil 按格子尺寸解码，不读整张原图。
+                            AsyncImage(
+                                model = File(s.file),
+                                contentDescription = s.place,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
                         }
                         Column(Modifier.weight(1f).padding(horizontal = Space.md)) {
                             Text(s.place.ifBlank { "未标地点" }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
@@ -164,7 +162,7 @@ internal fun ScenerySection(store: dev.lily.app.media.SceneryStore, pronoun: Str
                                 Icons.Outlined.Delete,
                                 "删除这张图",
                                 tint = LocalLilyPalette.current.ink2,
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(IconSize.md),
                             )
                         }
                     }
@@ -189,25 +187,16 @@ internal fun ScenerySection(store: dev.lily.app.media.SceneryStore, pronoun: Str
     }
 
     editing?.let { s ->
-        var draft by remember(s.id) { mutableStateOf(s.place) }
-        AlertDialog(
-            onDismissRequest = { editing = null },
-            title = { Text("这张图的地点") },
-            text = {
-                LilyTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    label = { Text("地点标签") },
-                    singleLine = true,
-                )
+        LilyInputDialog(
+            title = "这张图的地点",
+            initial = s.place,
+            hint = "地点标签",
+            onDismiss = { editing = null },
+            onConfirm = { place ->
+                store.setPlace(s.id, place)
+                editing = null
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    store.setPlace(s.id, draft)
-                    editing = null
-                }) { Text("保存") }
-            },
-            dismissButton = {
+            dismiss = {
                 TextButton(onClick = {
                     store.remove(s.id)
                     editing = null

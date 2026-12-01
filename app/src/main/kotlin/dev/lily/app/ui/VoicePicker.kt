@@ -107,7 +107,7 @@ internal fun VoicePicker(
                 Modifier.fillMaxWidth().padding(Space.md),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                avatar?.let { Box(Modifier.size(52.dp)) { it() } }
+                avatar?.let { Box(Modifier.size(SizeTokens.avatarRow)) { it() } }
                 Column(Modifier.weight(1f).padding(start = if (avatar == null) 0.dp else Space.md)) {
                     Text(
                         currentName,
@@ -125,7 +125,7 @@ internal fun VoicePicker(
                     )
                 }
                 Box(
-                    Modifier.size(48.dp).clip(CircleShape).background(palette.accent)
+                    Modifier.size(SizeTokens.touchTarget).clip(CircleShape).background(palette.accent)
                         .clickable {
                             if (!configured) onNeedTts() else onPreview(current)
                         },
@@ -143,7 +143,7 @@ internal fun VoicePicker(
                             Icons.Outlined.VolumeUp,
                             contentDescription = "试听当前音色",
                             tint = palette.accentInk,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(IconSize.lg),
                         )
                     }
                 }
@@ -206,16 +206,16 @@ private fun VoiceTabs(current: VoiceTab, hasClones: Boolean, onChange: (VoiceTab
     }
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.pill)).background(palette.surface2)
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(Space.xs),
+        horizontalArrangement = Arrangement.spacedBy(Space.xs),
     ) {
         tabs.forEach { (value, label) ->
             val on = value == current
             Box(
-                Modifier.weight(1f).clip(RoundedCornerShape(Radius.pill))
+                Modifier.weight(1f).heightIn(min = SizeTokens.touchTarget)
+                    .clip(RoundedCornerShape(Radius.pill))
                     .background(if (on) palette.surface else Color.Transparent)
-                    .clickable { onChange(value) }
-                    .padding(vertical = 8.dp),
+                    .clickable { onChange(value) },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -242,13 +242,13 @@ private fun VoiceTile(
 ) {
     val palette = LocalLilyPalette.current
     Surface(
-        modifier = modifier.heightIn(min = 72.dp),
+        modifier = modifier.heightIn(min = SizeTokens.optionCard),
         color = if (selected) palette.accentSoft else palette.surfaceLow,
         border = if (selected) BorderStroke(1.5.dp, palette.accent) else null,
     ) {
         Column(
             Modifier.fillMaxWidth().clickable { onSelect() }
-                .padding(start = 8.dp, top = 8.dp, end = 8.dp, bottom = 6.dp),
+                .padding(start = Space.sm, top = Space.sm, end = Space.sm, bottom = Space.xs),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
@@ -263,17 +263,17 @@ private fun VoiceTile(
             if (showDesc && !voice.desc.isNullOrBlank()) {
                 Text(
                     voice.desc,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = CaptionTextStyle,
                     color = palette.ink2,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
                 )
             }
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(Space.imageGap))
             // 试听：下面的小喇叭；正在播放就换成三个跳动的点，不写「试听中」。
             Box(
-                Modifier.size(26.dp).clip(CircleShape).clickable { onPreview() },
+                Modifier.size(SizeTokens.touchTarget).clip(CircleShape).clickable { onPreview() },
                 contentAlignment = Alignment.Center,
             ) {
                 if (previewing) {
@@ -288,7 +288,7 @@ private fun VoiceTile(
                         Icons.Outlined.VolumeUp,
                         contentDescription = "试听 ${voice.name}",
                         tint = palette.ink2,
-                        modifier = Modifier.size(15.dp),
+                        modifier = Modifier.size(IconSize.sm),
                     )
                 }
             }

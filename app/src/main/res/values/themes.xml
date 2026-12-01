@@ -1,4 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.Lily" parent="android:Theme.Material.Light.NoActionBar" />
+
+    <!--
+      冷启动主题：系统只画一张静态图标，不循环、不缩放。
+      图标沿用现有 @mipmap/ic_launcher（由 ic_launcher_art 生成），不另做一份。
+      postSplashScreenTheme 让 installSplashScreen() 在首帧后换回 Theme.Lily。
+    -->
+    <style name="Theme.Lily.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/lily_splash_bg</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="postSplashScreenTheme">@style/Theme.Lily</item>
+    </style>
 </resources>

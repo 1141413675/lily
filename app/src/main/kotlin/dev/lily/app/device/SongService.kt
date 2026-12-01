@@ -34,7 +34,7 @@ class SongService(
     suspend fun playSong(query: String): SongResult {
         val keyword = query.trim()
         if (keyword.isEmpty()) {
-            return SongResult.Failed("她没说想听什么歌")
+            return SongResult.Failed("用户没说想听什么歌")
         }
         val candidates = search.search(keyword)
         if (candidates.isEmpty()) {

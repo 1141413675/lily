@@ -37,6 +37,8 @@ class ProactiveEngine(
     /** 每次检查的结论落在这里（`<files>/proactive/last-decision.json`），logcat 被系统日志淹没时也能事后看。 */
     private val decisionFile: File? = null,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** 用户生日（`yyyy-MM-dd`）；空串表示没填，生日当天就不动作。 */
+    private val myBirthday: () -> String = { "" },
     private val log: (String) -> Unit = { Log.i(TAG, it) },
     /** 主动开口时顺带发一张图；null 表示这台设备发不了。 */
     private val sendImage: (suspend (description: String, selfie: Boolean?) -> String)? = null,
@@ -99,6 +101,14 @@ class ProactiveEngine(
             registry.expire(now - HookStore.KEEP_MILLIS)
             registry.due(now)
         }.orEmpty()
+        // 生日/纪念日：她生日来自人设，你的生日来自你的档案，相识纪念日来自关系起始日。
+        val today = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+        val occasions = Occasions.today(
+            today = today,
+            herBirthday = current.persona.birthdayMonthDay(),
+            myBirthday = Occasions.monthDayOf(myBirthday()),
+            since = Occasions.localDateOf(relationship.since),
+        )
         val outcome = ProactiveDecision.evaluate(
             now,
             relationship,
@@ -106,6 +116,7 @@ class ProactiveEngine(
             session.busy.value,
             hooks = dueHooks,
             hooksOnly = hooksOnly,
+            occasions = occasions,
         )
         val diagnosis = outcome.diagnosis
         val trigger = outcome.trigger ?: run {
@@ -140,6 +151,7 @@ class ProactiveEngine(
             topic = (trigger as? ProactiveTrigger.FollowUp)?.topic,
             habit = (trigger as? ProactiveTrigger.HabitMiss)?.habit,
             clearGreeting = trigger is ProactiveTrigger.Greeting,
+            occasionOn = if (trigger is ProactiveTrigger.Occasion) today.toString() else "",
         )
         session.postAssistant(
             text,
@@ -264,7 +276,14 @@ class ProactiveEngine(
                     now = clock(),
                 )
             } else {
-                RelationshipPrompt.opening(relationship, config, trigger, name = current.persona.nameOr(appName))
+                RelationshipPrompt.opening(
+                    relationship,
+                    config,
+                    trigger,
+                    name = current.persona.nameOr(appName),
+                    now = clock(),
+                    life = current.life,
+                )
             }
             val response = withTimeout(COMPOSE_TIMEOUT_MS) {
                 client.complete(

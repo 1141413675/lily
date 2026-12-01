@@ -12,6 +12,14 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # 那是另一个密钥——装到手机上会报 INSTALL_FAILED_UPDATE_INCOMPATIBLE（签名对不上）。
 # 这里显式指回用户真实的 keystore，跟手机上已装的那版保持一致。
 export ANDROID_USER_HOME="${ANDROID_USER_HOME:-$HOME/.android}"
+# iCloud「桌面与文稿」会把目录里的文件复制成「名字 2.class」这类副本，落在 build 里会让 dex 报重复类。
+# 构建前清掉 build 下的副本；源码里出现就停下并列出清单，避免带着脏源码继续编。
+dupes_src="$(find "$here" -path "*/src/*" -name "* [0-9].*" -type f 2>/dev/null || true)"
+if [[ -n "$dupes_src" ]]; then
+  printf '发现疑似同步副本，先手动确认再构建：\n%s\n' "$dupes_src" >&2
+  exit 1
+fi
+find "$here" -path "*/build/*" -name "* [0-9].*" -type f -delete 2>/dev/null || true
 sha1() { if command -v sha1sum >/dev/null; then sha1sum; else shasum -a 1; fi; }
 key="$(printf '%s' "$here" | sha1 | cut -c1-12)"
 toolchain="${XIAOMAN_TOOLCHAIN:-}"

@@ -88,6 +88,21 @@ class PolicySentinelTest {
     }
 
     @Test
+    fun deniesTouchingPermissionDialogs() = runTest {
+        // 授权默认不做：系统权限弹窗里的「允许」只能由用户自己点。
+        val permission = screen("com.android.permissioncontroller", nodes = listOf(node(0, "允许"), node(1, "拒绝")))
+        val d = sentinel.guard(ctx(screen = permission, skill = null), Action.Tap(nodeId = 0))
+        assertIs<Decision.Deny>(d)
+        assertTrue("permission" in d.reason)
+        assertIs<Decision.Deny>(sentinel.guard(ctx(screen = permission, skill = null), Action.Tap(Point(500, 500))))
+        // 导航不受影响，退得出去。
+        assertIs<Decision.Allow>(sentinel.guard(ctx(screen = permission, skill = null), Action.Back()))
+        // 旧的安装器界面同样算权限界面。
+        val legacy = screen("com.android.packageinstaller", nodes = listOf(node(0, "允许")))
+        assertIs<Decision.Deny>(sentinel.guard(ctx(screen = legacy, skill = null), Action.Tap(nodeId = 0)))
+    }
+
+    @Test
     fun launchOutsideSkillAppsIsDenied() = runTest {
         assertIs<Decision.Deny>(sentinel.guard(ctx(), Action.LaunchApp("com.tencent.mm")))
         assertIs<Decision.Allow>(sentinel.guard(ctx(), Action.LaunchApp("com.autonavi.minimap")))
@@ -304,6 +319,44 @@ class PolicySentinelTest {
         gateway.answer = { throw CancellationException("stopped") }
         assertFailsWith<CancellationException> { sentinel.authorize(ctx(), Action.Tap(Point(1, 1), target = "支付")) }
         assertEquals(false, records.single().approved)
+    }
+
+    @Test
+    fun asksBeforeTypingCodesAmountsAndAddresses() = runTest {
+        val code = screen(nodes = listOf(node(0, "验证码", editable = true, focused = true)))
+        val c = sentinel.guard(ctx(screen = code, skill = null), Action.TypeText("123456"))
+        assertIs<Decision.Ask>(c)
+        assertTrue("验证码" in c.prompt)
+
+        val amount = screen(nodes = listOf(node(0, "转账金额", editable = true, focused = true)))
+        val a = sentinel.guard(ctx(screen = amount, skill = null), Action.TypeText("128.50"))
+        assertIs<Decision.Ask>(a)
+        assertTrue("金额" in a.prompt)
+
+        // 字段本身没名字，但界面上写着金额：纯数字也算金额。
+        val plainInput = screen(nodes = listOf(node(0, "输入", editable = true, focused = true), node(1, "应付金额")))
+        assertIs<Decision.Ask>(sentinel.guard(ctx(screen = plainInput, skill = null), Action.TypeText("88")))
+
+        val address = screen(nodes = listOf(node(0, "收货地址", editable = true, focused = true)))
+        assertIs<Decision.Ask>(sentinel.guard(ctx(screen = address, skill = null), Action.TypeText("中山路 1 号")))
+    }
+
+    @Test
+    fun asksBeforeTypingTextThatGoesToSomeoneElse() = runTest {
+        // 输入框没名字，但界面上有发送 / 评论按钮：这段话会被发出去。
+        val composer = screen(nodes = listOf(node(0, editable = true, focused = true), node(1, "发送"), node(2, "评论")))
+        assertIs<Decision.Ask>(sentinel.guard(ctx(screen = composer, skill = null), Action.TypeText("明天见")))
+
+        val comment = screen(nodes = listOf(node(0, "写下你的评论", editable = true, focused = true)))
+        assertIs<Decision.Ask>(sentinel.guard(ctx(screen = comment, skill = null), Action.TypeText("好棒")))
+    }
+
+    @Test
+    fun searchBoxesNeedNoConfirmation() = runTest {
+        val search = screen(nodes = listOf(node(0, "搜索商品", editable = true, focused = true), node(1, "发送")))
+        assertIs<Decision.Allow>(sentinel.guard(ctx(screen = search, skill = null), Action.TypeText("123456")))
+        val addressSearch = screen(nodes = listOf(node(0, "搜索地址", editable = true, focused = true)))
+        assertIs<Decision.Allow>(sentinel.guard(ctx(screen = addressSearch, skill = null), Action.TypeText("中山路")))
     }
 
     @Test

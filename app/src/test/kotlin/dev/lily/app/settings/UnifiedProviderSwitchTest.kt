@@ -55,11 +55,12 @@ class UnifiedProviderSwitchTest {
     }
 
     @Test
-    fun `换到别家时语音仍归语音那边管`() {
+    fun `换到 DeepSeek 时语音也整套换过去`() {
         val form = baseForm(ModelVendor.DEEPSEEK)
         val effective = form.applyUnified()
-        assertEquals(VoiceVendor.SILICONFLOW, effective.tts.vendor)
-        assertEquals("sk-silicon", effective.tts.active.apiKey)
+        assertEquals(VoiceVendor.DEEPSEEK, effective.tts.vendor)
+        assertEquals("同一把密钥", arkKey, effective.tts.active.apiKey)
+        assertEquals(VoiceVendor.DEEPSEEK, effective.asr.vendor)
     }
 
     @Test

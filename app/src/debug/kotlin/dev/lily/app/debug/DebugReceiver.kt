@@ -245,14 +245,8 @@ class DebugReceiver : BroadcastReceiver() {
                         val result = when (command.tool) {
                             dev.lily.agent.AgentTools.SEND_IMAGE ->
                                 graph.chatImages.generateAndPost(command.text, null)
-                            dev.lily.agent.AgentTools.POST_DYNAMIC -> {
-                                val post = graph.feedStore.addHer(
-                                    command.text.ifBlank { "今天有点想说话。" },
-                                    System.currentTimeMillis(),
-                                    dev.lily.app.feed.FeedStore.SOURCE_MODEL,
-                                )
-                                if (post == null) "这条动态没能发出去。" else "动态已经发出去了。"
-                            }
+                            dev.lily.agent.AgentTools.POST_DYNAMIC ->
+                                graph.postDynamic(command.text.ifBlank { "今天有点想说话。" }, explicit = true)
                             else -> "未知能力 ${command.tool}"
                         }
                         Log.i(TAG, "debug: companion tool ${command.tool} -> $result")

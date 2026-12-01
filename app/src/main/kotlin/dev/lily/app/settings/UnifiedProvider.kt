@@ -78,10 +78,36 @@ data class UnifiedProvider(
     /** 这一家是不是火山方舟——只有它带豆包语音。 */
     val isVolcano: Boolean get() = vendor == ModelVendor.ARK
 
+    /** 这一家是不是 DeepSeek——语音也用它自家的 TTS/ASR。 */
+    val isDeepSeek: Boolean get() = vendor == ModelVendor.DEEPSEEK
+
+    /** 语音是否走豆包：只有火山包这样；DeepSeek 包改成它自家语音。 */
+    val usesDoubaoVoice: Boolean get() = isVolcano
+
+    /** 语音是否走 DeepSeek 自家的非流式 TTS/ASR。 */
+    val usesDeepSeekVoice: Boolean get() = isDeepSeek
+
+    /**
+     * 实际要发的聊天模型。
+     *
+     * 换服务方时旧厂商的模型名会留在表单里（比如 `doubao-*`）；
+     * 它不属于这家就退回这家自己的默认，避免把别家的模型名发过去。
+     */
+    val effectiveChatModel: String
+        get() = chatModel.trim().takeIf { vendor.ownsModel(it) } ?: vendor.defaultModel
+
+    /** 操作模型同上；DeepSeek 的操作模型必须是能看图的 flash。 */
+    val effectiveOperatorModel: String
+        get() = if (vendor == ModelVendor.DEEPSEEK) {
+            vendor.modelsFor(ModelPurpose.OPERATOR).firstOrNull().orEmpty()
+        } else {
+            operatorModel.trim().takeIf { vendor.ownsModel(it) } ?: vendor.defaultModel
+        }
+
     /** 聊天用的那套连接配置。 */
     fun chatSettings() = ModelSettings(
         baseUrl = vendor.baseUrl,
-        model = chatModel,
+        model = effectiveChatModel,
         apiKey = apiKey,
         vendor = vendor,
         protocol = vendor.protocol,
@@ -90,7 +116,7 @@ data class UnifiedProvider(
     /** 操作模型用的那套连接配置。 */
     fun operatorSettings() = ModelSettings(
         baseUrl = vendor.baseUrl,
-        model = operatorModel,
+        model = effectiveOperatorModel,
         apiKey = apiKey,
         vendor = vendor,
         protocol = vendor.protocol,
@@ -107,9 +133,9 @@ data class UnifiedProvider(
     /** 这一家能不能生图。 */
     val supportsImage: Boolean get() = vendor.supportsImage
 
-    /** 实际要发的生图模型：没挑就用这家自己的第一个。 */
+    /** 实际要发的生图模型：没挑、或挑的不是这家的，就用这家自己的第一个。 */
     val effectiveImageModel: String
-        get() = imageModel.takeIf { it.isNotBlank() }
+        get() = imageModel.trim().takeIf { vendor.ownsImageModel(it) }
             ?: vendor.imageModels.firstOrNull()
             ?: ""
 

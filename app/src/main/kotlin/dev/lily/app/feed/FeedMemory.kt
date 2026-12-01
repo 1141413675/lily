@@ -7,6 +7,7 @@ import dev.lily.api.ModelRole
 import dev.lily.api.Note
 import dev.lily.api.Observation
 import dev.lily.app.settings.AppSettings
+import dev.lily.app.settings.ModelTuning
 import dev.lily.llm.LlmClientFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -96,7 +97,7 @@ class FeedMemory(
         val request = ChatRequest(
             listOf(
                 ChatMessage.system(
-                    "你负责从用户和她自己的动态里，抽取用户值得长期记住的事实。只输出 JSON 数组，不要解释。" +
+                    "你负责从用户和角色自己的动态里，抽取用户值得长期记住的事实。只输出 JSON 数组，不要解释。" +
                         "每条格式：{\"title\":\"短标题\",\"type\":\"preference|habit|boundary|place|person|event|mood\"," +
                         "\"category\":\"分类\",\"content\":\"一句话事实\",\"tags\":[\"标签\"],\"confidence\":0.0到1.0}。" +
                         "只记用户本人的稳定偏好、习惯、边界、地点、重要的人、关系事件；" +
@@ -106,7 +107,7 @@ class FeedMemory(
                 ChatMessage.user("用户的动态：$body"),
             ),
         )
-        val raw = llm.create(settings.chat.toModelConfig(ModelRole.CHAT)).complete(request).text
+        val raw = llm.create(settings.chat.toModelConfig(ModelRole.CHAT).copy(temperature = ModelTuning.MEMORY)).complete(request).text
         return parseFacts(raw)
     }
 

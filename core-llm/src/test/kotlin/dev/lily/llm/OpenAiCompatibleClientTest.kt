@@ -337,6 +337,25 @@ class OpenAiCompatibleClientTest {
     }
 
     @Test
+    fun `jpeg stills are sent as image_url data urls`() = runTest {
+        server.enqueue(ok(simpleReply))
+        val jpeg = byteArrayOf(9, 8, 7, 6)
+        client().complete(
+            ChatRequest(
+                listOf(ChatMessage(ChatRole.USER, listOf(ContentPart.Text("这是什么"), ContentPart.ImageJpeg(jpeg)))),
+            ),
+        )
+        val body = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        val content = body["messages"]!!.jsonArray[0].jsonObject["content"]!!.jsonArray
+        assertEquals("text", content[0].jsonObject["type"]!!.jsonPrimitive.content)
+        assertEquals("image_url", content[1].jsonObject["type"]!!.jsonPrimitive.content)
+        assertEquals(
+            "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(jpeg),
+            content[1].jsonObject["image_url"]!!.jsonObject["url"]!!.jsonPrimitive.content,
+        )
+    }
+
+    @Test
     fun `missing choices is an error`() = runTest {
         server.enqueue(ok("""{"object":"chat.completion","choices":[]}"""))
         val e = assertFailsWith<LlmException> { client().complete(ChatRequest(listOf(ChatMessage.user("x")))) }

@@ -84,6 +84,20 @@ class TtsEngine(private val api: VoiceApi = VoiceApi()) {
     }
 
     /**
+     * DeepSeek 专用：整条回复送进 WebSocket，收到 PCM 就交给 [onPcm]，不按句切。
+     * 返回整段 WAV，供语音气泡落盘；通话里只播不存。
+     */
+    suspend fun streamPcm(
+        config: VoiceSettings,
+        text: String,
+        onPcm: suspend (ByteArray) -> Unit,
+    ): ByteArray {
+        val clean = TtsScript.withoutDirection(TtsScript.clean(text))
+        if (!TtsScript.readable(clean)) return PcmStreamPlayer.wav(ByteArray(0))
+        return DeepSeekTtsStream.stream(config, clean, onPcm)
+    }
+
+    /**
      * 出口异常检测：一段音频的时长明显长于这句正文的预估，通常意味着模型把指令或额外内容也念了。
      * 只记日志并打上 `tts anomaly` 标记，不打断播放，方便从日志里定位漏念的指令。
      */

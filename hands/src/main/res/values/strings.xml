@@ -3,8 +3,22 @@
     <string name="lily_accessibility_label">Lily</string>
     <string name="lily_accessibility_summary">Lets Lily operate other apps for you</string>
     <string name="lily_accessibility_description">Lily uses this service to read the screen, take screenshots and tap, swipe and type in other apps when you ask it to do a task. The screen content is sent only to the AI model you configured. Payments, sending messages and other sensitive steps always ask for your confirmation, and you can stop a task at any time with the Stop button.</string>
-    <string name="lily_overlay_title">Lily task</string>
-    <string name="lily_overlay_open_description">View the current Lily task</string>
-    <string name="lily_overlay_stop">Stop</string>
-    <string name="lily_overlay_stop_description">Stop the current Lily task</string>
+
+    <!-- 操作期间的悬浮窗：收起是胶囊，点开是完整步骤。 -->
+    <string name="lily_overlay_title">Lily 正在操作</string>
+    <string name="lily_overlay_running">%1$s 正在操作</string>
+    <string name="lily_overlay_paused">%1$s 已暂停</string>
+    <string name="lily_overlay_status">正在操作…</string>
+    <string name="lily_overlay_pause">暂停</string>
+    <string name="lily_overlay_resume">继续</string>
+    <string name="lily_overlay_pause_description">暂停操作，下一步先不做</string>
+    <string name="lily_overlay_resume_description">继续刚才的操作</string>
+    <string name="lily_overlay_stop">停止</string>
+    <string name="lily_overlay_stop_description">停止当前操作，松开手机</string>
+    <string name="lily_overlay_approve">确认</string>
+    <string name="lily_overlay_approve_description">确认这一步，让她继续</string>
+    <string name="lily_overlay_deny">算了</string>
+    <string name="lily_overlay_deny_description">这一步不做</string>
+    <string name="lily_overlay_expand_description">展开查看完整步骤</string>
+    <string name="lily_overlay_collapse_description">收起悬浮窗</string>
 </resources>

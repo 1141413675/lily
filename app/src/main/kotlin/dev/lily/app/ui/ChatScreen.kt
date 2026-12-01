@@ -57,6 +57,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Keyboard
@@ -69,6 +70,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -89,20 +91,27 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.lily.app.AppGraph
+import dev.lily.app.MessageSource
 import dev.lily.app.R
 import dev.lily.app.appearance.AppearanceSettings
 import dev.lily.app.appearance.ChatBackdrop
 import dev.lily.app.image.ImageRequestFeedback
 import dev.lily.app.media.StickerStore
+import dev.lily.app.persona.AgentDirectory
+import dev.lily.app.persona.PersonaPrompt
 import dev.lily.app.session.AgentSession
 import dev.lily.app.session.ChatItem
+import dev.lily.app.vision.VisionAskDialog
+import dev.lily.app.vision.VisionDescriber
+import dev.lily.app.vision.VisionDisclosureDialog
+import dev.lily.app.vision.VisionJpeg
+import dev.lily.app.vision.VisionPrivacy
 import dev.lily.app.voice.VoiceSend
+import dev.lily.api.ModelRole
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -115,6 +124,7 @@ internal fun ChatScreen(
     onOpenSettings: () -> Unit,
     onOpenAgentSettings: () -> Unit,
     onOpenCompanionship: () -> Unit,
+    onOpenHome: () -> Unit = {},
     onCall: () -> Unit,
     onOpenChatInfo: () -> Unit,
     onViewImage: (ViewingImage?) -> Unit,
@@ -141,9 +151,17 @@ internal fun ChatScreen(
     var library by rememberSaveable { mutableStateOf(false) }
     // 聊天背景移到设置 → 外观，聊天页只保留对话。
     var replyTo by remember { mutableStateOf<ChatItem.Quote?>(null) }
+    // 正在改自己发出去的那条：输入框内容换成它的正文，发出去只改这一条，不触发新一轮。
+    var editing by remember { mutableStateOf<ChatItem.User?>(null) }
     // 放一次全屏效果；放完由效果层自己清空。
     var effect by remember { mutableStateOf<ScreenEffect?>(null) }
     var cameraFile by remember { mutableStateOf<File?>(null) }
+    // 拍完直接问：照片先落进聊天，再弹一句「想问她什么」；关掉就只发照片。
+    var askShot by remember { mutableStateOf<String?>(null) }
+    var showVisionIntro by remember { mutableStateOf(false) }
+    var looking by remember { mutableStateOf(false) }
+    // 长按「转发」后要转给谁。
+    var forwarding by remember { mutableStateOf<ChatItem?>(null) }
     var notConnected by remember { mutableStateOf(false) }
     // 等待 10 秒后，显示角色仍在写和停止按钮。
     var waitedLong by remember { mutableStateOf(false) }
@@ -154,6 +172,11 @@ internal fun ChatScreen(
     val enterFromId = remember { items.maxOfOrNull { it.id } ?: 0L }
     val listState = rememberLazyListState()
     val showJumpToBottom by remember { derivedStateOf { listState.canScrollForward } }
+    // 换会话时清掉回复与编辑态，编辑中的那条不能跟到别人的对话里。
+    LaunchedEffect(conversation.id) {
+        replyTo = null
+        editing = null
+    }
     DisposableEffect(voice) {
         onDispose {
             voice.cancelRecording()
@@ -172,6 +195,10 @@ internal fun ChatScreen(
             kotlinx.coroutines.delay(8_000)
             notConnected = false
         }
+    }
+    // 彩蛋：用户发关键词、或她回复里带 [[effect:…]]，都从会话层冒出来，这里只负责放。
+    LaunchedEffect(session) {
+        session.effects.collect { effect = it.toScreenEffect() }
     }
     LaunchedEffect(rows.size, busy) {
         if (rows.isEmpty()) return@LaunchedEffect
@@ -221,6 +248,72 @@ internal fun ChatScreen(
     val galleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         uris.forEach(::sendPhoto)
     }
+
+    // 转发：文字、表情、语音、动态卡直接落到对方会话；图片先复制一份，删原图不会连带删掉转发件。
+    fun forward(item: ChatItem, target: AppGraph.Conversation) {
+        when (item) {
+            is ChatItem.User -> target.session.postForwardedText(item.text)
+            is ChatItem.Assistant -> target.session.postForwardedText(item.text)
+            is ChatItem.UserSticker -> target.session.postForwardedSticker(item.file)
+            is ChatItem.AssistantSticker -> target.session.postForwardedSticker(item.file)
+            is ChatItem.UserVoice -> target.session.postForwardedVoice(item.file, item.durationMs, item.transcript)
+            is ChatItem.AssistantVoice -> target.session.postForwardedVoice(item.file, item.durationMs, "")
+            is ChatItem.UserFeedShare -> target.session.postForwardedFeed(item)
+            is ChatItem.UserImage, is ChatItem.AssistantImage -> {
+                val path = if (item is ChatItem.UserImage) item.file else (item as ChatItem.AssistantImage).file
+                scope.launch(Dispatchers.IO) {
+                    val saved = runCatching {
+                        File(path).takeIf { it.isFile }?.let { target.photos.save(it) }
+                    }.getOrNull() ?: return@launch
+                    withContext(Dispatchers.Main) {
+                        target.session.postForwardedImage(saved.absolutePath)
+                        Toast.makeText(context, "已转发给${graph.agentName(target.id)}", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                return
+            }
+            else -> return
+        }
+        Toast.makeText(context, "已转发给${graph.agentName(target.id)}", Toast.LENGTH_SHORT).show()
+    }
+
+    // 拍照问她的视觉链路：只发压缩后的一张静帧；失败就退回文字，不留下错误提示。
+    fun currentSettings() = conversation.effectiveSettings.value
+    val vision = remember {
+        VisionDescriber(
+            config = {
+                currentSettings().vision.toModelConfig(ModelRole.CHAT)
+                    .takeIf { it.model.isNotBlank() && it.baseUrl.isNotBlank() }
+            },
+            systemPrompt = {
+                val s = currentSettings()
+                PersonaPrompt.section(
+                    s.persona,
+                    s.emojiStyle,
+                    fallbackName = context.getString(R.string.app_name),
+                    replyMode = s.replyMode,
+                    life = s.life,
+                    imagesEnabled = s.image.enabled,
+                )
+            },
+        )
+    }
+
+    fun askAbout(path: String, question: String) {
+        scope.launch {
+            looking = true
+            try {
+                val jpeg = withContext(Dispatchers.IO) { VisionJpeg.normalize(File(path)) }
+                val line = if (jpeg != null) vision.describe(jpeg, question) else null
+                val reply = line ?: vision.answerTextOnly(question) ?: "这张我没看清。"
+                withContext(Dispatchers.Main) {
+                    session.postAssistant(reply, MessageSource.REPLY)
+                }
+            } finally {
+                withContext(Dispatchers.Main) { looking = false }
+            }
+        }
+    }
     val stickerImporter = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         scope.launch(Dispatchers.IO) {
@@ -243,16 +336,22 @@ internal fun ChatScreen(
             if (saved != null) withContext(Dispatchers.Main) {
                 session.postImage(saved.absolutePath)
                 tray = ComposerTray.NONE
+                // 照片已经发出去；接着问她看到了什么，关掉就只留照片。
+                askShot = saved.absolutePath
             }
         }
     }
 
-    fun startCamera() {
-        val shot = File(context.cacheDir, "camera-${System.currentTimeMillis()}.jpg")
+    fun startCameraNow() {        val shot = File(context.cacheDir, "camera-${System.currentTimeMillis()}.jpg")
         cameraFile = shot
         runCatching { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", shot) }
             .onSuccess { camera.launch(it) }
             .onFailure { Toast.makeText(context, "相机不可用", Toast.LENGTH_SHORT).show() }
+    }
+
+    /** 第一次拍照问她之前，先把「只传静帧、不传视频和声音」说清楚。 */
+    fun startCamera() {
+        if (!VisionPrivacy.seen(context)) showVisionIntro = true else startCameraNow()
     }
 
     if (library) {
@@ -278,6 +377,7 @@ internal fun ChatScreen(
             ChatHeader(name = herName, presence = presence, onCall = onCall,
                 onIncoming = conversation::ringIncoming,
                 onBack = onBack,
+                onOpenHome = onOpenHome,
                 onOpenAgentSettings = onOpenAgentSettings,
                 onOpenCompanionship = onOpenCompanionship,
                 onOpenInfo = onOpenChatInfo,
@@ -291,7 +391,7 @@ internal fun ChatScreen(
                     contentPadding = PaddingValues(
                         start = Space.page,
                         end = Space.page,
-                        top = 12.dp,
+                        top = Space.lg,
                         bottom = if (showJumpToBottom) 64.dp else Space.md,
                     ),
                 ) {
@@ -306,10 +406,10 @@ internal fun ChatScreen(
                         val sameNext = item != null && nextItem != null && senderKey(nextItem) == senderKey(item)
                         Box(
                             Modifier.fillMaxWidth()
-                                // 新进来的那条淡入、整列平滑让位，不做弹跳。
+                                // 新进来的那条淡入、整列平滑让位，不做弹跳（弹跳只留给点赞）。
                                 .animateItem(
-                                    fadeInSpec = tween(200),
-                                    placementSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                    fadeInSpec = enterTween(),
+                                    placementSpec = placementTween(),
                                 )
                                 // 同一人连着说 4dp，换人 12dp。
                                 .padding(top = if (samePrev) Space.xs else Space.lg),
@@ -329,14 +429,29 @@ internal fun ChatScreen(
                                     },
                                     // 私聊里她的话没有头像，跟语音气泡一样左对齐；群里靠名字分辨谁在说。
                                     shareAvatar = (row.item as? ChatItem.UserFeedShare)?.let { share ->
-                                        { PortraitAvatar(graph, 24.dp, store = if (share.authorIsMe) graph.myAvatar else graph.portrait) }
+                                        { PortraitAvatar(graph, SizeTokens.avatarHeader, store = if (share.authorIsMe) graph.myAvatar else graph.portrait) }
                                     },
                                     seen = index == lastUser && index < lastAssistant,
                                     peerName = herName,
-                                    onReply = { replyTo = it },
+                                    onReply = {
+                                        if (editing != null) {
+                                            editing = null
+                                            draft = ""
+                                        }
+                                        replyTo = it
+                                    },
                                     onReact = { session.react(row.item.id, it) },
                                     onRecall = (row.item as? ChatItem.User)?.let { user ->
                                         { session.recall(user.id) }
+                                    },
+                                    onEdit = { user ->
+                                        draft = user.text
+                                        replyTo = null
+                                        tray = ComposerTray.NONE
+                                        editing = user
+                                    },
+                                    onRetry = { user ->
+                                        if (!session.retry(user.id) && !busy) notConnected = true
                                     },
                                     // 「重新生成」只挂在她的消息上：用户自己的话重发没有意义。
                                     onRegenerate = if (row.item is ChatItem.Assistant ||
@@ -345,6 +460,12 @@ internal fun ChatScreen(
                                         { scope.launch { session.regenerate() } }
                                     } else {
                                         null
+                                    },
+                                    onForward = { forwarding = it },
+                                    onDelete = { target ->
+                                        session.removeItem(target.id)
+                                        // 自己发的照片删消息时连文件一起删；她分享的图来自图库，不删原图。
+                                        if (target is ChatItem.UserImage) conversation.photos.delete(target.file)
                                     },
                                     groupEnd = !sameNext,
                                     animateEnter = row.item.id > enterFromId,
@@ -375,8 +496,8 @@ internal fun ChatScreen(
                         onClick = { scope.launch { listState.animateScrollToItem(rows.size) } },
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.surface,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        shadowElevation = 2.dp,
+                        border = androidx.compose.foundation.BorderStroke(SizeTokens.hairline, MaterialTheme.colorScheme.outlineVariant),
+                        shadowElevation = Elevation.card,
                         modifier = Modifier.align(Alignment.BottomEnd)
                             .padding(end = Space.page, bottom = Space.md)
                             .size(SizeTokens.touchTarget),
@@ -421,11 +542,25 @@ internal fun ChatScreen(
                 imageFeedback?.let { feedback ->
                     ChatImageFeedbackRow(feedback, conversation.chatImages::retry, conversation.chatImages::dismissFeedback)
                 }
+                if (looking) {
+                    Text(
+                        "正在看…",
+                        modifier = Modifier.padding(start = Space.page, top = Space.sm),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 ChatInput(
                     draft, { draft = it }, session, busy, question != null,
                     voice = voiceSend,
                     tray = tray,
                     replyTo = replyTo,
+                    editing = editing != null,
+                    onCancelEdit = { editing = null; draft = "" },
+                    onSubmitEdit = { text ->
+                        editing?.let { session.edit(it.id, text) }
+                        editing = null
+                    },
                     peerName = herName,
                     configured = settings.configured,
                     onNotConnected = { notConnected = true },
@@ -480,6 +615,39 @@ internal fun ChatScreen(
                     )
                 }
             }
+        }
+        forwarding?.let { item ->
+            ForwardSheet(
+                graph = graph,
+                excludeId = conversation.id,
+                onDismiss = { forwarding = null },
+                onPick = { target ->
+                    forwarding = null
+                    forward(item, target)
+                },
+            )
+        }
+        askShot?.let { path ->
+            VisionAskDialog(
+                defaultQuestion = draft.ifBlank { "这是什么" },
+                onSend = { question ->
+                    askShot = null
+                    if (draft.isNotBlank()) draft = ""
+                    askAbout(path, question)
+                },
+                onDismiss = { askShot = null },
+            )
+        }
+        if (showVisionIntro) {
+            VisionDisclosureDialog(
+                onConfirm = {
+                    VisionPrivacy.markSeen(context)
+                    showVisionIntro = false
+                    startCameraNow()
+                },
+                onDismiss = { showVisionIntro = false },
+                body = VisionPrivacy.CHAT_DISCLOSURE,
+            )
         }
     }
 }
@@ -540,7 +708,9 @@ internal data class ViewingImage(val id: Long, val file: String, val mine: Boole
 /** 气泡分组只看谁在说：文字、语音、图片、表情都算同一方的连续发言。 */
 internal fun senderKey(item: ChatItem): Int = when (item) {
     is ChatItem.User, is ChatItem.UserImage, is ChatItem.UserSticker, is ChatItem.UserVoice, is ChatItem.UserFeedShare -> 0
-    is ChatItem.Assistant, is ChatItem.AssistantImage, is ChatItem.AssistantVoice -> 1
+    is ChatItem.Assistant, is ChatItem.AssistantImage, is ChatItem.AssistantVoice,
+    is ChatItem.AssistantSticker,
+    -> 1
     else -> 2
 }
 
@@ -555,6 +725,10 @@ private fun ChatInput(
     voice: VoiceSend,
     tray: ComposerTray,
     replyTo: ChatItem.Quote?,
+    /** 正在编辑已发出去的那一条：发送只改正文，不启动新一轮。 */
+    editing: Boolean,
+    onCancelEdit: () -> Unit,
+    onSubmitEdit: (String) -> Unit,
     peerName: String,
     configured: Boolean,
     onNotConnected: () -> Unit,
@@ -577,8 +751,16 @@ private fun ChatInput(
     val haptic = LocalHapticFeedback.current
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val canSend = text.isNotBlank() && (!busy || answering)
+    val canSend = text.isNotBlank() && (editing || !busy || answering)
     val voiceEnabled = !busy || answering
+    // 进入编辑时把焦点放回输入框，键盘跟着起来；取消或发出去后自然收起。
+    val editFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(editing) {
+        if (editing) {
+            runCatching { editFocus.requestFocus() }
+            keyboard?.show()
+        }
+    }
     // 两种输入模式：文字（表情 / 输入框 / 拍摄）与语音（整条按住说话）。
     // 右外按钮只在没有文字时承担切换：文字态显示麦克风，语音态显示键盘；有文字时永远是发送。
     var voiceMode by rememberSaveable { mutableStateOf(false) }
@@ -597,12 +779,23 @@ private fun ChatInput(
     var sendPicker by remember { mutableStateOf(false) }
     fun send(effect: ScreenEffect? = null) {
         if (!canSend) return
+        // 编辑态：只改原来那条的正文，不启动新一轮，也不清掉她的回复。
+        if (editing) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onSubmitEdit(text)
+            onChange(""); onCancelEdit(); focus.clearFocus(); keyboard?.hide()
+            return
+        }
         // 没配置时不伪造一条消息，只在输入区上方说明并给「去设置」。
         if (!configured) { onNotConnected(); return }
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         when (session.submit(text, quote = replyTo)) {
             AgentSession.Submit.Busy, AgentSession.Submit.Empty -> Unit
-            AgentSession.Submit.NotConfigured -> onNotConnected()
+            AgentSession.Submit.NotConfigured -> {
+                // 气泡已经落进聊天并标了「没发出去」，输入框不再留着同一句，免得发两次。
+                onNotConnected()
+                onChange(""); onClearReply()
+            }
             else -> {
                 onSent(text)
                 onChange(""); onClearReply(); focus.clearFocus(); keyboard?.hide()
@@ -630,6 +823,33 @@ private fun ChatInput(
         modifier = if (imeOpen || tray != ComposerTray.NONE) Modifier else Modifier.navigationBarsPadding(),
     ) {
         Column {
+            // 编辑态：说明这一条发出去只会改原文，不会让她重新回答。
+            AnimatedVisibility(
+                visible = editing,
+                enter = expandVertically(sizeTween()) + fadeIn(enterTween()),
+                exit = shrinkVertically(sizeTween()) + fadeOut(exitTween()),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = Space.md, end = Space.sm, top = Space.xs),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Outlined.Edit,
+                        contentDescription = null,
+                        tint = palette.accent,
+                        modifier = Modifier.size(IconSize.sm),
+                    )
+                    Text(
+                        "编辑这条消息",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.accent,
+                        modifier = Modifier.weight(1f).padding(start = Space.xs),
+                    )
+                    IconButton(onClick = onCancelEdit, modifier = Modifier.size(SizeTokens.touchTarget)) {
+                        Icon(Icons.Outlined.Close, contentDescription = "取消编辑", modifier = Modifier.size(IconSize.sm))
+                    }
+                }
+            }
             // 引用条：告诉用户现在回的是哪一句，发送后自动消失。
             // 用 240ms 高度展开/收起，输入区跟着平滑上移，不再瞬间跳一格。
             var shownQuote by remember { mutableStateOf(replyTo) }
@@ -644,8 +864,8 @@ private fun ChatInput(
                         Modifier.fillMaxWidth().padding(start = Space.md, end = Space.sm, top = Space.xs),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(Modifier.width(2.dp).height(32.dp).background(palette.line2))
-                        Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                        Box(Modifier.width(Space.imageGap).height(32.dp).background(palette.line2))
+                        Column(Modifier.weight(1f).padding(start = Space.sm)) {
                             Text(
                                 "回复 ${if (q.fromMe) "你" else peerName}",
                                 style = MaterialTheme.typography.labelSmall,
@@ -660,7 +880,7 @@ private fun ChatInput(
                             )
                         }
                         IconButton(onClick = onClearReply, modifier = Modifier.size(SizeTokens.touchTarget)) {
-                            Icon(Icons.Outlined.Close, contentDescription = "取消回复", modifier = Modifier.size(16.dp))
+                            Icon(Icons.Outlined.Close, contentDescription = "取消回复", modifier = Modifier.size(IconSize.sm))
                         }
                     }
                 }
@@ -712,17 +932,18 @@ private fun ChatInput(
                     )
                 } else {
                     Surface(
-                        shape = RoundedCornerShape(24.dp),
+                        shape = RoundedCornerShape(Radius.pill),
                         color = palette.surface2,
                         modifier = Modifier.weight(1f),
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = onToggleStickers, modifier = Modifier.size(SizeTokens.touchTarget)) {
-                                Icon(Icons.Outlined.Mood, contentDescription = "表情包", tint = palette.ink2, modifier = Modifier.size(22.dp))
+                                Icon(Icons.Outlined.Mood, contentDescription = "表情包", tint = palette.ink2, modifier = Modifier.size(IconSize.lg))
                             }
                             TextField(
                                 value = text, onValueChange = onChange,
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = SizeTokens.touchTarget)
+                                    .focusRequester(editFocus),
                                 textStyle = MaterialTheme.typography.bodyMedium,
                                 placeholder = {
                                     Text("说点什么", style = MaterialTheme.typography.bodyMedium, color = palette.ink2)
@@ -741,7 +962,7 @@ private fun ChatInput(
                                 keyboardActions = KeyboardActions(onSend = { send() }),
                             )
                             IconButton(onClick = onToggleImages, modifier = Modifier.size(SizeTokens.touchTarget)) {
-                                Icon(Icons.Outlined.PhotoCamera, contentDescription = "拍摄与相册", tint = palette.ink2, modifier = Modifier.size(22.dp))
+                                Icon(Icons.Outlined.PhotoCamera, contentDescription = "拍摄与相册", tint = palette.ink2, modifier = Modifier.size(IconSize.lg))
                             }
                         }
                     }
@@ -757,37 +978,37 @@ private fun ChatInput(
                     )
                 }
                 // 独立圆钮与输入框同高（48dp），图标统一 22dp 线框。
-                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(SizeTokens.touchTarget), contentAlignment = Alignment.Center) {
                     when {
                         busy && !answering -> Box(
-                            Modifier.size(48.dp).clip(CircleShape).background(palette.surface2)
+                            Modifier.size(SizeTokens.touchTarget).clip(CircleShape).background(palette.surface2)
                                 .clickable(onClick = session::stop),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Outlined.Stop, contentDescription = stringResource(R.string.chat_stop), tint = palette.ink2, modifier = Modifier.size(22.dp))
+                            Icon(Icons.Outlined.Stop, contentDescription = stringResource(R.string.chat_stop), tint = palette.ink2, modifier = Modifier.size(IconSize.lg))
                         }
                         canSend -> Box(
-                            Modifier.size(48.dp).clip(CircleShape).combinedClickable(
+                            Modifier.size(SizeTokens.touchTarget).clip(CircleShape).combinedClickable(
                                 onClick = { send() },
                                 onLongClick = { sendPicker = true },
                             ),
                             contentAlignment = Alignment.Center,
                         ) {
                             Box(
-                                Modifier.size(48.dp).clip(CircleShape).background(palette.accent),
+                                Modifier.size(SizeTokens.touchTarget).clip(CircleShape).background(palette.accent),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(
                                     Icons.AutoMirrored.Outlined.Send,
                                     contentDescription = stringResource(R.string.chat_send),
                                     tint = palette.accentInk,
-                                    modifier = Modifier.size(22.dp),
+                                    modifier = Modifier.size(IconSize.lg),
                                 )
                             }
                         }
                         else -> Box(
                             Modifier
-                                .size(48.dp)
+                                .size(SizeTokens.touchTarget)
                                 .clip(CircleShape)
                                 .clickable(enabled = voiceEnabled) {
                                     voiceMode = !voiceMode
@@ -797,7 +1018,7 @@ private fun ChatInput(
                             contentAlignment = Alignment.Center,
                         ) {
                             Box(
-                                Modifier.size(48.dp).clip(CircleShape).background(palette.surface2)
+                                Modifier.size(SizeTokens.touchTarget).clip(CircleShape).background(palette.surface2)
                                     .alpha(if (voiceEnabled) 1f else 0.38f),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -807,7 +1028,7 @@ private fun ChatInput(
                                         if (voiceMode) R.string.chat_input_keyboard else R.string.chat_voice_record,
                                     ),
                                     tint = palette.ink2,
-                                    modifier = Modifier.size(22.dp),
+                                    modifier = Modifier.size(IconSize.lg),
                                 )
                             }
                         }
@@ -863,7 +1084,7 @@ private fun HoldToTalkOverlay(
                     Icons.Outlined.KeyboardArrowUp,
                     contentDescription = null,
                     tint = Color.White,
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(IconSize.xl),
                 )
             }
             Text(
@@ -889,7 +1110,7 @@ private fun HoldToTalkOverlay(
                         Modifier
                             .width(5.dp)
                             .height(base * (0.42f + 0.58f * boost))
-                            .clip(RoundedCornerShape(3.dp))
+                            .clip(RoundedCornerShape(Radius.pill))
                             .background(Color.White.copy(alpha = 0.5f + 0.5f * boost)),
                     )
                 }
@@ -943,8 +1164,8 @@ private fun HoldToTalkBar(
     val release by rememberUpdatedState(onRelease)
     Box(
         modifier
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(24.dp))
+            .heightIn(min = SizeTokens.touchTarget)
+            .clip(RoundedCornerShape(Radius.pill))
             .background(
                 when {
                     cancelZone -> palette.errorContainer
@@ -1189,37 +1410,93 @@ private fun DrawScope.drawLily(center: Offset, unit: Float, color: Color, pen: S
     )
 }
 
+/** 转发给谁：只列还在的角色，排除当前会话。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun ForwardSheet(
+    graph: AppGraph,
+    excludeId: String,
+    onDismiss: () -> Unit,
+    onPick: (AppGraph.Conversation) -> Unit,
+) {
+    val palette = LocalLilyPalette.current
+    val agents by graph.agentDirectory.agents.collectAsStateWithLifecycle()
+    val primary by graph.agentDirectory.primary.collectAsStateWithLifecycle()
+    val ids = buildList {
+        if (primary.deletedAt == null && excludeId != AgentDirectory.PRIMARY_ID) add(AgentDirectory.PRIMARY_ID)
+        agents.filter { it.deletedAt == null && it.id != excludeId }.forEach { add(it.id) }
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = palette.surface,
+        contentColor = palette.ink,
+        dragHandle = null,
+    ) {
+        Column(
+            Modifier.fillMaxWidth().navigationBarsPadding()
+                .padding(start = Space.xl, end = Space.xl, top = Space.lg, bottom = Space.md),
+            verticalArrangement = Arrangement.spacedBy(Space.xs),
+        ) {
+            Text(
+                "转发给",
+                style = MaterialTheme.typography.titleMedium,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (ids.isEmpty()) {
+                Text(
+                    "现在没有别的聊天可以转发。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.ink2,
+                    modifier = Modifier.padding(vertical = Space.block),
+                )
+            }
+            ids.forEach { id ->
+                val target = graph.conversation(id) ?: return@forEach
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.md))
+                        .clickable { onPick(target) }
+                        .padding(horizontal = Space.sm, vertical = Space.md),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PortraitAvatar(graph, SizeTokens.avatarRow, Modifier.clip(CircleShape), store = target.portrait)
+                    Spacer(Modifier.width(Space.lg))
+                    Text(graph.agentName(id), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
 /** 长按发送时的小选择器：四个效果，一次只放一个，不放就点取消。 */
 @Composable
 private fun SendEffectDialog(onPick: (ScreenEffect) -> Unit, onDismiss: () -> Unit) {
     val palette = LocalLilyPalette.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("带个效果发出去") },
-        text = {
-            Column {
-                ScreenEffect.values().forEach { effect ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable { onPick(effect) }.padding(vertical = Space.lg),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            effect.label,
-                            color = palette.ink,
-                            fontSize = TypeScale.body.size,
-                            lineHeight = TypeScale.body.line,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            effect.hint,
-                            color = palette.ink2,
-                            fontSize = TypeScale.bodySmall.size,
-                            lineHeight = TypeScale.bodySmall.line,
-                        )
-                    }
-                }
+    LilyDialogFrame(
+        title = "带个效果发出去",
+        onDismiss = onDismiss,
+        confirm = { TextButton(onClick = onDismiss) { Text("取消") } },
+    ) {
+        ScreenEffect.values().forEach { effect ->
+            Row(
+                Modifier.fillMaxWidth().clickable { onPick(effect) }.padding(vertical = Space.lg),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    effect.label,
+                    color = palette.ink,
+                    fontSize = TypeScale.body.size,
+                    lineHeight = TypeScale.body.line,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    effect.hint,
+                    color = palette.ink2,
+                    fontSize = TypeScale.bodySmall.size,
+                    lineHeight = TypeScale.bodySmall.line,
+                )
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("取消") } },
-    )
+        }
+    }
 }

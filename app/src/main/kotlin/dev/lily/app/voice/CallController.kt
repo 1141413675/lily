@@ -8,13 +8,20 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import dev.lily.app.R
 import dev.lily.app.chat.Emoji
+import dev.lily.app.persona.PersonaPrompt
 import dev.lily.app.relationship.RelationshipStore
 import dev.lily.app.settings.AppSettings
+import dev.lily.app.settings.VoiceSettings
 import dev.lily.app.settings.VoiceVendor
 import dev.lily.app.settings.AsrSettings
 import dev.lily.app.session.AgentSession
 import dev.lily.app.session.CallOutcome
 import dev.lily.app.session.ChatItem
+import dev.lily.app.vision.StillFrameSource
+import dev.lily.app.vision.VisionDescriber
+import dev.lily.app.vision.VisionWatcher
+import dev.lily.app.vision.WatchResult
+import dev.lily.api.ModelRole
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -61,6 +68,8 @@ data class CallState(
     val muted: Boolean = false,
     /** 外放状态：true 是免提，false 是听筒；跟真实音频路由一致，不是装饰。 */
     val speakerOn: Boolean = true,
+    /** 「给她看」是否正在取帧；界面据此开/关取景浮层。 */
+    val watching: Boolean = false,
 ) {
     enum class Phase { IDLE, RINGING, CONNECTING, LISTENING, TRANSCRIBING, THINKING, SPEAKING }
 
@@ -144,6 +153,23 @@ class CallController(
     /** 最近几句播报文本；免提与实时通道都写到这里，只用于自回声比对。 */
     private val spoken = SpokenBaseline()
 
+    /**
+     * 「给她看」的视觉链路：只读当前聊天模型，失败返回 null；
+     * 与通话的轮次、记忆、工具完全解耦，出问题也不会卡住通话。
+     */
+    private val vision = VisionDescriber(
+        config = {
+            settings().vision.toModelConfig(ModelRole.CHAT)
+                .takeIf { it.model.isNotBlank() && it.baseUrl.isNotBlank() }
+        },
+        systemPrompt = ::visionPersona,
+    )
+    private val watcher = VisionWatcher()
+    private var watchJob: Job? = null
+
+    @Volatile
+    private var watching = false
+
     /** 本地来电等用户接听后才进入音频会话。 */
     fun ringIncoming(opening: String? = null): Boolean = startRinging(incoming = true, opening = opening)
 
@@ -216,7 +242,13 @@ class CallController(
         muted = false
         _level.value = 0f
         sounds.ended()
-        _state.value = _state.value.copy(active = false, phase = CallState.Phase.IDLE, missed = false, muted = false)
+        _state.value = _state.value.copy(
+            active = false,
+            phase = CallState.Phase.IDLE,
+            missed = false,
+            muted = false,
+            watching = false,
+        )
         record(if (wasConnected) CallOutcome.CONNECTED else CallOutcome.CANCELED)
     }
 
@@ -269,6 +301,72 @@ class CallController(
         recorder.setEchoCancellation(on)
         _state.value = _state.value.copy(speakerOn = on)
         Log.i(TAG, "call audio: speaker=$on aec=$on")
+    }
+
+    /**
+     * 开始「给她看」：只取静帧，按预算采样并请模型描述，用通话的朗读念出来。
+     * 返回 false 表示现在看不了，界面不该开相机。
+     */
+    fun startWatching(source: StillFrameSource): Boolean {
+        val current = _state.value
+        if (!current.active || current.phase == CallState.Phase.RINGING) return false
+        if (mode == CallState.Mode.REALTIME) {
+            say("这个通话通道看不了画面，换成免提再试。")
+            return false
+        }
+        if (watching) return true
+        watching = true
+        _state.value = _state.value.copy(watching = true, message = null)
+        watchJob?.cancel()
+        watchJob = scope.launch {
+            try {
+                val result: WatchResult = watcher.run(
+                    source = source,
+                    active = { _state.value.active && watching },
+                    describe = { jpeg, previous ->
+                        // 失败时 describe 自己返回 null，这里不再抛。
+                        vision.describe(jpeg, VisionWatcher.CALL_QUESTION, previous)
+                    },
+                    onLine = { line ->
+                        _state.value = _state.value.copy(reply = line)
+                        speak(line)
+                    },
+                )
+                if (result.failed) {
+                    // 静默降级：看不清就不硬说画面，只回一句文字，不中断通话。
+                    val line = vision.answerTextOnly("刚才想给你看点东西，随口答我一句。")
+                    if (line != null) speak(line) else say("刚才没看清。")
+                }
+            } finally {
+                watching = false
+                source.release()
+                _state.value = _state.value.copy(watching = false)
+                if (_state.value.active && _state.value.phase == CallState.Phase.SPEAKING) {
+                    _state.value = _state.value.copy(phase = CallState.Phase.LISTENING)
+                }
+            }
+        }
+        return true
+    }
+
+    /** 用户点「先不看了」，或离开通话页：立刻停采样并关相机。 */
+    fun stopWatching() {
+        watching = false
+        watchJob?.cancel()
+        watchJob = null
+        if (_state.value.watching) _state.value = _state.value.copy(watching = false)
+    }
+
+    private fun visionPersona(): String {
+        val current = settings()
+        return PersonaPrompt.section(
+            current.persona,
+            current.emojiStyle,
+            fallbackName = context.getString(R.string.app_name),
+            replyMode = current.replyMode,
+            life = current.life,
+            imagesEnabled = current.image.enabled,
+        )
     }
 
     // ---------------------------------------------------------------- ring / connect / miss
@@ -384,6 +482,9 @@ class CallController(
     private fun stopAll() {
         job?.cancel()
         job = null
+        watching = false
+        watchJob?.cancel()
+        watchJob = null
         pendingSpeech = null
         _level.value = 0f
         stopCallService()
@@ -480,6 +581,18 @@ class CallController(
             onFailure = ::onRealtimeFailure,
             onLevel = { _level.value = it },
             selfName = settings().persona.nameOr(context.getString(R.string.app_name)),
+            // 通话里也知道「此刻她在上班还是已经睡了」，按她所在地的时区与作息推算。
+            lifeContext = {
+                val life = settings().life
+                dev.lily.app.life.LifeDay.promptLine(
+                    System.currentTimeMillis(),
+                    life,
+                    dev.lily.app.life.CharacterTime.zone(life),
+                )
+            },
+            timeZone = {
+                dev.lily.app.life.CharacterTime.zone(settings().life)
+            },
         )
         realtime = client
         // 实时通道也优先用统一音色（含克隆），供应商不支持时才保留该通道自己的音色。
@@ -641,6 +754,18 @@ class CallController(
             while (true) {
                 if (!_state.value.active) return null
                 delay(POLL_MS)
+                // 「给她看」期间不开麦：避免把相机操作声和她的描述录成用户的话。
+                if (watching) {
+                    if (recording) {
+                        cancelCapture()
+                        recording = false
+                    }
+                    heard = false
+                    quiet = 0
+                    elapsed = 0
+                    _level.value = 0f
+                    continue
+                }
                 // 静音：摘掉麦克风并重置这一句的判定；取消静音后从新的一句重新开始。
                 if (muted) {
                     if (recording) {
@@ -762,29 +887,51 @@ class CallController(
                 if (failure == null) failure = "语音识别失败：豆包没有识别出内容。"
             } else if (asr.vendor == VoiceVendor.DOUBAO) {
                 failure = utterance.streamError ?: "语音识别失败：豆包连接没有建立。"
+            } else if (asr.vendor == VoiceVendor.DEEPSEEK) {
+                // DeepSeek 没有流式识别：整段 WAV 一次上传，回来就是完整一句。
+                val text = try {
+                    withContext(Dispatchers.IO) { DeepSeekVoice.transcribe(asr.active, recording) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    failure = e.message ?: "语音识别失败"
+                    null
+                }
+                val line = text?.let { Emoji.strip(it) }
+                if (!line.isNullOrBlank()) return line
+                if (failure == null) failure = "语音识别失败：DeepSeek 没有识别出内容。"
             }
 
-            // 硅基：当前引擎时就是主路径，豆包失败时是兜底。录音一直是 WAV，两边都能用。
-            val silicon = asr.configOf(VoiceVendor.SILICONFLOW)
-            if (!silicon.configured) {
-                say(failure?.let { "$it 硅基兜底也没有配置，去设置里补上语音识别。" } ?: "还没有配置语音识别。")
+            // DeepSeek 失败先回豆包、再回硅基；豆包失败回硅基。
+            // 录音一直是 WAV，这几家都能直接用。
+            val fallbacks = when (asr.vendor) {
+                VoiceVendor.DEEPSEEK -> asr.voiceFallbacks()
+                else -> listOfNotNull(asr.siliconFallback)
+            }
+            if (fallbacks.isEmpty()) {
+                say(failure?.let { "$it 兜底也没有配置，去设置里补上语音识别。" } ?: "还没有配置语音识别。")
                 return null
             }
-            val text = try {
-                Emoji.strip(api.transcribe(silicon, recording))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                val reason = e.message ?: "识别失败"
-                say(failure?.let { "$it 硅基兜底也失败：$reason" } ?: reason)
-                return null
+            var last = failure
+            for (config in fallbacks) {
+                val text = try {
+                    val raw = when (config.vendor) {
+                        VoiceVendor.DOUBAO -> DoubaoAsr.transcribeFile(config, recording)
+                        VoiceVendor.DEEPSEEK -> DeepSeekVoice.transcribe(config, recording)
+                        else -> api.transcribe(config, recording)
+                    }
+                    Emoji.strip(raw)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    last = (last ?: "识别失败") + " 兜底 ${config.vendor.displayName} 也失败：${e.message ?: "识别失败"}"
+                    continue
+                }
+                if (text.isNotBlank()) return text
+                last = (last ?: "识别失败") + " 兜底 ${config.vendor.displayName} 也没有识别出内容。"
             }
-            if (text.isBlank()) {
-                if (failure != null) say("$failure 硅基也没有识别出内容。")
-                else Log.i(TAG, "call: transcription empty after emoji strip")
-                return null
-            }
-            return text
+            say(last ?: "没有识别出内容。")
+            return null
         } finally {
             recording.delete()
         }
@@ -833,6 +980,11 @@ class CallController(
         }
         noteTurn(fromMe = false, text = line)
         spoken.remember(line)
+        if (tts.vendor == VoiceVendor.DEEPSEEK) {
+            // DeepSeek 是流式合成：整条送进去，收到一段播一段，不按句切。
+            speakDeepSeek(tts, line, current.ttsFallback)
+            return
+        }
         try {
             engine.stream(tts, line, fallback = current.ttsFallback) { _, bytes ->
                 if (!_state.value.active || _state.value.phase != CallState.Phase.SPEAKING) return@stream
@@ -842,6 +994,46 @@ class CallController(
             throw e
         } catch (e: Exception) {
             say(e.message ?: "朗读失败")
+        }
+    }
+
+    /**
+     * DeepSeek 流式朗读：PCM 到了就写进 AudioTrack，句间没有等待。
+     *
+     * 只有在这条回复还没出过任何声音时，才整条退回豆包兜底；
+     * 已经播了一半就不再重念，避免同一句说两遍。
+     */
+    private suspend fun speakDeepSeek(tts: VoiceSettings, line: String, fallback: VoiceSettings?) {
+        val stopped = object : Exception() {}
+        var any = false
+        try {
+            if (!speaker.startPcm()) throw IllegalStateException("播放器打不开")
+            engine.streamPcm(tts, line) { pcm ->
+                if (!_state.value.active || _state.value.phase != CallState.Phase.SPEAKING) throw stopped
+                if (!speaker.writePcm(pcm)) throw stopped
+                any = true
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e === stopped) return
+            if (!any && fallback != null) {
+                try {
+                    engine.stream(fallback, line, fallback = null) { _, bytes ->
+                        if (!_state.value.active || _state.value.phase != CallState.Phase.SPEAKING) return@stream
+                        playClip { done -> speaker.play(bytes, done) }
+                    }
+                    return
+                } catch (e2: CancellationException) {
+                    throw e2
+                } catch (e2: Exception) {
+                    say(e2.message ?: "朗读失败")
+                    return
+                }
+            }
+            say(e.message ?: "朗读失败")
+        } finally {
+            speaker.stopPcm()
         }
     }
 

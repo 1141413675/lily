@@ -1,11 +1,13 @@
 package dev.lily.app.health
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.hardware.Sensor
 import android.hardware.SensorEvent
@@ -14,6 +16,7 @@ import android.hardware.SensorManager
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import dev.lily.app.MainActivity
 import dev.lily.app.R
 import java.time.LocalDate
@@ -34,6 +37,10 @@ class HealthStepService : android.app.Service() {
     private var lastDate: String = ""
     private var counted = 0L
 
+    /** 累计计步器当天的起点；跨进程保存，重启后接着算，不再清零。 */
+    private var baseline = 0L
+    private var lastWriteAt = 0L
+
     private val listener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
             val today = LocalDate.now().toString()
@@ -42,30 +49,43 @@ class HealthStepService : android.app.Service() {
                 // 优先用它是必须的——厂商的累计计步器常常是 Non-wakeup，
                 // 息屏或 App 在后台时根本不递送事件，记步就断了。
                 Sensor.TYPE_STEP_DETECTOR -> {
-                    if (today != lastDate) {
-                        lastDate = today
-                        counted = 0L
-                        StepStore.setSteps(today, 0L)
-                        StepStore.setBaseline(today, 0L)
-                    }
+                    if (today != lastDate) rollOver(today, 0L)
                     counted += 1L
-                    StepStore.setSteps(today, counted)
+                    saveSteps(today)
                 }
                 // 累计计步器：开机以来的总数，减去当天的基准。
                 Sensor.TYPE_STEP_COUNTER -> {
                     val total = event.values.firstOrNull()?.toLong() ?: return
-                    if (today != lastDate) {
-                        lastDate = today
-                        counted = 0L
-                        StepStore.setBaseline(today, total)
-                    }
-                    counted = total - StepStore.baseline(today)
-                    StepStore.setSteps(today, counted)
+                    if (today != lastDate) rollOver(today, total)
+                    counted = (total - baseline).coerceAtLeast(0L)
+                    saveSteps(today)
                 }
             }
         }
 
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    }
+
+    /** 换天：当天从 0 记；累计计步器把当前累计值当作当天起点。 */
+    private fun rollOver(today: String, counterBase: Long) {
+        lastDate = today
+        counted = 0L
+        baseline = counterBase
+        StepStore.setLastDate(today)
+        StepStore.setBaseline(today, counterBase)
+        StepStore.setSteps(today, 0L)
+        lastWriteAt = System.currentTimeMillis()
+    }
+
+    /**
+     * 每 [WRITE_INTERVAL_MS] 最多落一次盘。
+     * 之前每走一步就 `SharedPreferences.apply()` 一次，走路时每秒一两次全文件写，纯浪费。
+     */
+    private fun saveSteps(today: String) {
+        val now = System.currentTimeMillis()
+        if (now - lastWriteAt < WRITE_INTERVAL_MS) return
+        lastWriteAt = now
+        StepStore.setSteps(today, counted)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -79,28 +99,55 @@ class HealthStepService : android.app.Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // 权限被撤销后系统仍可能把服务拉起来；这时开 health 类型前台服务会抛 SecurityException。
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACTIVITY_RECOGNITION) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         createChannel()
         val notification = buildNotification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ServiceCompat.startForeground(
-                this,
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH,
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        // 类型/权限不合规时 startForeground 会抛；之前裸调，一旦被拒就是未捕获崩溃（sticky 还会反复重启再崩）。
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ServiceCompat.startForeground(
+                    this,
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH,
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("Lily", "health-step: startForeground rejected (${e.javaClass.simpleName})")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        // 进程重启不该把当天已经攒的步数清零：日期、当天步数、累计基准都从存储里接回来。
+        val today = LocalDate.now().toString()
+        lastDate = StepStore.lastDate().ifBlank {
+            // 升级前没有 last-date；当天已有基准就说明今天已经在记，接着算。
+            if (StepStore.hasBaseline(today)) today else ""
+        }
+        if (lastDate == today) {
+            counted = StepStore.steps(today)
+            baseline = StepStore.baseline(today)
         }
         val manager = sensors
         val target = sensor
         if (manager != null && target != null) {
             manager.registerListener(listener, target, SensorManager.SENSOR_DELAY_NORMAL)
         }
+        // 成功起了前台服务才保持粘性：进程被回收后系统能接着记步，计数从存储里接回来不会清零。
         return START_STICKY
     }
 
     override fun onDestroy() {
         sensors?.unregisterListener(listener)
+        // 退出前把没到落盘间隔的步数补写一次。
+        if (lastDate == LocalDate.now().toString()) StepStore.setSteps(lastDate, counted)
         super.onDestroy()
     }
 
@@ -136,6 +183,9 @@ class HealthStepService : android.app.Service() {
         private const val CHANNEL_ID = "health-step"
         private const val NOTIFICATION_ID = 4201
 
+        /** 走路时每步都写一次太浪费，攒 2 秒落一次盘；退出前会补写。 */
+        private const val WRITE_INTERVAL_MS = 2_000L
+
         /**
          * 启动记步服务。
          *
@@ -169,6 +219,20 @@ object StepStore {
     private const val PREFS = "health-steps"
     private const val KEY_STEPS = "steps"
     private const val KEY_BASELINE = "baseline"
+    private const val KEY_LAST_DATE = "last-date"
+
+    /** 上次记步的日期；进程重启后靠它判断「今天是不是已经记过」。 */
+    fun lastDate(): String {
+        val prefs = AppHealthContext.context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            ?: return ""
+        return prefs.getString(KEY_LAST_DATE, "").orEmpty()
+    }
+
+    fun setLastDate(date: String) {
+        val ctx = AppHealthContext.context ?: return
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_LAST_DATE, date).apply()
+    }
 
     fun steps(date: String): Long {
         val prefs = AppHealthContext.context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

@@ -163,6 +163,14 @@ class AnthropicClient(
                         put("data", Base64.getEncoder().encodeToString(part.bytes))
                     }
                 }
+                is ContentPart.ImageJpeg -> buildJsonObject {
+                    put("type", "image")
+                    putJsonObject("source") {
+                        put("type", "base64")
+                        put("media_type", "image/jpeg")
+                        put("data", Base64.getEncoder().encodeToString(part.bytes))
+                    }
+                }
             }
         }
     }

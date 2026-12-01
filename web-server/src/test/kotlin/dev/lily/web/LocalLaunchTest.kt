@@ -3,6 +3,7 @@ package dev.lily.web
 import kotlinx.serialization.json.*
 import java.net.BindException
 import java.net.HttpURLConnection
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URL
@@ -48,7 +49,9 @@ class LocalLaunchTest {
     }
 
     @Test fun startMovesToTheNextFreePort() {
-        ServerSocket(0).use { taken ->
+        // 占端口要占在同一地址上：macOS/BSD 的 SO_REUSEADDR 允许通配地址和具体地址同时绑同一个端口，
+        // 用默认的 ServerSocket(0)（0.0.0.0）占住的话，WebServer 绑 127.0.0.1 并不会冲突。
+        ServerSocket(0, 50, InetAddress.getByName("127.0.0.1")).use { taken ->
             val tried = mutableListOf<Int>()
             val server = LocalLaunch.start(WebServer.Options(port = taken.localPort), tries = 5) { o ->
                 tried += o.port

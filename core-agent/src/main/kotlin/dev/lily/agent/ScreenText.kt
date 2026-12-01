@@ -2,6 +2,7 @@ package dev.lily.agent
 
 import dev.lily.api.Action
 import dev.lily.api.ScreenState
+import dev.lily.api.ScrollDirection
 import dev.lily.api.UiNode
 
 /** Text views of screens and actions for prompts, history, learning notes and developer tools. */
@@ -45,6 +46,13 @@ object ScreenText {
         is Action.Tap -> "点击 " + (action.target ?: action.nodeId?.let { "节点 $it" } ?: action.point.toString())
         is Action.LongPress -> "长按 " + (action.target ?: action.nodeId?.let { "节点 $it" } ?: action.point.toString())
         is Action.Swipe -> "滑动 (${action.from.x},${action.from.y})→(${action.to.x},${action.to.y})"
+        is Action.Scroll -> "滚动" + when (action.direction) {
+            ScrollDirection.UP -> "往上看"
+            ScrollDirection.DOWN -> "往下看"
+            ScrollDirection.LEFT -> "往左看"
+            ScrollDirection.RIGHT -> "往右看"
+        } + (action.target?.let { " 找 $it" } ?: "")
+        is Action.ScrollTo -> "滑到 " + (action.text?.let { "「$it」" } ?: action.nodeId?.let { "节点 $it" } ?: "")
         is Action.TypeText -> "输入「${action.text}」" + (action.target?.let { " 到 $it" } ?: "")
         is Action.Back -> "返回"
         is Action.Home -> "回到桌面"
@@ -66,6 +74,8 @@ object ScreenText {
             is Action.LaunchApp -> target ?: "打开 ${action.packageName}"
             is Action.OpenDeeplink -> target ?: "打开链接"
             is Action.Swipe -> target ?: "滑动"
+            is Action.Scroll -> target ?: "滚动"
+            is Action.ScrollTo -> target ?: action.text?.let { "滑到「$it」" } ?: "滑到节点"
             is Action.Back -> "返回"
             is Action.Home, is Action.Wait, is Action.AskUser, is Action.Finish -> null
         }

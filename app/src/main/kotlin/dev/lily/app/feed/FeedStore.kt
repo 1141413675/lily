@@ -50,6 +50,8 @@ class FeedStore(private val dir: File) {
         val memoryIds: List<String> = emptyList(),
         /** 是否已做过记忆抽取；用户新帖为 false，抽取后置 true。 */
         val memoryChecked: Boolean = true,
+        /** 她该在什么时候回应这条（用户动态）；0 表示不需要或已回应完。 */
+        val reactionDueAt: Long = 0L,
     )
 
     companion object {
@@ -185,8 +187,48 @@ class FeedStore(private val dir: File) {
         return updated?.takeIf { commit(next) }
     }
 
-    /** 记录本动态抽取到的记忆；空列表也要落 `memoryChecked`，避免反复调用模型。 */
+    /**
+     * 生成图落盘到 `feed/images`；与用户的配图共用同一目录，删动态时一起清。
+     * 失败返回 null，调用方退回纯文字动态。
+     */
     @Synchronized
+    fun saveImage(bytes: ByteArray): String? {
+        if (bytes.isEmpty()) return null
+        if (_loadFailed.value) return null
+        if (!imageDir.isDirectory && !imageDir.mkdirs() && !imageDir.isDirectory) return null
+        val target = File(imageDir, "img-${UUID.randomUUID().toString().take(8)}.jpg")
+        return try {
+            FileOutputStream(target).use { stream ->
+                stream.write(bytes)
+                stream.fd.sync()
+            }
+            target.takeIf { it.isFile && it.length() > 0 }?.absolutePath
+        } catch (e: Exception) {
+            runCatching { target.delete() }
+            null
+        }
+    }
+
+    /** 补上动态的图片（工具发完动态后再异步生成）；只对还没有图的动态生效。 */
+    @Synchronized
+    fun setImages(id: String, images: List<String>): Boolean {
+        if (images.isEmpty()) return false
+        val current = _posts.value
+        if (current.none { it.id == id }) return false
+        return commit(current.map {
+            if (it.id == id && it.images.isEmpty()) it.copy(images = images.take(MAX_IMAGES)) else it
+        })
+    }
+
+    /** 记下她该在什么时候回应这条用户动态；0 表示取消。 */
+    @Synchronized
+    fun setReactionDue(id: String, dueAt: Long): Boolean {
+        val current = _posts.value
+        if (current.none { it.id == id }) return false
+        return commit(current.map { if (it.id == id) it.copy(reactionDueAt = dueAt) else it })
+    }
+
+    /** 记录本动态抽取到的记忆；空列表也要落 `memoryChecked`，避免反复调用模型。 */    @Synchronized
     fun setMemory(id: String, memoryIds: List<String>): Boolean {
         val current = _posts.value
         if (current.none { it.id == id }) return false
@@ -266,6 +308,7 @@ class FeedStore(private val dir: File) {
                     }.orEmpty(),
                     // 旧数据没有这个字段：她的动态不抽取，用户动态留待补抽取。
                     memoryChecked = o.optBoolean("memoryChecked", author != AUTHOR_ME),
+                    reactionDueAt = o.optLong("reactionDueAt"),
                 )
             }.sortedByDescending { it.at }
         } catch (e: Exception) {
@@ -305,7 +348,8 @@ class FeedStore(private val dir: File) {
                         .put("comments", comments)
                         .put("source", p.source)
                         .put("memoryIds", JSONArray(p.memoryIds))
-                        .put("memoryChecked", p.memoryChecked),
+                        .put("memoryChecked", p.memoryChecked)
+                        .put("reactionDueAt", p.reactionDueAt),
                 )
             }
             val snapshot = JSONObject().put("posts", array).toString().toByteArray(Charsets.UTF_8)

@@ -20,11 +20,37 @@ class Speaker(
     private var visualizer: Visualizer? = null
     private var file: File? = null
     private var transient = false
+    /** DeepSeek 流式朗读的连续播放器；与 [player] 互斥。 */
+    private var pcm: PcmStreamPlayer? = null
+
+    /** 开始一段流式 PCM（DeepSeek）。返回 false 表示设备开不了播放器。 */
+    fun startPcm(): Boolean {
+        stop()
+        val p = PcmStreamPlayer()
+        if (!p.start()) return false
+        pcm = p
+        return true
+    }
+
+    /** 写入一段 PCM；已停止时返回 false。 */
+    fun writePcm(bytes: ByteArray): Boolean {
+        val p = pcm ?: return false
+        val ok = p.write(bytes)
+        if (ok) onLevel?.invoke(PcmStreamPlayer.level(bytes))
+        return ok
+    }
+
+    /** 结束流式朗读：等缓冲播完再释放。 */
+    fun stopPcm() {
+        pcm?.stop()
+        pcm = null
+        onLevel?.invoke(0f)
+    }
 
     /** Plays [audio] written to a temporary file. [onDone] runs when playback ends or fails. */
     fun play(audio: ByteArray, onDone: () -> Unit) {
         val target = try {
-            File.createTempFile("reply-", ".mp3", cacheDir).also { it.writeBytes(audio) }
+            File.createTempFile("reply-", audio.audioSuffix(), cacheDir).also { it.writeBytes(audio) }
         } catch (e: Exception) {
             onDone()
             return
@@ -42,7 +68,13 @@ class Speaker(
     }
 
     fun stop() {
-        val p = player ?: return
+        val hadPcm = pcm != null
+        pcm?.stop()
+        pcm = null
+        val p = player ?: run {
+            if (hadPcm) onLevel?.invoke(0f)
+            return
+        }
         player = null
         val meter = visualizer
         visualizer = null

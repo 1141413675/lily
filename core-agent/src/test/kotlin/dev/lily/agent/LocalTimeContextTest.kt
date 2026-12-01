@@ -56,7 +56,8 @@ class LocalTimeContextTest {
     @Test fun gapTextCoversFreshHoursAndDays() {
         val now = at(22)
         assertTrue("3 小时前" in LocalTimeContext.describe(now, shanghai, now - 3 * 3_600_000L))
-        assertTrue("首次对话" in LocalTimeContext.describe(now, shanghai, null))
+        // 没有上次互动就只留一行事实，不再补「首次对话」这种散文。
+        assertTrue("上次对话" !in LocalTimeContext.describe(now, shanghai, null))
         assertTrue("2 天前" in LocalTimeContext.describe(now, shanghai, now - 50 * 3_600_000L))
         assertEquals("刚刚", LocalTimeContext.gapText(30_000L))
         assertEquals("1 分钟前", LocalTimeContext.gapText(60_000L))
@@ -66,8 +67,15 @@ class LocalTimeContextTest {
         val section = Prompts.nowSection(LocalTimeContext.describe(at(23), shanghai))
         assertTrue(Prompts.NOW_HEADER in section)
         assertTrue("深夜" in section)
-        assertTrue("不问候错时段" in section)
+        assertTrue("问候错时段" in section)
         assertTrue("不假定用户所在时区" in section)
         assertTrue("reminder_set" in section)
+    }
+
+    @Test fun markerCarriesTimeAtRequestStart() {
+        val marker = LocalTimeContext.marker(at(14, 32), shanghai)
+        assertTrue(marker.startsWith("[此刻 "))
+        assertTrue("14:32" in marker)
+        assertTrue("下午" in marker)
     }
 }

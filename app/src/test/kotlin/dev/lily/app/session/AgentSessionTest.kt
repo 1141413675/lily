@@ -60,6 +60,42 @@ class AgentSessionTest {
         }
     }
 
+    /** 只记表情备注的假 Agent。 */
+    private class NoteAgent : Agent {
+        val notes = mutableListOf<String>()
+
+        override suspend fun handle(userMessage: String, listener: AgentListener, stop: StopSignal) = Unit
+
+        override suspend fun runPhoneTask(
+            goal: String,
+            skillName: String?,
+            listener: AgentListener,
+            stop: StopSignal,
+        ): AgentEvent.PhoneTaskFinished = AgentEvent.PhoneTaskFinished("t", false, "", 0)
+
+        override suspend fun forgetTurn(userMessage: String) = Unit
+
+        override suspend fun noteReaction(note: String) {
+            notes += note
+        }
+    }
+
+    /** 固定回一句的假 Agent，用来验回复里的贴表情标记。 */
+    private class ReplyAgent(private val text: String) : Agent {
+        override suspend fun handle(userMessage: String, listener: AgentListener, stop: StopSignal) {
+            listener.onEvent(AgentEvent.Reply("t", text))
+        }
+
+        override suspend fun runPhoneTask(
+            goal: String,
+            skillName: String?,
+            listener: AgentListener,
+            stop: StopSignal,
+        ): AgentEvent.PhoneTaskFinished = AgentEvent.PhoneTaskFinished("t", false, "", 0)
+
+        override suspend fun forgetTurn(userMessage: String) = Unit
+    }
+
     @Test fun `debug run without models still ends with terminal events`() = runTest(UnconfinedTestDispatcher()) {
         val s = session(null)
         assertFalse(s.runPhoneTask("打开设置", null, "r1"))
@@ -102,5 +138,51 @@ class AgentSessionTest {
         first.join()
         assertEquals(null, s.approval.value)
         assertTrue(s.items.value.last() is ChatItem.Progress)
+    }
+
+    @Test fun `reacting to her image tells the model`() = runTest(UnconfinedTestDispatcher()) {
+        val agent = NoteAgent()
+        val s = session(agent)
+        s.postAssistantImage("/tmp/她发的图.png")
+        val id = s.items.value.last().id
+        s.react(id, "❤️")
+        advanceUntilIdle()
+        assertEquals("❤️", s.items.value.last().reactionOrNull())
+        assertEquals(listOf("[用户给你贴了 ❤️]"), agent.notes)
+
+        s.react(id, null)
+        advanceUntilIdle()
+        assertEquals(null, s.items.value.last().reactionOrNull())
+        assertTrue(agent.notes.last().contains("取消"))
+    }
+
+    @Test fun `reacting to my own message stays local`() = runTest(UnconfinedTestDispatcher()) {
+        val agent = NoteAgent()
+        val s = session(agent)
+        assertIs<AgentSession.Submit.Started>(s.submit("在吗"))
+        val userId = s.items.value.filterIsInstance<ChatItem.User>().single().id
+        s.react(userId, "😂")
+        advanceUntilIdle()
+        assertEquals("😂", s.items.value.first { it.id == userId }.reactionOrNull())
+        assertTrue(agent.notes.isEmpty())
+    }
+
+    @Test fun `her reply can react to the user message`() = runTest(UnconfinedTestDispatcher()) {
+        val s = session(ReplyAgent("好呀 [[react:😂]]"))
+        assertIs<AgentSession.Submit.Started>(s.submit("晚安"))
+        advanceUntilIdle()
+        assertEquals("😂", s.items.value.filterIsInstance<ChatItem.User>().single().reaction)
+        assertEquals("好呀", s.items.value.filterIsInstance<ChatItem.Assistant>().single().text)
+    }
+
+    @Test fun `forwarded rows land in the target session with their type`() = runTest(UnconfinedTestDispatcher()) {
+        val target = session(null)
+        target.postForwardedText("这句转给你")
+        target.postForwardedSticker("/tmp/表情.png")
+        target.postForwardedFeed(ChatItem.UserFeedShare(1, "p", "她", false, "看", emptyList(), 1L))
+        assertEquals(3, target.items.value.size)
+        assertIs<ChatItem.User>(target.items.value[0])
+        assertIs<ChatItem.UserSticker>(target.items.value[1])
+        assertIs<ChatItem.UserFeedShare>(target.items.value[2])
     }
 }

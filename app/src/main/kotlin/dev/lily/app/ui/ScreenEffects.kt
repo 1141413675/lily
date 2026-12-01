@@ -17,9 +17,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
+import dev.lily.app.session.ChatEffect
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
+
+/** 会话层只认识彩蛋的名字，颜色和画法留在 UI。 */
+internal fun ChatEffect.toScreenEffect(): ScreenEffect = when (this) {
+    ChatEffect.BALLOONS -> ScreenEffect.BALLOONS
+    ChatEffect.CONFETTI -> ScreenEffect.CONFETTI
+    ChatEffect.HEARTS -> ScreenEffect.HEARTS
+    ChatEffect.STARS -> ScreenEffect.STARS
+}
 
 /** 长按发送键时可选的全屏效果。名字短，是因为要出现在一个竖着排的小列表里。 */
 enum class ScreenEffect(val label: String, val hint: String) {

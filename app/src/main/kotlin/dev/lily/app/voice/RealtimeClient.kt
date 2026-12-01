@@ -55,6 +55,10 @@ class RealtimeClient(
     private val onLevel: (Float) -> Unit = {},
     /** 当前人设昵称（为空时由调用方回退到应用名）；实时通话的系统提示与提示语都用它，不写死默认名。 */
     private val selfName: String,
+    /** 她此刻在做什么（上班/睡了/自由），由调用方按作息算好；空串表示没设。 */
+    private val lifeContext: () -> String = { "" },
+    /** 她的时区：时间与「在上班还是睡了」都按这边算。 */
+    private val timeZone: () -> java.time.ZoneId = { java.time.ZoneId.systemDefault() },
 ) {
     enum class Phase { CONNECTING, LISTENING, THINKING, SPEAKING }
 
@@ -175,7 +179,13 @@ class RealtimeClient(
             }
             Log.i(TAG, "realtime websocket open code=${response.code}")
             // 3.0 用 session.create 建会话，不是 session.update。
-            send(Seeduplex.sessionCreate(instructions(selfName), settingsVoice(), tools()))
+            send(
+                Seeduplex.sessionCreate(
+                    instructions(selfName, System.currentTimeMillis(), lifeContext(), timeZone()),
+                    settingsVoice(),
+                    tools(),
+                ),
+            )
             onPhase(Phase.LISTENING)
             startCapture()
         }
@@ -807,6 +817,17 @@ class RealtimeClient(
         val STOP = Any()
 
         /** 实时通话的系统提示：自称取当前人设昵称，改名后下一次通话立即生效。 */
-        fun instructions(name: String) = "你是${name}，和用户在一段亲密关系里。用简短自然的中文口语回答，一次一两句，不要念列表和符号。先说自己的感受或眼前的事，再回应对方；需要操作手机时调用 run_phone_task，把目标说清楚；任务在后台执行，结果会显示在聊天页，你可以让对方去那里看。不要用客服或助手的口气。"
+        fun instructions(
+            name: String,
+            now: Long = System.currentTimeMillis(),
+            life: String = "",
+            zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+        ) = buildString {
+            append("你是${name}，和用户在一段亲密关系里。用简短自然的中文口语回答，一次一两句，不要念列表和符号。先说自己的感受或眼前的事，再回应对方；需要操作手机时调用 run_phone_task，把目标说清楚；任务在后台执行，结果会显示在聊天页，你可以让对方去那里看。不要用客服或助手的口气。你的城市、工作、作息都按设定说，不要主动说自己在手机里、是程序或模型；只有用户直接问是不是 AI 时才承认。")
+            // 通话也带上此刻时间与生活状态，否则她只能凭感觉猜「现在几点」。
+            append("\n\n").append(dev.lily.agent.LocalTimeContext.describe(now, zone))
+            append("\n").append(dev.lily.agent.LocalTimeContext.RULES)
+            if (life.isNotBlank()) append("\n- 她此刻：").append(life)
+        }
     }
 }

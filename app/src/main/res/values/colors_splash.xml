@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 冷启动底色与 DesignTokens.bg 保持一致：亮色纯白，暗色纯黑。 -->
+    <color name="lily_splash_bg">#FFFFFFFF</color>
+</resources>

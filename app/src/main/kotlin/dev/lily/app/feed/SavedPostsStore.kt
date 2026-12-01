@@ -61,10 +61,18 @@ class SavedPostsStore(private val file: File) {
         persist(next)
     }
 
-    private fun load(): List<Saved> = runCatching {
-        if (!file.exists()) return emptyList()
-        val arr = JSONArray(file.readText())
-        (0 until arr.length()).mapNotNull { i ->
+    private fun load(): List<Saved> {
+        if (!file.isFile) return emptyList()
+        val text = runCatching { file.readText() }.getOrNull() ?: return emptyList()
+        val arr = runCatching { JSONArray(text) }.getOrNull()
+        if (arr == null) {
+            // 文件坏了先挪走留证。直接当空列表再写回去，整份收藏会被一次收藏无痕覆盖。
+            runCatching {
+                file.renameTo(File(file.parentFile, "${file.name}.corrupt-${System.currentTimeMillis()}"))
+            }
+            return emptyList()
+        }
+        return (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             val id = o.optString("id")
             if (id.isBlank()) return@mapNotNull null
@@ -80,11 +88,12 @@ class SavedPostsStore(private val file: File) {
                 savedAt = o.optLong("savedAt"),
             )
         }
-    }.getOrDefault(emptyList())
+    }
 
     private fun persist(items: List<Saved>) {
         runCatching {
-            file.parentFile?.mkdirs()
+            val parent = file.parentFile ?: return
+            parent.mkdirs()
             val arr = JSONArray()
             items.forEach { item ->
                 arr.put(
@@ -99,7 +108,13 @@ class SavedPostsStore(private val file: File) {
                     },
                 )
             }
-            file.writeText(arr.toString())
+            // 先写临时文件再改名：收藏写一半被杀，也不会留下读不回来的半截 JSON。
+            val temp = File(parent, "${file.name}.tmp")
+            temp.writeText(arr.toString())
+            if (!temp.renameTo(file)) {
+                file.writeText(arr.toString())
+                temp.delete()
+            }
         }
     }
 }

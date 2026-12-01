@@ -144,6 +144,19 @@ class AnthropicClientTest {
     }
 
     @Test
+    fun `jpeg stills use the image jpeg media type`() = runTest {
+        server.enqueue(ok("""{"content":[{"type":"text","text":"看到了"}],"stop_reason":"end_turn"}"""))
+        val jpeg = byteArrayOf(5, 6, 7, 8)
+        client().complete(
+            ChatRequest(listOf(ChatMessage(ChatRole.USER, listOf(ContentPart.Text("这是什么"), ContentPart.ImageJpeg(jpeg))))),
+        )
+        val body = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        val source = body["messages"]!!.jsonArray[0].jsonObject["content"]!!.jsonArray[1].jsonObject["source"]!!.jsonObject
+        assertEquals("image/jpeg", source["media_type"]!!.jsonPrimitive.content)
+        assertEquals(Base64.getEncoder().encodeToString(jpeg), source["data"]!!.jsonPrimitive.content)
+    }
+
+    @Test
     fun `errors keep the api key out of the message and expose the provider code`() = runTest {
         server.enqueue(
             MockResponse().setResponseCode(400).setBody(

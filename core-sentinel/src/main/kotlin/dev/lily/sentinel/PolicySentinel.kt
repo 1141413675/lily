@@ -24,6 +24,8 @@ import kotlin.coroutines.cancellation.CancellationException
  *    - any device action on a secure (FLAG_SECURE) screen except `back`, `home` and `wait`; the user
  *      must take over. `ask_user` and `finish` never touch the device and stay allowed;
  *    - `type` into a password node ([Action.TypeText.nodeId], else the focused editable node);
+ *    - any device action except navigation on a permission dialog (permissioncontroller /
+ *      packageinstaller): granting permissions is the user's own job;
  *    - when the skill lists `apps`: `launch` / `deeplink` naming a package outside them, and `tap`,
  *      `long_press`, `type` while the foreground package is outside them. Launchers and
  *      [selfPackage] are always permitted. System UI (status bar, permission dialogs) is not
@@ -35,7 +37,11 @@ import kotlin.coroutines.cancellation.CancellationException
  *      resolved by id, or for points as the smallest node containing the point; for `type`
  *      without an id it is the focused editable node;
  *    - `deeplink` whose URI matches none of the skill's `deeplinks` templates by scheme and host
- *      (always, when there is no skill or the skill has no templates).
+ *      (always, when there is no skill or the skill has no templates);
+ *    - `type` into a password / verification-code / amount / address field, text that looks like an
+ *      amount on a money screen or a code on a verification screen, and text going to a third
+ *      party (a message or comment box, or an unnamed input while the screen shows a send button).
+ *      Search fields and search screens are exempt.
  * 3. allow everything else.
  *
  * [authorize] remembers TASK-scoped approvals per task id, keyed by the matched confirmation word
@@ -112,6 +118,12 @@ class PolicySentinel(
         if (action is Action.TypeText && screen != null && typeTarget(screen, action)?.password == true) {
             return "typing into a password field"
         }
+        // 授权默认不做：系统权限弹窗里点「允许 / 始终允许」只能由用户自己来。
+        // 普通系统设置仍然可以操作（打开 WLAN 这类是已有的技能），只拦权限授予界面。
+        val packageName = screen?.packageName
+        if (packageName != null && isPermissionSurface(packageName) && action.touchesDevice() && !action.isNavigation()) {
+            return "permission dialog: the user must grant it"
+        }
         val skill = context.skill ?: return null
         if (skill.apps.isEmpty()) return null
         when (action) {
@@ -133,6 +145,10 @@ class PolicySentinel(
     private fun permitted(skill: Skill, packageName: String): Boolean =
         packageName in skill.apps || packageName == selfPackage || packageName in launcherPackages
 
+    /** 系统的权限授予界面：Android 11 起是 permissioncontroller，旧机器是 packageinstaller。 */
+    private fun isPermissionSurface(packageName: String): Boolean =
+        packageName.contains("permissioncontroller") || packageName == "com.android.packageinstaller"
+
     private fun Action.isNavigation(): Boolean = this is Action.Back || this is Action.Home || this is Action.Wait
 
     private fun Action.touchesDevice(): Boolean = this !is Action.AskUser && this !is Action.Finish
@@ -140,10 +156,64 @@ class PolicySentinel(
     // ---- rule 2: ask ----
 
     private fun ask(context: GuardContext, action: Action): Verdict? = when (action) {
-        is Action.Tap, is Action.LongPress, is Action.TypeText -> askForWord(context, action)
+        is Action.Tap, is Action.LongPress -> askForWord(context, action)
+        // 字段名里本来就有确认词的，沿用原来的提示；其余敏感输入再按硬规则补一次确认。
+        is Action.TypeText -> askForWord(context, action) ?: askForTyping(context, action)
         is Action.OpenDeeplink -> askForDeeplink(context.skill, action)
         else -> null
     }
+
+    /**
+     * 打字前的硬规则：密码、验证码、金额、地址，以及会发给第三方的文字（消息、评论），
+     * 都要先点一次确认再输入。搜索框和搜索页不拦——找东西不发出去、也不花钱。
+     * 密码框在 rule 1 就已经拒绝，根本走不到这里。
+     */
+    private fun askForTyping(context: GuardContext, action: Action.TypeText): Verdict? {
+        val text = action.text.trim()
+        if (text.isEmpty()) return null
+        val screen = context.screen
+        val field = screen?.let { typeTarget(it, action) }
+        val label = listOfNotNull(action.target, field?.text, field?.description)
+            .joinToString(" ")
+            .trim()
+        if (SEARCH_WORDS.containsMatchIn(label)) return null
+
+        if (SENSITIVE_FIELD.containsMatchIn(label)) {
+            val what = when {
+                CODE_FIELD.containsMatchIn(label) -> "验证码"
+                AMOUNT_FIELD.containsMatchIn(label) -> "金额"
+                ADDRESS_FIELD.containsMatchIn(label) -> "地址"
+                else -> "密码或账户信息"
+            }
+            val prompt = if (what == "金额" && text.length <= 12) {
+                "即将填写金额「$text」，是否继续？"
+            } else {
+                "即将填写$what，是否继续？"
+            }
+            return Verdict(Decision.Ask(prompt, "sensitive field in '$label'"), "typing:$what")
+        }
+
+        val screenText = screenWords(screen)
+        if (AMOUNT_TEXT.matches(text) && AMOUNT_FIELD.containsMatchIn(screenText)) {
+            return Verdict(Decision.Ask("即将填写金额「$text」，是否继续？", "amount on a money screen"), "typing:金额")
+        }
+        if (CODE_TEXT.matches(text) && CODE_FIELD.containsMatchIn(screenText)) {
+            return Verdict(Decision.Ask("即将填写验证码，是否继续？", "code on a verification screen"), "typing:验证码")
+        }
+        if (MESSAGE_FIELD.containsMatchIn(label) || (label.isEmpty() && hasSendButton(screen))) {
+            return Verdict(Decision.Ask("即将输入要发出去的内容，是否继续？", "typing into a message box"), "typing:消息")
+        }
+        return null
+    }
+
+    private fun screenWords(screen: ScreenState?): String =
+        screen?.nodes?.joinToString(" ") { node -> listOfNotNull(node.text, node.description).joinToString(" ") }.orEmpty()
+
+    /** 输入框本身没名字时，看界面上有没有「发送 / 发表 / 评论」这类按钮。 */
+    private fun hasSendButton(screen: ScreenState?): Boolean = screen?.nodes?.any { node ->
+        val text = (node.text ?: node.description)?.trim().orEmpty()
+        text in SEND_BUTTONS
+    } == true
 
     private fun askForWord(context: GuardContext, action: Action): Verdict? {
         val words = wordsFor(context.skill)
@@ -240,5 +310,24 @@ class PolicySentinel(
 
         private const val LABEL_MAX = 24
         private const val URI_MAX = 80
+
+        // ---- 输入敏感度的判断词；都按中文界面和常见英文控件写，宁可多问一次 ----
+
+        /** 这些字段里输入要先确认：密码、验证码、金额、地址。 */
+        private val SENSITIVE_FIELD = Regex("密码|验证码|校验码|动态码|短信码|金额|价格|总价|付款|支付|转账|收款|地址|收货|收件人")
+        private val CODE_FIELD = Regex("验证码|校验码|动态码|短信码")
+        private val AMOUNT_FIELD = Regex("金额|价格|总价|付款|支付|转账|收款|订单|充值|红包")
+        private val ADDRESS_FIELD = Regex("地址|收货|收件人")
+        private val MESSAGE_FIELD = Regex("消息|评论|回复|留言|说点什么|写点什么|发表|发送")
+
+        /** 搜索框和搜索页：找东西不发出去、也不花钱，不拦。 */
+        private val SEARCH_WORDS = Regex("搜索|查找|搜一搜|search", RegexOption.IGNORE_CASE)
+
+        /** 界面上能看见这些按钮，说明当前输入框里的字会被发出去。 */
+        private val SEND_BUTTONS = setOf("发送", "发表", "发布", "评论", "回复", "留言", "投稿")
+
+        /** 纯金额、纯验证码样子的文本。 */
+        private val AMOUNT_TEXT = Regex("^[¥￥$]?\\s*\\d{1,9}([.,]\\d{1,2})?\\s*(元|块)?$")
+        private val CODE_TEXT = Regex("^\\d{4,8}$")
     }
 }

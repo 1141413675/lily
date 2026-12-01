@@ -19,9 +19,17 @@ data class LifeSettings(
     val media: String = "",
     /** 一句自述，例如「不太会安慰人，但会一直听」。 */
     val bio: String = "",
+    /** 起床时间 `HH:mm`，例如 `07:00`；空表示没填。 */
+    val wakeAt: String = "",
+    /** 睡觉时间 `HH:mm`；早于起床时间按跨夜算。 */
+    val sleepAt: String = "",
+    /** 工作时段 `HH:mm-HH:mm`，例如 `09:00-18:00`；空表示不上班或在家。 */
+    val workHours: String = "",
+    /** 临时所在地（出差/旅行）；留空按常驻城市，认不出就按设备时区。 */
+    val currentCity: String = "",
 ) {
     val isEmpty: Boolean
-        get() = listOf(city, doing, routine, pet, media, bio).all { it.isBlank() }
+        get() = listOf(city, doing, routine, pet, media, bio, wakeAt, sleepAt, workHours).all { it.isBlank() }
 
     fun trimmed(): LifeSettings = LifeSettings(
         city = city.trim(),
@@ -30,6 +38,10 @@ data class LifeSettings(
         pet = pet.trim(),
         media = media.trim(),
         bio = bio.trim(),
+        wakeAt = wakeAt.trim(),
+        sleepAt = sleepAt.trim(),
+        workHours = workHours.trim(),
+        currentCity = currentCity.trim(),
     )
 
     companion object {
@@ -39,6 +51,10 @@ data class LifeSettings(
         const val MAX_PET = 20
         const val MAX_MEDIA = 30
         const val MAX_BIO = 36
+        const val MAX_WAKE_AT = 5
+        const val MAX_SLEEP_AT = 5
+        const val MAX_WORK_HOURS = 11
+        const val MAX_CURRENT_CITY = 20
 
         val EMPTY = LifeSettings()
     }
@@ -130,6 +146,15 @@ object FeedTexts {
         }
         return head + tail
     }
+
+    /** 她在自己动态的评论区接你一句话；模型不可用时用这句兜底。 */
+    fun commentBack(comment: String, seed: Long = 0L): String = pick(
+        seed,
+        "嗯，我在。",
+        "你说的这句我记下了。",
+        "回头细说给你听。",
+        "看到啦。",
+    )
 
     /** 她看到你发动态后的短回应：像熟人随口接一句，不问候错时段。 */
     fun reaction(text: String, hasImages: Boolean, seed: Long = 0L): String = when {

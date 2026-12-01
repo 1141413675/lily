@@ -2,6 +2,7 @@ package dev.lily.agent
 
 import dev.lily.api.Action
 import dev.lily.api.Point
+import dev.lily.api.ScrollDirection
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -47,7 +48,22 @@ class OperatorReplyParserTest {
         assertEquals(Action.Tap(point = Point(10, 20)), ok("""{"action": {"type": "tap", "coordinate": "(10, 20)"}}"""))
         val swipe = assertIs<Action.Swipe>(ok("""{"action": {"type": "swipe", "from": [500, 800], "to": {"x": 500, "y": 2000}}}"""))
         assertEquals(Point(500, 1000), swipe.to)
-        assertIs<Action.Swipe>(ok("""{"action": {"type": "scroll", "direction": "up"}}"""))
+        assertEquals(Action.Scroll(), ok("""{"action": {"type": "scroll"}}"""))
+        assertEquals(Action.Scroll(ScrollDirection.UP), ok("""{"action": {"type": "scroll", "direction": "up"}}"""))
+        assertEquals(
+            Action.Scroll(ScrollDirection.DOWN, nodeId = 5, pages = 2),
+            ok("""{"action": {"type": "scroll", "direction": "down", "nodeId": 5, "pages": 2}}"""),
+        )
+    }
+
+    @Test
+    fun scrollToTargets() {
+        assertEquals(
+            Action.ScrollTo(text = "设置", maxScrolls = 4),
+            ok("""{"action": {"type": "scroll_to", "text": "设置", "maxScrolls": 4}}"""),
+        )
+        assertEquals(Action.ScrollTo(nodeId = 7), ok("""{"action": {"type": "reveal", "nodeId": 7}}"""))
+        assertIs<ParsedReply.Error>(OperatorReplyParser.parse("""{"action": {"type": "scroll_to"}}"""))
     }
 
     @Test

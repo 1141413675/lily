@@ -61,27 +61,17 @@ internal fun CallRecordsScreen(
     var detail by remember(conversation.id) { mutableStateOf<CallLog?>(null) }
     SettingsSubpage(stringResource(R.string.call_records_title), onBack) {
         if (logs.isEmpty()) {
-            Column(
+            LilyEmptyState(
+                stringResource(R.string.call_records_empty),
                 Modifier.fillMaxWidth().padding(vertical = Space.block),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(Space.sm),
-            ) {
-                Box(Modifier.size(48.dp).background(palette.accentSoft, CircleShape), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.Call, contentDescription = null, tint = palette.accentOnSoft)
-                }
-                Text(
-                    stringResource(R.string.call_records_empty),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.ink2,
-                    textAlign = TextAlign.Center,
-                )
-            }
+                icon = Icons.Outlined.Call,
+            )
         } else {
             groups.forEach { (date, calls) ->
                 Column(verticalArrangement = Arrangement.spacedBy(Space.sm)) {
                     Text(
                         date,
-                        style = MaterialTheme.typography.labelMedium,
+                        style = CaptionTextStyle,
                         fontWeight = FontWeight.SemiBold,
                         color = palette.ink2,
                         modifier = Modifier.padding(start = Space.sm),
@@ -89,7 +79,7 @@ internal fun CallRecordsScreen(
                     Surface(shape = RoundedCornerShape(Radius.lg), color = palette.surface) {
                         Column {
                             calls.forEachIndexed { index, log ->
-                                if (index > 0) HorizontalDivider(Modifier.padding(start = 58.dp), color = palette.line)
+                                if (index > 0) HorizontalDivider(Modifier.padding(start = Space.md + SizeTokens.avatarRow + Space.md), color = palette.line)
                                 CallLogRow(log, herName) { detail = log }
                             }
                         }
@@ -116,12 +106,12 @@ private fun CallLogRow(log: CallLog, herName: String, onOpen: () -> Unit) {
     val missed = log.outcome == CallOutcome.MISSED.name
     val tint = if (missed) palette.danger else palette.accent
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = onOpen)
+        Modifier.fillMaxWidth().heightIn(min = SizeTokens.rowDouble).clickable(role = Role.Button, onClick = onOpen)
             .padding(horizontal = Space.md, vertical = Space.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.size(36.dp).clip(CircleShape).background(palette.accentSoft),
+            Modifier.size(SizeTokens.avatarMd).clip(CircleShape).background(palette.accentSoft),
             contentAlignment = Alignment.Center,
         ) {
             Icon(

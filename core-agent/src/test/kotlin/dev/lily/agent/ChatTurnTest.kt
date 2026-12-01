@@ -44,10 +44,12 @@ class ChatTurnTest {
         h.agent.handle("睡了吗", h.events, h.stop)
         val system = h.chat.requests[0].messages[0].text
         assertTrue("深夜" in system)
-        assertTrue("距上次互动：2 小时前" in system)
-        assertTrue("不问候错时段" in system && "不假定用户所在时区" in system)
+        assertTrue("上次对话 2 小时前" in system)
+        assertTrue("问候错时段" in system && "不假定用户所在时区" in system)
         // 第二轮仍要带时间，不只在首轮注入。
         assertTrue("深夜" in h.chat.requests[1].messages[0].text)
+        // 请求里的本轮 user 内容带时空坐标；它只属于请求，不该进历史。
+        assertTrue("[此刻 " in h.chat.requests[1].messages.last().text)
     }
 
     @Test

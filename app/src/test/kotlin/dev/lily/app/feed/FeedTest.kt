@@ -24,7 +24,7 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import kotlin.io.path.createTempDirectory
 
-/** 动态流：时段约束、无 Key 兜底、间隔去重、点赞评论落盘。 */
+/** 动态流：频率约束、无 Key 兜底、间隔去重、点赞评论落盘。 */
 class FeedTest {
 
     private val zone = ZoneId.of("Asia/Shanghai")
@@ -93,10 +93,13 @@ class FeedTest {
     }
 
     @Test
-    fun engineSkipsDeepNight() = runBlocking {
+    fun enginePostsAtNightToo() = runBlocking {
+        // 发帖不看钟点：凌晨两点照样能写一条，只是模板按深夜选词。
         val (engine, store) = engine(now = at(2, 30))
-        assertNull(engine.refreshNow())
-        assertTrue(store.posts.value.isEmpty())
+        val post = engine.refreshNow()
+        assertNotNull(post)
+        assertTrue(post!!.text.isNotBlank())
+        assertEquals(1, store.posts.value.size)
     }
 
     @Test
@@ -258,6 +261,45 @@ class FeedTest {
         assertTrue(store.posts.value.isEmpty())
         assertFalse(image.exists())
         assertTrue(outside.exists())
+    }
+
+    @Test
+    fun draftParsesPhotoSpecAndRejectsBrokenJson() {
+        val (engine, _) = engine()
+        val draft = engine.parseDraft(
+            """{"text":"下午在窗边看书。","photo":{"kind":"selfie","description":"窗边的自拍，手里拿着书"}}""",
+        )
+        assertEquals("下午在窗边看书。", draft?.text)
+        assertEquals("窗边的自拍，手里拿着书", draft?.photo?.description)
+        assertEquals(dev.lily.app.image.FeedPhotoKind.SELFIE, draft?.photo?.kind)
+
+        // 没有 JSON 时按纯文字处理，老模型也能用。
+        assertEquals("今天在书店待了一下午。", engine.parseDraft("今天在书店待了一下午。")?.text)
+        // 有 JSON 外壳但正文坏了：交给模板，别把花括号发出去。
+        assertNull(engine.parseDraft("""{"photo":{"kind":"scene"}}"""))
+    }
+
+    @Test
+    fun candidNeedsACompanionInTheScene() {
+        val (engine, _) = engine()
+        // 一个人吃饭不该冒出「他拍」。
+        assertFalse(engine.hasCompanion(LifeSettings(doing = "在小书店选书"), "一个人在餐厅吃汉堡"))
+        assertTrue(engine.hasCompanion(LifeSettings(doing = "和朋友吃饭"), "餐厅的桌上"))
+        assertTrue(engine.hasCompanion(LifeSettings(), "她让我帮她拍一张"))
+    }
+
+    @Test
+    fun reactionDueSurvivesReloadAndClears() {
+        val dir = createTempDirectory("feed").toFile()
+        val store = FeedStore(dir)
+        val post = store.addMine("刚发的动态", emptyList(), at(14))!!
+        assertTrue(store.setReactionDue(post.id, at(15)))
+
+        val reloaded = FeedStore(dir).posts.value.single()
+        assertEquals(at(15), reloaded.reactionDueAt)
+
+        assertTrue(reloaded.let { store.setReactionDue(it.id, 0L) })
+        assertEquals(0L, FeedStore(dir).posts.value.single().reactionDueAt)
     }
 
     @Test

@@ -111,7 +111,7 @@ internal fun HealthScreen(graph: AppGraph, onBack: () -> Unit) {
         }
 
         SettingsGroup(stringResource(R.string.settings_health_remember)) {
-            SettingsNote("把最近两周里稳定出现的规律记下来，让她长期知道你的身体习惯。一次性的波动不会记。")
+            SettingsNote("把最近两周里稳定出现的规律记下来，长期记住你的身体习惯。一次性的波动不会记。")
             LilyTextButton(
                 enabled = !busy,
                 onClick = {

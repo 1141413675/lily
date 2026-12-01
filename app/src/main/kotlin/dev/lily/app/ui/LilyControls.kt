@@ -49,7 +49,7 @@ internal fun LilyButton(
         onClick = onClick,
         enabled = enabled,
         shape = ButtonShape,
-        modifier = modifier.heightIn(min = 48.dp),
+        modifier = modifier.heightIn(min = SizeTokens.touchTarget),
         colors = ButtonDefaults.buttonColors(
             containerColor = palette.accent,
             contentColor = palette.accentInk,
@@ -79,7 +79,7 @@ internal fun LilySecondaryButton(
         onClick = onClick,
         enabled = enabled,
         shape = ButtonShape,
-        modifier = modifier.heightIn(min = 48.dp),
+        modifier = modifier.heightIn(min = SizeTokens.touchTarget),
         colors = ButtonDefaults.buttonColors(
             containerColor = palette.surface2,
             contentColor = palette.ink,
@@ -108,7 +108,7 @@ internal fun LilyTextButton(
         onClick = onClick,
         enabled = enabled,
         shape = ButtonShape,
-        modifier = modifier.heightIn(min = 48.dp),
+        modifier = modifier.heightIn(min = SizeTokens.touchTarget),
         colors = ButtonDefaults.textButtonColors(
             contentColor = palette.ink2,
             disabledContentColor = palette.ink3,
@@ -134,7 +134,7 @@ internal fun LilyDangerTextButton(
         onClick = onClick,
         enabled = enabled,
         shape = ButtonShape,
-        modifier = modifier.heightIn(min = 48.dp),
+        modifier = modifier.heightIn(min = SizeTokens.touchTarget),
         colors = ButtonDefaults.textButtonColors(
             contentColor = palette.danger,
             disabledContentColor = palette.ink3,
@@ -158,7 +158,7 @@ internal fun LilyChip(
         onClick = onClick,
         label = { Text(label) },
         shape = RoundedCornerShape(Radius.sm),
-        modifier = modifier.heightIn(min = 48.dp),
+        modifier = modifier.heightIn(min = SizeTokens.touchTarget),
         colors = FilterChipDefaults.filterChipColors(
             containerColor = palette.surface2,
             labelColor = palette.ink,
@@ -180,7 +180,7 @@ internal fun LilyIconAction(
     val palette = LocalLilyPalette.current
     androidx.compose.material3.IconButton(
         onClick = onClick,
-        modifier = modifier.size(48.dp),
+        modifier = modifier.size(SizeTokens.touchTarget),
     ) {
         Icon(
             icon,

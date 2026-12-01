@@ -56,6 +56,7 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
             putBoolean(IMAGE_SELFIE, stored.image.includeSelfie)
             putString(IMAGE_MODEL, stored.image.effectiveModel)
             putString(IMAGE_VENDOR, stored.image.vendor.name)
+            putString(IMAGE_BASE_URL, stored.image.baseUrl)
             putString(EMOJI_STYLE, stored.emojiStyle.name)
             putString(APPEARANCE_MODE, stored.appearance.mode.name)
             putString(APPEARANCE_IMAGE, stored.appearance.imagePath)
@@ -252,6 +253,7 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
                 apiKey = secret.getString(IMAGE + API_KEY, null).orEmpty(),
                 model = plain.getString(IMAGE_MODEL, null)?.trim()?.takeIf { it.isNotBlank() }
                     ?: defaults.image.model,
+                baseUrl = plain.getString(IMAGE_BASE_URL, null)?.trim().orEmpty(),
             ),
             emojiStyle = plain.getString(EMOJI_STYLE, null)
                 ?.let { name -> dev.lily.app.chat.EmojiStyle.entries.firstOrNull { it.name == name } }
@@ -352,6 +354,10 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
         pet = plain.getString(LIFE_PET, null).orEmpty(),
         media = plain.getString(LIFE_MEDIA, null).orEmpty(),
         bio = plain.getString(LIFE_BIO, null).orEmpty(),
+        wakeAt = plain.getString(LIFE_WAKE_AT, null).orEmpty(),
+        sleepAt = plain.getString(LIFE_SLEEP_AT, null).orEmpty(),
+        workHours = plain.getString(LIFE_WORK_HOURS, null).orEmpty(),
+        currentCity = plain.getString(LIFE_CURRENT_CITY, null).orEmpty(),
     )
 
     private fun SharedPreferences.Editor.putLife(l: dev.lily.app.life.LifeSettings) {
@@ -361,6 +367,10 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
         putString(LIFE_PET, l.pet)
         putString(LIFE_MEDIA, l.media)
         putString(LIFE_BIO, l.bio)
+        putString(LIFE_WAKE_AT, l.wakeAt)
+        putString(LIFE_SLEEP_AT, l.sleepAt)
+        putString(LIFE_WORK_HOURS, l.workHours)
+        putString(LIFE_CURRENT_CITY, l.currentCity)
     }
 
     /** 用户看过并确认了音色迁移提示。 */
@@ -594,6 +604,7 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
         private const val IMAGE = "image."
         private const val IMAGE_MODEL = "image.model"
         private const val IMAGE_VENDOR = "image.vendor"
+        private const val IMAGE_BASE_URL = "image.baseUrl"
         private const val REPLY_MODE = "reply.mode"
         private const val REPLY_MODE_CHOSEN = "reply.modeChosen"
         private const val REPLY_MODE_NOTICE = "reply.modeNotice"
@@ -632,6 +643,10 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
         private const val LIFE_PET = "life.pet"
         private const val LIFE_MEDIA = "life.media"
         private const val LIFE_BIO = "life.bio"
+        private const val LIFE_WAKE_AT = "life.wakeAt"
+        private const val LIFE_SLEEP_AT = "life.sleepAt"
+        private const val LIFE_WORK_HOURS = "life.workHours"
+        private const val LIFE_CURRENT_CITY = "life.currentCity"
         private const val IMAGE_ENABLED = "image.enabled"
         private const val IMAGE_SELFIE = "image.includeSelfie"
         private const val PROACTIVE = "relation.proactive"

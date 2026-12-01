@@ -1,12 +1,12 @@
 package dev.lily.app.ui
 
 import android.content.Context
-import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
@@ -42,7 +42,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Favorite
@@ -60,7 +59,6 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -75,6 +73,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -82,6 +83,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -91,10 +93,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -119,14 +120,17 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
+import coil3.compose.SubcomposeAsyncImage
+import coil3.compose.rememberAsyncImagePainter
 import dev.lily.app.AppGraph
-import dev.lily.app.MessageSource
 import dev.lily.app.R
 import dev.lily.app.feed.FeedStore
-import dev.lily.app.life.FeedTexts
 import dev.lily.app.session.AgentSession
 import dev.lily.app.session.ChatItem
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -144,7 +148,11 @@ class FeedViewModel(private val graph: AppGraph, private val context: Context) :
 
     enum class PublishResult { SAVED, ATTACHMENT_FAILED, STORE_FAILED }
 
-    fun ensureHerPost() = graph.feed.refresh()
+    fun ensureHerPost() {
+        graph.feed.refresh()
+        // 上次没来得及回应的用户动态，打开动态页时补上。
+        graph.feedReactions.processDue()
+    }
 
     fun extractPending() = graph.feedMemory.extractPending()
 
@@ -184,7 +192,8 @@ class FeedViewModel(private val graph: AppGraph, private val context: Context) :
             val post = graph.feedStore.addMine(text, images, System.currentTimeMillis())
                 ?: return PublishResult.STORE_FAILED
             committed = true
-            graph.feedReactions.react(post.id)
+            // 不立刻回应：先记下「过一会儿再来看看」。
+            graph.feedReactions.schedule(post.id)
             graph.feedMemory.extract(post.id)
             return PublishResult.SAVED
         } finally {
@@ -192,19 +201,19 @@ class FeedViewModel(private val graph: AppGraph, private val context: Context) :
         }
     }
 
-    /** 评论落库；[parentId] 是回复的父评论，回复她的动态时她在聊天里接一句。 */
+    /** 评论落库；[parentId] 是回复的父评论，评论她的动态时由她决定回评论还是私聊。 */
     fun comment(post: FeedStore.Post, text: String, parentId: String?, onComplete: (Boolean) -> Unit) {
         viewModelScope.launch {
-            val saved = withContext(Dispatchers.IO) {
-                graph.feedStore.addComment(post.id, "你", text, System.currentTimeMillis(), parentId) != null
+            val updated = withContext(Dispatchers.IO) {
+                graph.feedStore.addComment(post.id, "你", text, System.currentTimeMillis(), parentId)
             }
-            onComplete(saved)
-            if (saved && post.author == FeedStore.AUTHOR_HER) {
-                // 她接这句评论：用户评论是话由头，不是她自顾自开口。
-                graph.session.postAssistant(
-                    FeedTexts.commentReply(text, graph.feed.partAt(System.currentTimeMillis())),
-                    MessageSource.REPLY,
-                )
+            onComplete(updated != null)
+            if (updated != null && post.author == FeedStore.AUTHOR_HER) {
+                // 她怎么接由她自己选（评论区回复 / 私聊 / 不回），这里只把话头递过去。
+                val saved = updated.comments.lastOrNull {
+                    it.who == "你" && it.text == text.trim().take(120)
+                }
+                graph.feedReactions.respondToComment(post.id, saved?.id, text)
             }
         }
     }
@@ -257,6 +266,7 @@ class FeedViewModel(private val graph: AppGraph, private val context: Context) :
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FeedScreen(
     graph: AppGraph,
@@ -294,6 +304,21 @@ fun FeedScreen(
     var commentComposerBounds by remember { mutableStateOf<Rect?>(null) }
     var feedOriginInRoot by remember { mutableStateOf(Offset.Zero) }
     val listState = rememberLazyListState()
+    val refreshState = rememberPullToRefreshState()
+    val refreshScope = rememberCoroutineScope()
+    var refreshing by remember { mutableStateOf(false) }
+    // 动态都是本机的，没有远端可拉。下拉做的是真实的事：重新检查她今天要不要发、
+    // 补做还没跑完的回应；320ms 只是让手势有落点，避免指示器一闪而过。
+    val refresh: () -> Unit = {
+        if (!refreshing) {
+            refreshing = true
+            refreshScope.launch {
+                vm.ensureHerPost()
+                delay(320)
+                refreshing = false
+            }
+        }
+    }
 
     LaunchedEffect(loadFailed) {
         if (!loadFailed) {
@@ -313,6 +338,7 @@ fun FeedScreen(
 
     Box(
         Modifier.fillMaxSize()
+            .background(palette.bg)
             .onGloballyPositioned { feedOriginInRoot = it.boundsInRoot().topLeft }
             .pointerInput(commentingPostId, commentComposerBounds, feedOriginInRoot) {
                 awaitEachGesture {
@@ -331,51 +357,52 @@ fun FeedScreen(
             },
     ) {
         Column(Modifier.fillMaxSize()) {
-            // 页名在左，发布与收藏入口在右上角（朋友圈相机位），列表为空时也在。
-            Row(
-                Modifier.fillMaxWidth().padding(start = Space.xl, end = Space.sm, top = Space.sm),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("动态", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                IconButton(
-                    onClick = { composing = true },
-                    modifier = Modifier.size(SizeTokens.touchTarget),
-                    enabled = !loadFailed,
-                ) {
-                    Icon(
-                        Icons.Outlined.PhotoCamera,
-                        contentDescription = "发布动态",
-                        tint = palette.ink2,
-                        modifier = Modifier.size(IconSize.lg),
-                    )
-                }
-                Row(
-                    Modifier.heightIn(min = SizeTokens.touchTarget)
-                        .clip(RoundedCornerShape(Radius.sm))
-                        .clickable { savedOpen = true }
-                        .padding(horizontal = Space.sm),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        if (saved.isEmpty()) Icons.Outlined.BookmarkBorder else Icons.Filled.Bookmark,
-                        contentDescription = "收藏",
-                        tint = if (saved.isEmpty()) palette.ink2 else palette.accent,
-                        modifier = Modifier.size(IconSize.lg),
-                    )
-                    if (saved.isNotEmpty()) {
-                        Text(
-                            " ${saved.size}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.ink2,
-                        )
+            // 和设置、群聊、通话共用同一条顶栏：标题 22 左对齐，动作统一 48dp 热区。
+            LilyTopBar(
+                title = "动态",
+                action = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { composing = true },
+                            modifier = Modifier.size(SizeTokens.touchTarget),
+                            enabled = !loadFailed,
+                        ) {
+                            Icon(
+                                Icons.Outlined.PhotoCamera,
+                                contentDescription = "发布动态",
+                                tint = palette.ink2,
+                                modifier = Modifier.size(IconSize.lg),
+                            )
+                        }
+                        Row(
+                            Modifier.heightIn(min = SizeTokens.touchTarget)
+                                .clip(RoundedCornerShape(Radius.sm))
+                                .clickable { savedOpen = true }
+                                .padding(horizontal = Space.sm),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                if (saved.isEmpty()) Icons.Outlined.BookmarkBorder else Icons.Filled.Bookmark,
+                                contentDescription = "收藏",
+                                tint = if (saved.isEmpty()) palette.ink2 else palette.accent,
+                                modifier = Modifier.size(IconSize.lg),
+                            )
+                            if (saved.isNotEmpty()) {
+                                Text(
+                                    " ${saved.size}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.ink2,
+                                )
+                            }
+                        }
                     }
-                }
-            }
-            feedError?.let { FeedError(it, Modifier.padding(horizontal = Space.xl, vertical = Space.sm)) }
+                },
+            )
+            feedError?.let { InlineError(it, Modifier.padding(horizontal = Space.page, vertical = Space.sm)) }
             if (loadFailed) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = Space.xl)) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = Space.page)) {
                     EmptyBox {
-                        FeedError("暂时读不到动态记录。")
+                        InlineError("暂时读不到动态记录。")
                         TextButton(
                             onClick = {
                                 retryingLoad = true
@@ -398,22 +425,22 @@ fun FeedScreen(
                     }
                 }
             } else if (posts.isEmpty()) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = Space.xl)) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = Space.page)) {
                     EmptyBox {
                         if (writing) {
                             // 她正在写：三个点就够了，不必写成一句话。
                             PulsingDots(
                                 color = palette.ink2,
                                 dotSize = 7.dp,
-                                description = "${settings.persona.pronoun}正在写今天的事",
+                                description = "${settings.persona.nameOr(stringResource(R.string.app_name))}正在写今天的事",
                             )
                         } else {
                             Text(
-                                "${settings.persona.pronoun}还没发过。等${settings.persona.pronoun}想说的时候，会在这里。",
+                                "${settings.persona.nameOr(stringResource(R.string.app_name))}还没发过。等${settings.persona.nameOr(stringResource(R.string.app_name))}想说的时候，会在这里。",
                                 style = MaterialTheme.typography.titleSmall,
                             )
                             Text(
-                                "发第一条，或者等${settings.persona.pronoun}先开口。",
+                                "发第一条，或者等${settings.persona.nameOr(stringResource(R.string.app_name))}先开口。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.ink2,
                                 textAlign = TextAlign.Center,
@@ -422,50 +449,67 @@ fun FeedScreen(
                     }
                 }
             } else {
-                LazyColumn(
-                    state = listState,
+                PullToRefreshBox(
+                    isRefreshing = refreshing,
+                    onRefresh = refresh,
+                    state = refreshState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(top = Space.sm, bottom = Space.xl),
-                    verticalArrangement = Arrangement.spacedBy(0.dp),
+                    indicator = {
+                        // 单色主色指示器：不用 M3 默认的胶囊底，避免在纯白/纯黑底上多出一块灰。
+                        PullToRefreshDefaults.Indicator(
+                            state = refreshState,
+                            isRefreshing = refreshing,
+                            modifier = Modifier.align(Alignment.TopCenter),
+                            containerColor = palette.surface,
+                            color = palette.accent,
+                        )
+                    },
                 ) {
-                    itemsIndexed(posts, key = { _, post -> post.id }) { index, post ->
-                        FeedAppear {
-                            FeedPostCard(
-                                graph = graph,
-                                post = post,
-                                herName = herName,
-                                myName = myName,
-                                saved = saved.any { it.id == post.id },
-                                onLike = { id ->
-                                    vm.toggleLike(id) { ok ->
-                                        feedError = if (ok) null else "没能保存点赞，请重试。"
-                                    }
-                                },
-                                commentsOpen = commentingPostId == post.id,
-                                onCommentsOpenChange = { open ->
-                                    commentingPostId = if (open) post.id else null
-                                    if (!open) {
-                                        commentComposerBounds = null
-                                        focusManager.clearFocus()
-                                        keyboard?.hide()
-                                    }
-                                },
-                                onComposerBounds = { commentComposerBounds = it },
-                                onComment = { text, parentId, complete -> vm.comment(post, text, parentId, complete) },
-                                onShare = { shareError = null; sharing = post },
-                                onToggleSave = { vm.toggleSaved(post, herName) },
-                                onDelete = { deleteError = false; pendingDelete = post },
-                                onOpenMemory = onOpenMemory,
-                                onViewImage = { viewing = it },
-                            )
-                        }
-                        // 帖子是长内容流，边界是功能性的：块间距 21 + 一条 1dp 细线，
-                        // 只在两条动态之间出现；卡片内部不再画线，也不加卡片外框。
-                        if (index < posts.lastIndex) {
-                            Column(Modifier.fillMaxWidth()) {
-                                Spacer(Modifier.height(Space.md))
-                                HorizontalDivider(thickness = 1.dp, color = palette.line)
-                                Spacer(Modifier.height(Space.md))
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(top = Space.sm, bottom = Space.xl),
+                        verticalArrangement = Arrangement.spacedBy(0.dp),
+                    ) {
+                        itemsIndexed(posts, key = { _, post -> post.id }) { index, post ->
+                            FeedAppear {
+                                FeedPostCard(
+                                    graph = graph,
+                                    post = post,
+                                    herName = herName,
+                                    myName = myName,
+                                    saved = saved.any { it.id == post.id },
+                                    onLike = { id ->
+                                        vm.toggleLike(id) { ok ->
+                                            feedError = if (ok) null else "没能保存点赞，请重试。"
+                                        }
+                                    },
+                                    commentsOpen = commentingPostId == post.id,
+                                    onCommentsOpenChange = { open ->
+                                        commentingPostId = if (open) post.id else null
+                                        if (!open) {
+                                            commentComposerBounds = null
+                                            focusManager.clearFocus()
+                                            keyboard?.hide()
+                                        }
+                                    },
+                                    onComposerBounds = { commentComposerBounds = it },
+                                    onComment = { text, parentId, complete -> vm.comment(post, text, parentId, complete) },
+                                    onShare = { shareError = null; sharing = post },
+                                    onToggleSave = { vm.toggleSaved(post, herName) },
+                                    onDelete = { deleteError = false; pendingDelete = post },
+                                    onOpenMemory = onOpenMemory,
+                                    onViewImage = { viewing = it },
+                                )
+                            }
+                            // 帖子是长内容流，边界是功能性的：块间距 21 + 一条 1dp 细线，
+                            // 只在两条动态之间出现；卡片内部不再画线，也不加卡片外框。
+                            if (index < posts.lastIndex) {
+                                Column(Modifier.fillMaxWidth()) {
+                                    Spacer(Modifier.height(Space.md))
+                                    HorizontalDivider(thickness = SizeTokens.hairline, color = palette.line)
+                                    Spacer(Modifier.height(Space.md))
+                                }
                             }
                         }
                     }
@@ -512,46 +556,25 @@ fun FeedScreen(
             FeedImageViewer(path) { viewing = null }
         }
         pendingDelete?.let { post ->
-            AlertDialog(
-                onDismissRequest = { if (!deleting) pendingDelete = null },
-                title = { Text("删掉这条？") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(Space.sm)) {
-                        Text("删掉以后就看不到了。已经记下的事还在。")
-                        if (deleteError) FeedError("没能删除这条动态，请重试。")
+            ConfirmDangerDialog(
+                title = "删掉这条？",
+                text = "删掉以后就看不到了。已经记下的事还在。",
+                confirmLabel = if (deleting) "删除中…" else "删除",
+                confirmEnabled = !deleting,
+                dismissOnConfirm = false,
+                error = if (deleteError) "没能删除这条动态，请重试。" else null,
+                onConfirm = {
+                    deleting = true
+                    deleteError = false
+                    vm.delete(post.id) { ok ->
+                        deleting = false
+                        if (ok) pendingDelete = null else deleteError = true
                     }
                 },
-                confirmButton = {
-                    TextButton(
-                        enabled = !deleting,
-                        onClick = {
-                            deleting = true
-                            deleteError = false
-                            vm.delete(post.id) { ok ->
-                                deleting = false
-                                if (ok) pendingDelete = null else deleteError = true
-                            }
-                        },
-                    ) { Text(if (deleting) "删除中…" else "删除", color = MaterialTheme.colorScheme.error) }
-                },
-                dismissButton = {
-                    TextButton(enabled = !deleting, onClick = { pendingDelete = null }) {
-                        Text(stringResource(R.string.cancel))
-                    }
-                },
+                onDismiss = { if (!deleting) pendingDelete = null },
             )
         }
     }
-}
-
-@Composable
-private fun FeedError(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text,
-        modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        color = MaterialTheme.colorScheme.error,
-        style = MaterialTheme.typography.bodySmall,
-    )
 }
 
 /** 分享前先选收件人；目前只有她，选中后才允许发送。 */
@@ -568,7 +591,8 @@ private fun FeedShareSheet(
 ) {
     val palette = LocalLilyPalette.current
     var selected by remember(post.id) { mutableStateOf(false) }
-    val preview = remember(post.images) { post.images.firstOrNull()?.let(::decodeThumb) }
+    // 分享卡只露第一张：交给 Coil 按 156dp 高解码，不再为预览读整张原图。
+    val previewPath = post.images.firstOrNull()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -598,7 +622,7 @@ private fun FeedShareSheet(
                     ) {
                         PortraitAvatar(
                             graph,
-                            26.dp,
+                            SizeTokens.avatarHeader,
                             store = if (post.author == FeedStore.AUTHOR_ME) graph.myAvatar else graph.portrait,
                         )
                         Column(Modifier.padding(start = Space.sm)) {
@@ -606,12 +630,12 @@ private fun FeedShareSheet(
                             Text("动态", style = MaterialTheme.typography.labelSmall, color = palette.ink2)
                         }
                     }
-                    if (preview != null) {
-                        Image(
-                            preview,
-                            "动态图片",
+                    if (previewPath != null) {
+                        AsyncImage(
+                            model = File(previewPath),
+                            contentDescription = "动态图片",
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxWidth().height(156.dp),
+                            modifier = Modifier.fillMaxWidth().height(156.dp).background(palette.surface2),
                         )
                     }
                     if (post.text.isNotBlank()) {
@@ -637,7 +661,7 @@ private fun FeedShareSheet(
                     .padding(vertical = Space.sm, horizontal = Space.xs),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                PortraitAvatar(graph, 42.dp)
+                PortraitAvatar(graph, SizeTokens.avatarRow)
                 Text(
                     herName,
                     style = MaterialTheme.typography.bodyMedium,
@@ -651,11 +675,11 @@ private fun FeedShareSheet(
                     modifier = Modifier.size(IconSize.lg),
                 )
             }
-            error?.let { FeedError(it, Modifier.padding(top = Space.sm)) }
+            error?.let { InlineError(it, Modifier.padding(top = Space.sm)) }
             Button(
                 onClick = onSend,
                 enabled = selected,
-                modifier = Modifier.fillMaxWidth().padding(top = Space.md).heightIn(min = 48.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = Space.md).heightIn(min = SizeTokens.touchTarget),
             ) {
                 Text(if (selected) "发送给 $herName" else "先选择好友")
             }
@@ -720,7 +744,7 @@ private fun FeedPostCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // 谁发的就用谁的头像和昵称：我用自己的（「我的」页设置），她用她的。
-            PortraitAvatar(graph, 32.dp, store = if (mine) graph.myAvatar else graph.portrait)
+            PortraitAvatar(graph, SizeTokens.avatarHeader, store = if (mine) graph.myAvatar else graph.portrait)
             Column(Modifier.weight(1f).padding(start = Space.sm)) {
                 Text(
                     if (mine) myName else herName,
@@ -875,7 +899,7 @@ private fun FeedPostCard(
                             modifier = Modifier.padding(top = Space.xs)
                                 .onGloballyPositioned { onComposerBounds(it.boundsInRoot()) },
                         ) {
-                            PortraitAvatar(graph, 30.dp, store = graph.myAvatar)
+                            PortraitAvatar(graph, SizeTokens.avatarSm, store = graph.myAvatar)
                             LilyTextField(
                                 value = draft,
                                 onValueChange = {
@@ -934,7 +958,7 @@ private fun FeedPostCard(
                             ) { Text(if (sendingComment) "发送中…" else "发送") }
                         }
                         if (commentError) {
-                            FeedError("没能保存评论，请重试。", Modifier.padding(top = Space.xs))
+                            InlineError("没能保存评论，请重试。", Modifier.padding(top = Space.xs))
                         }
                     }
                 }
@@ -999,7 +1023,7 @@ private fun FeedAction(
             .padding(end = Space.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(IconSize.md))
         Text(label, Modifier.padding(start = 4.dp), style = MaterialTheme.typography.labelMedium, color = tint)
     }
 }
@@ -1016,30 +1040,35 @@ private fun FeedIconAction(
         Modifier.size(SizeTokens.touchTarget).clip(CircleShape).pressClick(pressedScale = 0.90f, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
+        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(IconSize.lg))
     }
 }
 
 /**
- * 动态图片统一 4:3 居中裁切（cover）：单图和多图共用同一个比例与缝隙，
- * 长图、竖图不会把动态撑得很高，动态流行高保持稳定。
+ * 单图按原比例显示，最长到 4:5 竖图，不裁切；两张并排与九宫格仍用 1:1 居中裁切。
+ * 点开看原图的行为不变。
  */
 @Composable
 private fun PostImages(images: List<String>, onOpen: (String) -> Unit) {
-    val ratio = Modifier.aspectRatio(SizeTokens.feedImageAspect)
     when {
-        images.size == 1 -> FeedThumb(images.first(), Modifier.fillMaxWidth().then(ratio), onOpen, radius = 0.dp)
-        // 两张各占一半，不再固定三列留一格空白。
+        images.size == 1 -> FeedThumb(
+            images.first(),
+            Modifier.fillMaxWidth(),
+            onOpen,
+            radius = 0.dp,
+            keepRatio = true,
+        )
+        // 两张各占一半，按 1:1 居中裁。
         images.size == 2 -> Row(horizontalArrangement = Arrangement.spacedBy(Space.imageGap)) {
             images.forEach { path ->
-                FeedThumb(path, Modifier.weight(1f).then(ratio), onOpen, radius = 0.dp)
+                FeedThumb(path, Modifier.weight(1f).aspectRatio(1f), onOpen, radius = 0.dp)
             }
         }
         else -> Column(verticalArrangement = Arrangement.spacedBy(Space.imageGap)) {
             images.chunked(3).forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.imageGap)) {
                     row.forEach { path ->
-                        FeedThumb(path, Modifier.weight(1f).then(ratio), onOpen, radius = 0.dp)
+                        FeedThumb(path, Modifier.weight(1f).aspectRatio(1f), onOpen, radius = 0.dp)
                     }
                     repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
@@ -1049,22 +1078,48 @@ private fun PostImages(images: List<String>, onOpen: (String) -> Unit) {
 }
 
 @Composable
-private fun FeedThumb(path: String, modifier: Modifier, onOpen: (String) -> Unit, radius: androidx.compose.ui.unit.Dp = Radius.sm) {
-    val bitmap = remember(path) { decodeThumb(path) }
+private fun FeedThumb(
+    path: String,
+    modifier: Modifier,
+    onOpen: (String) -> Unit,
+    radius: androidx.compose.ui.unit.Dp = Radius.sm,
+    keepRatio: Boolean = false,
+) {
+    // 缩略图交给 Coil 按实际显示尺寸解码：九宫格不再把九张原图整张读进内存。
+    val painter = rememberAsyncImagePainter(model = File(path))
+    val painterState by painter.state.collectAsStateWithLifecycle()
+    val failed = painterState is AsyncImagePainter.State.Error
     val palette = LocalLilyPalette.current
     val shape = RoundedCornerShape(radius)
+    // 单图沿用原图宽高比；比 4:5 更长的竖图按 4:5 封顶，用 Fit 留白而不是裁掉头尾。
+    // 解码前先按 4:5 占位，比例确定后由 animateContentSize 过渡，避免动态流抖一下。
+    val intrinsic = painter.intrinsicSize
+    // 还没解码出来时 intrinsicSize 是 Size.Unspecified，直接读 width 会抛 IllegalStateException。
+    val known = intrinsic.isSpecified && intrinsic.width > 0f && intrinsic.height > 0f
+    val ratio = if (keepRatio) {
+        val source = if (known) intrinsic.width / intrinsic.height else SizeTokens.feedImageMaxAspect
+        source.coerceAtLeast(SizeTokens.feedImageMaxAspect)
+    } else {
+        null
+    }
     Box(
         modifier
+            .then(if (ratio != null) Modifier.animateContentSize(sizeTween()).aspectRatio(ratio) else Modifier)
             .clip(shape)
             .background(palette.surface2)
             // 大图只压 0.985，按下去有回应但不晃眼。
             .pressClick(pressedScale = 0.985f) { onOpen(path) },
         contentAlignment = Alignment.Center,
     ) {
-        if (bitmap != null) {
-            Image(bitmap, contentDescription = "动态图片", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        } else {
+        if (failed) {
             Icon(Icons.Outlined.Image, contentDescription = null, tint = palette.ink2)
+        } else {
+            Image(
+                painter,
+                contentDescription = "动态图片",
+                contentScale = if (keepRatio) ContentScale.Fit else ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
 }
@@ -1141,7 +1196,7 @@ private fun FeedEditor(
                         }
                     },
                 )
-                error?.let { FeedError(it) }
+                error?.let { InlineError(it) }
                 Text("照片 ${uris.size}/${FeedStore.MAX_IMAGES}", style = MaterialTheme.typography.labelSmall, color = palette.ink2)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     // 图片和「添加」共用三列格子，最多 9 张。
@@ -1165,7 +1220,7 @@ private fun FeedEditor(
                                             Icon(
                                                 Icons.Outlined.AddPhotoAlternate,
                                                 contentDescription = null,
-                                                modifier = Modifier.size(20.dp),
+                                                modifier = Modifier.size(IconSize.lg),
                                                 tint = palette.ink2,
                                             )
                                             Text("加张照片", style = MaterialTheme.typography.labelSmall, color = palette.ink2)
@@ -1173,7 +1228,7 @@ private fun FeedEditor(
                                     }
                                 } else {
                                     Box(Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(Radius.sm))) {
-                                        UriThumb(context, uri, Modifier.fillMaxSize())
+                                        UriThumb(uri, Modifier.fillMaxSize())
                                         Box(
                                             Modifier.align(Alignment.TopEnd).padding(3.dp).size(20.dp)
                                                 .clip(CircleShape).background(Color.Black.copy(alpha = 0.55f))
@@ -1183,7 +1238,7 @@ private fun FeedEditor(
                                             Icon(
                                                 Icons.Outlined.Close,
                                                 contentDescription = "移除图片",
-                                                modifier = Modifier.size(13.dp),
+                                                modifier = Modifier.size(IconSize.sm),
                                                 tint = Color.White,
                                             )
                                         }
@@ -1212,24 +1267,7 @@ private fun SavedPostsScreen(
     BackHandler(onBack = onBack)
     Surface(color = palette.bg, modifier = Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            Row(
-                Modifier.fillMaxWidth().padding(start = Space.xs, end = Space.page, top = Space.sm),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = onBack, modifier = Modifier.size(SizeTokens.touchTarget)) {
-                    Icon(
-                        Icons.AutoMirrored.Outlined.ArrowBack,
-                        contentDescription = stringResource(R.string.back),
-                        tint = palette.ink2,
-                        modifier = Modifier.size(IconSize.lg),
-                    )
-                }
-                Text(
-                    "收藏",
-                    style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.padding(start = Space.sm),
-                )
-            }
+            LilyTopBar(title = "收藏", onBack = onBack, divider = true)
             if (items.isEmpty()) {
                 Column(
                     Modifier.fillMaxSize().padding(Space.page),
@@ -1293,31 +1331,31 @@ private fun SavedPostsScreen(
 }
 
 @Composable
-private fun UriThumb(context: Context, uri: Uri, modifier: Modifier) {
-    val bitmap = remember(uri) {
-        runCatching {
-            context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it)?.asImageBitmap() }
-        }.getOrNull()
-    }
-    if (bitmap != null) {
-        Image(bitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier)
-    } else {
-        Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant))
-    }
+private fun UriThumb(uri: Uri, modifier: Modifier) {
+    // 相册缩略图走 Coil，content:// 也能按显示尺寸解码。
+    SubcomposeAsyncImage(
+        model = uri,
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = modifier.background(MaterialTheme.colorScheme.surfaceVariant),
+        loading = {},
+        error = {},
+    )
 }
 
 @Composable
 private fun FeedImageViewer(path: String, onClose: () -> Unit) {
-    val bitmap = remember(path) { runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull() }
+    val painter = rememberAsyncImagePainter(model = File(path))
+    val painterState by painter.state.collectAsStateWithLifecycle()
     BackHandler(onBack = onClose)
     Box(
         Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.96f)).clickable(onClick = onClose),
         contentAlignment = Alignment.Center,
     ) {
-        if (bitmap != null) {
-            Image(bitmap, contentDescription = "大图", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
-        } else {
+        if (painterState is AsyncImagePainter.State.Error) {
             Text("图片已删除", style = MaterialTheme.typography.bodyMedium, color = Color.White)
+        } else {
+            Image(painter, contentDescription = "大图", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
         }
         Text(
             "关闭",
@@ -1342,16 +1380,6 @@ private fun Modifier.dashedBorder(
             pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx()), 0f),
         ),
     )
-}
-
-/** 缩略图按最长边采样，避免九张原图一起进内存。 */
-private fun decodeThumb(path: String, max: Int = 720): ImageBitmap? {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeFile(path, bounds)
-    var sample = 1
-    while (bounds.outWidth / sample > max || bounds.outHeight / sample > max) sample *= 2
-    val options = BitmapFactory.Options().apply { inSampleSize = sample }
-    return runCatching { BitmapFactory.decodeFile(path, options)?.asImageBitmap() }.getOrNull()
 }
 
 /** 今天的动态只显示时分，往前的带上日期。 */

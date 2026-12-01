@@ -12,16 +12,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.PhotoCamera
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -29,7 +25,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -138,15 +133,15 @@ private fun MeCard(
         modifier = Modifier.fillMaxWidth().pressClick(pressedScale = 0.985f, onClick = onTap),
     ) {
         Row(Modifier.fillMaxWidth().padding(Space.lg), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(72.dp)) {
+            Box(Modifier.size(SizeTokens.avatarProfile)) {
                 Box(
                     Modifier.fillMaxSize().clip(CircleShape)
                         .pressClick(pressedScale = 0.94f, onClick = onPickAvatar),
                 ) {
-                    PortraitAvatar(graph, 72.dp, store = graph.myAvatar)
+                    PortraitAvatar(graph, SizeTokens.avatarProfile, store = graph.myAvatar)
                 }
                 Box(
-                    Modifier.align(Alignment.BottomEnd).size(24.dp).clip(CircleShape)
+                    Modifier.align(Alignment.BottomEnd).size(IconSize.xl).clip(CircleShape)
                         .background(palette.accentSoft),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -160,7 +155,7 @@ private fun MeCard(
             }
             Column(
                 Modifier.weight(1f).padding(start = Space.lg),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(Space.imageGap),
             ) {
                 Text(
                     profile.nickname.trim().ifBlank { "还没填昵称" },
@@ -228,7 +223,7 @@ internal fun ProfileRow(
         Row(
             Modifier.fillMaxWidth()
                 // §4：列表行最小高 52dp。
-                .heightIn(min = 52.dp)
+                .heightIn(min = SizeTokens.rowSingle)
                 .then(
                     if (onClick != null) {
                         Modifier.pressClick(pressedScale = 0.995f, onClick = onClick)
@@ -422,62 +417,16 @@ internal fun ProfileTextEditDialog(
     onConfirm: (String) -> Unit,
     validate: (String) -> String? = { null },
 ) {
-    var text by rememberSaveable(title) { mutableStateOf(initial) }
-    var error by rememberSaveable(title) { mutableStateOf<String?>(null) }
-    val palette = LocalLilyPalette.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title, style = MaterialTheme.typography.titleMedium) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Space.sm)) {
-                LilyTextField(
-                    value = text,
-                    onValueChange = {
-                        if (it.length <= maxLength) {
-                            text = it
-                            error = null
-                        }
-                    },
-                    placeholder = { Text(hint, style = MaterialTheme.typography.bodyMedium) },
-                    keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-                    isError = error != null,
-                    minLines = if (multiline) 3 else 1,
-                    maxLines = if (multiline) 6 else 1,
-                    textStyle = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                error?.let {
-                    // §2：错误提示用 errorContainer 底 + onErrorContainer 字。
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(palette.errorContainer, RoundedCornerShape(Radius.sm))
-                            .padding(horizontal = Space.md, vertical = Space.sm),
-                    ) {
-                        Text(
-                            it,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = palette.onErrorContainer,
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val message = validate(text)
-                    if (message != null) {
-                        error = message
-                    } else {
-                        onConfirm(text.trim())
-                    }
-                },
-            ) { Text("保存") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        },
+    LilyInputDialog(
+        title = title,
+        initial = initial,
+        hint = hint,
+        maxLength = maxLength,
+        multiline = multiline,
+        keyboardType = keyboardType,
+        validate = validate,
+        onDismiss = onDismiss,
+        onConfirm = onConfirm,
     )
 }
 
@@ -490,25 +439,24 @@ internal fun <T> ProfileGenderEditDialog(
     onConfirm: (T) -> Unit,
 ) {
     var choice by remember { mutableStateOf(initial) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("性别", style = MaterialTheme.typography.titleMedium) },
-        text = {
-            Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-                options.forEach { gender ->
-                    FilterChip(
-                        selected = choice == gender,
-                        onClick = { choice = gender },
-                        label = { Text(label(gender)) },
-                    )
-                }
-            }
-        },
-        confirmButton = {
+    LilyDialogFrame(
+        title = "性别",
+        onDismiss = onDismiss,
+        confirm = {
             TextButton(onClick = { onConfirm(choice) }) { Text("保存") }
         },
-        dismissButton = {
+        dismiss = {
             TextButton(onClick = onDismiss) { Text("取消") }
         },
-    )
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+            options.forEach { gender ->
+                FilterChip(
+                    selected = choice == gender,
+                    onClick = { choice = gender },
+                    label = { Text(label(gender)) },
+                )
+            }
+        }
+    }
 }

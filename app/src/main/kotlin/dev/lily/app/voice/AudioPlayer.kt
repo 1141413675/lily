@@ -21,6 +21,8 @@ class AudioPlayer {
 
     private var player: MediaPlayer? = null
     private var current: Long? = null
+    /** DeepSeek 流式朗读的连续播放器；与 [player] 互斥。 */
+    private var pcm: PcmStreamPlayer? = null
 
     /** 分句播放时等这一句结束；[stop] 会以 false 完成它。 */
     private var pending: CompletableDeferred<Boolean>? = null
@@ -58,7 +60,7 @@ class AudioPlayer {
      */
     suspend fun playClipAwait(id: Long, cacheDir: File, bytes: ByteArray): Boolean {
         val clip = try {
-            File.createTempFile("tts-", ".mp3", cacheDir).also { it.writeBytes(bytes) }
+            File.createTempFile("tts-", bytes.audioSuffix(), cacheDir).also { it.writeBytes(bytes) }
         } catch (e: Exception) {
             return false
         }
@@ -91,7 +93,31 @@ class AudioPlayer {
         }
     }
 
+    /** 开始播放流式 PCM（DeepSeek）；返回 false 表示设备开不了播放器。 */
+    fun startPcm(id: Long): Boolean {
+        stop()
+        val p = PcmStreamPlayer(usage = android.media.AudioAttributes.USAGE_MEDIA)
+        if (!p.start()) return false
+        pcm = p
+        current = id
+        _playingId.value = id
+        return true
+    }
+
+    /** 写入一段 PCM；用户点了停止时返回 false。 */
+    fun writePcm(bytes: ByteArray): Boolean = pcm?.write(bytes) ?: false
+
+    /** 流式播放结束：等缓冲播完再释放。 */
+    fun stopPcm() {
+        pcm?.stop()
+        pcm = null
+        current = null
+        _playingId.value = null
+    }
+
     fun stop() {
+        pcm?.stop()
+        pcm = null
         val p = player
         val pendingNow = pending
         pending = null

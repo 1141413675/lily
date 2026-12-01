@@ -75,13 +75,13 @@ internal fun CompactPickerRow(
                 IconButton(
                     onClick = { showHint = !showHint },
                     // 视觉 16dp，热区 48dp。
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier.size(SizeTokens.touchTarget),
                 ) {
                     Icon(
                         Icons.Outlined.Info,
                         contentDescription = stringResource(R.string.settings_more_info),
                         tint = palette.ink2,
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(IconSize.sm),
                     )
                 }
             }
@@ -90,7 +90,7 @@ internal fun CompactPickerRow(
             Modifier
                 .fillMaxWidth()
                 // §4：列表行最小高 52dp（单行）；这里是双行，给 64dp。
-                .heightIn(min = 64.dp)
+                .heightIn(min = SizeTokens.rowDouble)
                 .clickable(enabled = hasChoices) { onClick() }
                 .padding(bottom = Space.sm),
             verticalAlignment = Alignment.CenterVertically,
@@ -169,7 +169,7 @@ internal fun CapabilityResultList(
                     if (r.ok) Icons.Filled.CheckCircle else Icons.Filled.ErrorOutline,
                     contentDescription = null,
                     tint = tint,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(IconSize.md),
                 )
                 Column(Modifier.weight(1f)) {
                     Text(

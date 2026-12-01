@@ -62,6 +62,10 @@ internal class ChatTools(
     private val playSong: (suspend (query: String) -> String)? = null,
     /** 搜歌但不播；null 表示这台设备不能搜歌。 */
     private val searchSong: (suspend (query: String) -> String)? = null,
+    /** 联网搜索；null 表示当前厂商包没接这一项，工具不会出现在清单里。 */
+    private val webSearch: (suspend (query: String) -> String)? = null,
+    /** 读一个网页链接；null 表示当前厂商包没接这一项。 */
+    private val readUrl: (suspend (url: String) -> String)? = null,
     /**
      * 记下一件以后要回头问的事；null 表示这台设备没有登记簿（工具不会出现在清单里）。
      */
@@ -96,7 +100,7 @@ internal class ChatTools(
             AgentTools.REMINDER_SET -> reminder(args)
             AgentTools.PHONE_TASK -> if (phoneTasks) phone(args) else error("这里不能操作手机，请用其他工具或告诉用户自己操作")
             AgentTools.SEND_IMAGE -> sendImage?.let { image(args, it) }
-                ?: error("这里发不出图片，请告诉用户你没法现在拍给他看")
+                ?: error("这里发不出图片，请告诉用户你现在没法发图")
             AgentTools.POST_DYNAMIC -> postDynamic?.let { dynamic(args, it) }
                 ?: error("这里发不了动态，请告诉用户你没法现在发一条")
             AgentTools.NOTE_FOLLOWUP -> noteFollowUp?.let { followUp(args, currentUser, it) }
@@ -116,6 +120,10 @@ internal class ChatTools(
                     searchSong = searchSong ?: { "这里还不能搜歌" },
                 )
             }
+            AgentTools.WEB_SEARCH -> webSearch?.let { webSearchTool(args, it) }
+                ?: error("这里还不能联网搜索，请告诉用户你现在查不了网上的事")
+            AgentTools.READ_URL -> readUrl?.let { readPageTool(args, it) }
+                ?: error("这里还读不了网页，请告诉用户你现在打不开链接")
             else -> external(call, taskId, emit)
         }
     } catch (e: CancellationException) {
@@ -198,6 +206,20 @@ internal class ChatTools(
                 hits.forEach { h -> addJsonObject { put("permalink", h.permalink); put("title", h.title); put("snippet", h.snippet) } }
             }
         }.toString()
+    }
+
+    private suspend fun webSearchTool(args: JsonObject, search: suspend (String) -> String): String {
+        val query = required(args, "query").trim()
+        if (query.isEmpty()) throw ToolArgumentException("query 不能为空")
+        return buildJsonObject { put("result", search(query)) }.toString()
+    }
+
+    private suspend fun readPageTool(args: JsonObject, read: suspend (String) -> String): String {
+        val url = required(args, "url").trim()
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            throw ToolArgumentException("url 必须是 http 或 https 链接")
+        }
+        return buildJsonObject { put("result", read(url)) }.toString()
     }
 
     private suspend fun read(args: JsonObject): String {

@@ -16,6 +16,9 @@ enum class VoiceProtocol {
 
     /** ElevenLabs：`xi-api-key` 头，音色 id 放在 URL 路径里，响应是裸音频字节。 */
     ELEVENLABS,
+
+    /** DeepSeek：合成有 WebSocket 流式与一次性 HTTP 两种；识别只有一次性整段上传。 */
+    DEEPSEEK,
 }
 
 /**
@@ -98,6 +101,17 @@ enum class VoiceVendor(
         ttsBaseUrl = "https://api.elevenlabs.io/v1",
         ttsModels = listOf("eleven_multilingual_v2", "eleven_flash_v2_5", "eleven_v3"),
     ),
+    DEEPSEEK(
+        displayName = "DeepSeek",
+        protocol = VoiceProtocol.DEEPSEEK,
+        // 与对话同一个域名，接口是 `/v1/tools/tts` 与 `/v1/tools/asr`。
+        ttsBaseUrl = "https://api.deepseek.com",
+        asrBaseUrl = "https://api.deepseek.com",
+        // 接口本身没有模型参数；这两项只用于把配置填完整与显示。
+        ttsModels = listOf("deepseek-tts"),
+        asrModels = listOf("deepseek-asr"),
+        keyScope = "deepseek",
+    ),
     ;
 
     /** 这一家管朗读吗。 */
@@ -135,6 +149,7 @@ enum class VoiceVendor(
             OPENAI -> "alloy"
             GROQ -> "Arista-PlayAI"
             MINIMAX -> "Chinese (Mandarin)_Warm_Bestie"
+            DEEPSEEK -> "stella"
             ELEVENLABS -> ""
             else -> ""
         }
@@ -164,6 +179,7 @@ enum class VoiceVendor(
             GROQ -> "Groq 的密钥（gsk_ 开头）"
             MINIMAX -> "MiniMax 的 API Key；部分账号还要填 GroupId"
             ELEVENLABS -> "ElevenLabs 的 API Key"
+            DEEPSEEK -> "DeepSeek 的密钥（sk- 开头），与对话共用"
         }
 
     /** 某个用途下可选的模型：朗读与识别各是一套。 */

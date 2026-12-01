@@ -42,13 +42,14 @@ import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -93,6 +94,8 @@ import dev.lily.app.settings.ModelVendor
 import dev.lily.app.settings.ReplyMode
 import dev.lily.app.settings.SettingsForm
 import dev.lily.app.settings.VoiceVendor
+import dev.lily.app.privacy.PrivacyScreen
+import dev.lily.app.wellbeing.WellbeingScreen
 import dev.lily.llm.ModelCatalog
 import kotlinx.coroutines.launch
 import android.content.Context
@@ -127,6 +130,8 @@ fun SettingsScreen(
     var storagePage by remember { mutableStateOf(false) }
     var profilePage by remember { mutableStateOf(false) }
     var trashPage by remember { mutableStateOf(false) }
+    var wellbeingPage by remember { mutableStateOf(false) }
+    var privacyPage by remember { mutableStateOf(false) }
     // 无障碍服务是「她能操作手机」的前提：这里给一个能直达系统开关的入口。
     val context = LocalContext.current
     var accessibilityOn by remember { mutableStateOf(accessibilityEnabled(context)) }
@@ -159,7 +164,7 @@ fun SettingsScreen(
     val subpage = models || skills || services || safety || healthPage ||
         appearancePage || imagePage || dialoguePage || storagePage || profilePage ||
         devicePage || styleSamplesPage ||
-        trashPage
+        trashPage || wellbeingPage || privacyPage
     LaunchedEffect(subpage) { onSubpageChange(subpage) }
     DisposableEffect(Unit) { onDispose { onSubpageChange(false) } }
     if (models) {
@@ -232,6 +237,14 @@ fun SettingsScreen(
         SubpageEnter { TrashScreen(graph, onBack = { trashPage = false }) }
         return
     }
+    if (wellbeingPage) {
+        SubpageEnter { WellbeingScreen(onBack = { wellbeingPage = false }) }
+        return
+    }
+    if (privacyPage) {
+        SubpageEnter { PrivacyScreen(onBack = { privacyPage = false }) }
+        return
+    }
     val store = graph.settings
     val stored by store.settings.collectAsStateWithLifecycle()
 
@@ -297,6 +310,8 @@ fun SettingsScreen(
                     stringResource(R.string.settings_health_entry), Icons.Outlined.FavoriteBorder,
                     healthStatus,
                 ) { healthPage = true }
+                SettingsHomeRow("使用与陪伴", Icons.Outlined.Timer) { wellbeingPage = true }
+                SettingsHomeRow("隐私与安全", Icons.Outlined.Lock) { privacyPage = true }
                 SettingsHomeRow(
                     stringResource(R.string.settings_device_entry), Icons.Outlined.CalendarMonth,
                     deviceStatus,
@@ -356,7 +371,7 @@ internal fun SettingsHomeRow(
     val palette = LocalLilyPalette.current
     Row(
         // §4：列表行最小高 52dp。
-        Modifier.fillMaxWidth().heightIn(min = 52.dp)
+        Modifier.fillMaxWidth().heightIn(min = SizeTokens.rowSingle)
             .clip(RoundedCornerShape(Radius.lg))
             .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = Space.xs, vertical = Space.sm),
@@ -391,39 +406,18 @@ internal fun SettingsSubpage(
     title: String,
     onBack: () -> Unit,
     scroll: Boolean = true,
+    action: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     BackHandler(onBack = onBack)
-    val palette = LocalLilyPalette.current
     Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth()
-                .padding(start = Space.sm, end = Space.page, top = Space.sm, bottom = Space.sm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Space.xs),
-        ) {
-            IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-                Icon(
-                    Icons.AutoMirrored.Outlined.ArrowBack,
-                    contentDescription = stringResource(R.string.back),
-                    tint = palette.accent,
-                    modifier = Modifier.size(IconSize.lg),
-                )
-            }
-            Text(
-                title,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = palette.ink,
-            )
-        }
-        HorizontalDivider(color = palette.line)
+        LilyTopBar(title = title, onBack = onBack, divider = true, action = action)
         Column(
             Modifier
                 .weight(1f)
                 .then(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                 .padding(start = Space.page, top = Space.lg, end = Space.page, bottom = Space.block),
-            verticalArrangement = Arrangement.spacedBy(24.dp),
+            verticalArrangement = Arrangement.spacedBy(Space.group),
             content = content,
         )
     }
@@ -463,7 +457,7 @@ internal fun SettingsRow(
     val palette = LocalLilyPalette.current
     Row(
         // §4：单行 52dp，带说明是双行 64dp。
-        modifier.fillMaxWidth().heightIn(min = if (description != null) 64.dp else 52.dp)
+        modifier.fillMaxWidth().heightIn(min = if (description != null) SizeTokens.rowDouble else SizeTokens.rowSingle)
             .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .padding(vertical = Space.sm),
         horizontalArrangement = Arrangement.spacedBy(Space.lg),
@@ -560,7 +554,7 @@ private fun ImageSettingsScreen(graph: AppGraph, onBack: () -> Unit) {
                 stored.unified.isVolcano && stored.unified.imageModel.isNotBlank()
             SettingsGroup("生图服务方") {
                 // 只有支持 OpenAI 风格生图接口的厂商才列出来。
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                     ImageSettings.SUPPORTED_VENDORS.forEach { vendor ->
                         FilterChip(
                             selected = stored.image.vendor == vendor,
@@ -572,6 +566,20 @@ private fun ImageSettingsScreen(graph: AppGraph, onBack: () -> Unit) {
                     }
                 }
                 SettingsNote("这两家都支持通用生图接口；别的家还没有这个接口。")
+            }
+            SettingsGroup("生图地址") {
+                LilyTextField(
+                    value = stored.image.baseUrl,
+                    onValueChange = {
+                        store.save(store.current.copy(image = store.current.image.copy(baseUrl = it)))
+                    },
+                    enabled = !arkDrivesImage,
+                    label = { Text("地址") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                SettingsNote("留空默认 ${stored.image.vendor.baseUrl}；填了别的地址就按填的走。")
             }
             SettingsGroup("图片模型") {
                 LilyTextField(
@@ -701,6 +709,9 @@ private fun DialogueScreen(graph: AppGraph, onBack: () -> Unit) {
                 },
             )
         }
+        SettingsGroup(stringResource(R.string.call_overlay_setting)) {
+            CallOverlayPermissionRow()
+        }
     }
 }
 
@@ -743,7 +754,7 @@ private fun SettingsChoice(title: String, selected: Boolean, description: String
             Modifier.fillMaxWidth()
                 .selectable(selected = selected, onClick = onSelect, role = Role.RadioButton)
                 // §4：带说明是双行行，最小高 64dp。
-                .heightIn(min = if (description != null) 64.dp else 52.dp)
+                .heightIn(min = if (description != null) SizeTokens.rowDouble else SizeTokens.rowSingle)
                 .padding(horizontal = Space.lg, vertical = Space.sm),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Space.sm),
@@ -1051,7 +1062,7 @@ internal fun ModelSection(
             }
         }
     }
-    if (model.vendor in failed) SettingsNote(stringResource(R.string.models_fetch_failed))
+    if (model.vendor in failed) LilyErrorNotice(stringResource(R.string.models_fetch_failed))
     SettingsNote(stringResource(R.string.models_key_hint, model.vendor.keyHintText))
 }
 
@@ -1149,24 +1160,8 @@ internal fun VolcCapabilityCheck(
 /** 测试结果：失败要看得见，别和成功一样都是灰字。 */
 @Composable
 private fun VoiceTestResult(text: String) {
-    val palette = LocalLilyPalette.current
     val failed = text.contains("失败") || text.contains("错误") || text.contains("异常")
-    if (failed) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .background(palette.errorContainer, RoundedCornerShape(Radius.sm))
-                .padding(horizontal = Space.md, vertical = Space.sm),
-        ) {
-            Text(
-                text,
-                style = MaterialTheme.typography.bodyMedium,
-                color = palette.onErrorContainer,
-            )
-        }
-    } else {
-        SettingsNote(text)
-    }
+    if (failed) LilyErrorNotice(text) else SettingsNote(text)
 }
 
 /** 体检结果卡：在触发它的按钮下面展开，不用滚到别处找。 */

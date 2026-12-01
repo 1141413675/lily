@@ -2,6 +2,7 @@ package dev.lily.agent
 
 import dev.lily.api.Action
 import dev.lily.api.Point
+import dev.lily.api.ScrollDirection
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -30,7 +31,10 @@ object OperatorReplyParser {
     private val typeSynonyms: Map<String, String> = buildMap {
         listOf("tap", "click", "press", "touch", "tap_node", "click_node").forEach { put(it, "tap") }
         listOf("long_press", "longpress", "long_click", "longclick", "hold").forEach { put(it, "long_press") }
-        listOf("swipe", "scroll", "drag", "fling").forEach { put(it, "swipe") }
+        listOf("swipe", "drag", "fling").forEach { put(it, "swipe") }
+        listOf("scroll", "scroll_view").forEach { put(it, "scroll") }
+        listOf("scroll_to", "scrollto", "scroll_until", "scroll_and_find", "bring_into_view", "reveal", "find_and_scroll")
+            .forEach { put(it, "scroll_to") }
         listOf("type", "input", "input_text", "type_text", "text", "enter_text", "set_text").forEach { put(it, "type") }
         listOf("back", "go_back", "press_back", "navigate_back").forEach { put(it, "back") }
         listOf("home", "go_home", "press_home").forEach { put(it, "home") }
@@ -115,6 +119,8 @@ object OperatorReplyParser {
                 Action.LongPress(point, nodeId, o.long("durationMs", "duration_ms", "duration") ?: 800, target, reason)
             }
             "swipe" -> swipe(o, target, reason)
+            "scroll" -> scroll(o, target, reason)
+            "scroll_to" -> scrollTo(o, target, reason)
             "type" -> {
                 val text = o.str("text", "content", "value", "input") ?: throw IllegalArgumentException("type 需要 text")
                 Action.TypeText(text, o.nodeId(), o.bool("submit", "enter") ?: false, target, reason)
@@ -159,7 +165,7 @@ object OperatorReplyParser {
         val from = o.pointAt("from", "start", "from_point")
         val to = o.pointAt("to", "end", "to_point")
         if (from != null && to != null) return Action.Swipe(from, to, duration, target, reason)
-        // {"type": "scroll", "direction": "up"}: finger direction.
+        // {"type": "swipe", "direction": "up"}: finger direction.
         val (f, t) = when (o.str("direction", "dir")?.lowercase()) {
             "up" -> Point(500, 750) to Point(500, 250)
             "down" -> Point(500, 250) to Point(500, 750)
@@ -168,6 +174,30 @@ object OperatorReplyParser {
             else -> throw IllegalArgumentException("swipe 需要 from/to 或 direction")
         }
         return Action.Swipe(f, t, duration, target, reason)
+    }
+
+    /** `direction` 是看内容的方向：down = 往下看后面的内容（手指上滑），跟 swipe 的手指方向相反。 */
+    private fun scroll(o: JsonObject, target: String?, reason: String?): Action.Scroll {
+        val direction = scrollDirection(o.str("direction", "dir")) ?: ScrollDirection.DOWN
+        val pages = (o.long("pages", "amount", "times", "screens") ?: 1L).toInt().coerceIn(1, 3)
+        return Action.Scroll(direction, o.nodeId(), pages, target, reason)
+    }
+
+    private fun scrollTo(o: JsonObject, target: String?, reason: String?): Action.ScrollTo {
+        val text = o.str("text", "label", "content", "what", "find")
+        val nodeId = o.nodeId()
+        require(text != null || nodeId != null) { "scroll_to 需要 text 或 nodeId" }
+        val direction = scrollDirection(o.str("direction", "dir")) ?: ScrollDirection.DOWN
+        val maxScrolls = (o.long("maxScrolls", "max_scrolls", "max", "tries") ?: 6L).toInt().coerceIn(1, 10)
+        return Action.ScrollTo(text, nodeId, direction, maxScrolls, target, reason)
+    }
+
+    private fun scrollDirection(raw: String?): ScrollDirection? = when (raw?.trim()?.lowercase()) {
+        "up", "上", "往上", "上面", "back", "backward", "prev", "previous" -> ScrollDirection.UP
+        "down", "下", "往下", "下面", "forward", "next" -> ScrollDirection.DOWN
+        "left", "左", "往左" -> ScrollDirection.LEFT
+        "right", "右", "往右" -> ScrollDirection.RIGHT
+        else -> null
     }
 
     // --- field helpers ---

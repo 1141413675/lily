@@ -95,7 +95,7 @@ internal fun VoiceVendorPickerSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
             LazyColumn(
-                Modifier.fillMaxWidth().heightIn(max = 460.dp).padding(top = Space.md),
+                Modifier.fillMaxWidth().heightIn(max = SizeTokens.sheetMaxHeight).padding(top = Space.md),
             ) {
                 if (both.isNotEmpty()) {
                     item(key = "head-both") {

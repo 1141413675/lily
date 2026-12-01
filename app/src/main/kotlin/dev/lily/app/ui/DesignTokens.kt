@@ -166,7 +166,7 @@ object TypeScale {
     val labelSmall = micro
 }
 
-/** 间距刻度：4/8/10/12/16，外加页面 20 与块间距 28。 */
+/** 间距刻度：4/8/10/12/16，外加页面 20、分组 24 与块间距 28。 */
 object Space {
     val xs = 4.dp
     val sm = 8.dp
@@ -174,6 +174,8 @@ object Space {
     val lg = 12.dp
     val xl = 16.dp
     val page = 20.dp
+    /** 设置/资料页分组之间的间距。 */
+    val group = 24.dp
     val block = 28.dp
     /** 多图拼接的细缝；图片统一裁切后不再按原图尺寸让步。 */
     val imageGap = 2.dp
@@ -198,16 +200,49 @@ object Radius {
 
 /** 常用尺寸：头像、气泡最大宽度、导航与输入区高度。 */
 object SizeTokens {
+    /**
+     * 头像只有四档：头部 28、列表 40、资料 72、通话舞台 112。
+     * 旧名保留为别名，页面迁移期间取值一致，不再出现 26/30/36/44/52/76 这些中间档。
+     */
     val avatarHeader = 28.dp
-    val avatarFeed = 26.dp
-    val avatarEntry = 40.dp
+    val avatarRow = 40.dp
+    val avatarProfile = 72.dp
+    val avatarStage = 112.dp
+    /** 来电头像的环底：比舞台小一档，环才露得出来。 */
+    val avatarRing = 96.dp
+
+    val avatarFeed = avatarHeader
+    val avatarSm = avatarHeader
+    val avatarMd = avatarRow
+    val avatarEntry = avatarRow
+    val avatarLg = avatarRow
+
     val navHeight = 54.dp
+    /** 顶栏高度：LilyTopBar 与二级页顶栏统一 56。 */
+    val topBar = 56.dp
+    /** 选择器里的格子最小高：音色、供应商这类带说明的选项。 */
+    val optionCard = 72.dp
+    /** 底部选择器内容的最大高：超过后内部滚动。 */
+    val sheetMaxHeight = 460.dp
     /** 所有可点元素的最小热区，视觉图标仍按 IconSize 取 18–20dp。 */
     val touchTarget = 48.dp
+    /** 列表行最小高：单行、双行（带说明）、会话列表。 */
+    val rowSingle = 52.dp
+    val rowDouble = 64.dp
+    val rowConversation = 72.dp
+    /** 表情图统一边长：单聊、群聊同尺寸。 */
+    val sticker = 104.dp
+    /** 发丝线：分隔线、描边统一 1dp，不写裸值。 */
+    val hairline = 1.dp
     /** 气泡最多占内容宽度的 80%，给对侧和留白留出呼吸。 */
     const val bubbleMaxWidth = 0.80f
+    /** 气泡内边距：文字/图片统一 14×10，语音略高 13。 */
+    val bubblePadX = 14.dp
+    val bubblePadY = 10.dp
+    val bubblePadVoiceY = 13.dp
     /** 动态图片统一 4:3 居中裁切；长图、竖图不再把一条动态撑高。 */
-    const val feedImageAspect = 4f / 3f
+    /** 单图最高按 4:5 竖图展示；更长的竖图上下留白，不裁切。 */
+    const val feedImageMaxAspect = 4f / 5f
 }
 
 /** 动效只有三档时长和一条曲线；另有按压 90ms、环境动画与环境光呼吸的节拍。 */

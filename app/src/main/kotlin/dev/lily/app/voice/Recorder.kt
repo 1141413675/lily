@@ -122,7 +122,13 @@ class Recorder(private val context: Context) {
                     } catch (e: Exception) {
                         -1
                     }
-                    if (count <= 0) continue
+                    // 设备被顶掉（来电、蓝牙切换）后 read 会一直报错；
+                    // 之前直接 continue 会在这里空转烧 CPU。
+                    if (count == AudioRecord.ERROR_DEAD_OBJECT) break
+                    if (count <= 0) {
+                        Thread.sleep(5)
+                        continue
+                    }
                     var max = 0
                     for (i in 0 until count) {
                         val value = buffer[i].toInt()

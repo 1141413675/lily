@@ -11,50 +11,52 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForwardIos
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Star
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.lily.app.AppGraph
 import dev.lily.app.R
-import dev.lily.app.persona.PersonaSettings
+import dev.lily.app.chat.Unread
 import dev.lily.app.portrait.PortraitStore
 import dev.lily.app.session.AgentSession
 import dev.lily.app.session.ChatItem
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
@@ -72,21 +74,61 @@ internal data class ConversationListEntry(
     val starred: Boolean = false,
 )
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun ConversationListScreen(
     graph: AppGraph,
     conversations: List<ConversationListEntry>,
-    onCreateAgent: (String) -> Boolean,
+    onStartCreate: () -> Unit,
     onOpenConversation: (String) -> Unit,
 ) {
     val palette = LocalLilyPalette.current
-    var createDialog by rememberSaveable { mutableStateOf(false) }
-    var agentNameDraft by rememberSaveable { mutableStateOf("") }
+    val readAt by Unread.readAt.collectAsStateWithLifecycle()
     // 群聊入口：先进群列表，再进群本身；这块的返回只回对话列表。
     var groupHub by rememberSaveable { mutableStateOf(false) }
+    var searching by rememberSaveable { mutableStateOf(false) }
     val groups by graph.groupChats.groups.collectAsStateWithLifecycle()
+    // 群聊也进未读：汇总所有群。群消息和已读标记都是 Flow，成员一说话角标就跟着变。
+    val groupUnread by produceState(0, groups) {
+        val rooms = groups.mapNotNull { graph.groupRoom(it.id) }
+        if (rooms.isEmpty()) {
+            value = 0
+            return@produceState
+        }
+        combine(Unread.readAt, combine(rooms.map { it.items }) { it }) { readAt, lists ->
+            rooms.indices.sumOf { index ->
+                Unread.count(lists[index], readAt[Unread.groupKey(groups[index].id)] ?: 0L)
+            }
+        }.collect { value = it }
+    }
+    val refreshState = rememberPullToRefreshState()
+    val refreshScope = rememberCoroutineScope()
+    var refreshing by remember { mutableStateOf(false) }
+    // 会话都是本机数据，没有远端可拉。下拉做的是真实的事：重读磁盘上的已读标记，
+    // 让红点与落盘状态对齐；320ms 只是让手势有落点，避免指示器一闪而过。
+    val refresh: () -> Unit = {
+        if (!refreshing) {
+            refreshing = true
+            refreshScope.launch {
+                Unread.reload()
+                delay(320)
+                refreshing = false
+            }
+        }
+    }
     if (groupHub) {
         GroupHub(graph, onBack = { groupHub = false })
+        return
+    }
+    if (searching) {
+        ChatSearchScreen(
+            entries = conversations,
+            onBack = { searching = false },
+            onOpen = { id ->
+                searching = false
+                onOpenConversation(id)
+            },
+        )
         return
     }
     Column(Modifier.fillMaxSize().background(palette.surface)) {
@@ -100,35 +142,52 @@ internal fun ConversationListScreen(
                 color = palette.ink,
                 modifier = Modifier.weight(1f).semantics { heading() },
             )
-            IconButton(onClick = {
-                agentNameDraft = ""
-                createDialog = true
-            }) {
-                Icon(Icons.Outlined.Add, contentDescription = "添加好友", tint = palette.ink, modifier = Modifier.size(IconSize.xl))
-            }
-        }
-        LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
-            item {
-                GroupEntryRow(
-                    count = groups.size,
-                    memberIds = groups.firstOrNull()?.memberIds.orEmpty(),
-                    onClick = { groupHub = true },
+            IconButton(onClick = { searching = true }) {
+                Icon(
+                    Icons.Outlined.Search,
+                    contentDescription = "搜索聊天记录",
+                    tint = palette.ink,
+                    modifier = Modifier.size(IconSize.xl),
                 )
             }
-            items(conversations, key = { it.id }) { entry ->
-                ConversationRow(graph, entry) { onOpenConversation(entry.id) }
+            IconButton(onClick = onStartCreate) {
+                Icon(Icons.Outlined.Add, contentDescription = "添加角色", tint = palette.ink, modifier = Modifier.size(IconSize.xl))
             }
         }
-    }
-    if (createDialog) {
-        CreateAgentDialog(
-            name = agentNameDraft,
-            onNameChange = { agentNameDraft = it },
-            onDismiss = { createDialog = false },
-            onCreate = { name ->
-                createDialog && onCreateAgent(name).also { created -> if (created) createDialog = false }
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = refresh,
+            state = refreshState,
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            indicator = {
+                // 单色主色指示器：不用 M3 默认的胶囊底，避免在纯白/纯黑底上多出一块灰。
+                PullToRefreshDefaults.Indicator(
+                    state = refreshState,
+                    isRefreshing = refreshing,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                    containerColor = palette.surface,
+                    color = palette.accent,
+                )
             },
-        )
+        ) {
+            LazyColumn(Modifier.fillMaxSize()) {
+                item {
+                    GroupEntryRow(
+                        count = groups.size,
+                        memberIds = groups.firstOrNull()?.memberIds.orEmpty(),
+                        unread = groupUnread,
+                        onClick = { groupHub = true },
+                    )
+                }
+                items(conversations, key = { it.id }) { entry ->
+                    ConversationRow(
+                        graph = graph,
+                        entry = entry,
+                        lastReadId = readAt[entry.id] ?: 0L,
+                    ) { onOpenConversation(entry.id) }
+                }
+            }
+        }
     }
 }
 
@@ -136,12 +195,15 @@ internal fun ConversationListScreen(
 private fun ConversationRow(
     graph: AppGraph,
     entry: ConversationListEntry,
+    lastReadId: Long,
     onOpen: () -> Unit,
 ) {
     val palette = LocalLilyPalette.current
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
     val items by entry.session.items.collectAsStateWithLifecycle()
+    val unread = Unread.count(items, lastReadId)
     val preview = remember(items, context) {
         items.asReversed().firstNotNullOfOrNull { item ->
             when (item) {
@@ -152,7 +214,7 @@ private fun ConversationRow(
                 }
                 is ChatItem.Assistant -> item.text.takeIf { it.isNotBlank() }
                 is ChatItem.UserImage, is ChatItem.AssistantImage -> context.getString(R.string.chat_list_image_preview)
-                is ChatItem.UserSticker -> context.getString(R.string.chat_list_sticker_preview)
+                is ChatItem.UserSticker, is ChatItem.AssistantSticker -> context.getString(R.string.chat_list_sticker_preview)
                 is ChatItem.UserVoice, is ChatItem.AssistantVoice -> context.getString(R.string.chat_list_voice_preview)
                 is ChatItem.UserFeedShare -> context.getString(R.string.chat_list_shared_post_preview)
                 is ChatItem.CallRecord, is ChatItem.Progress, is ChatItem.Error, is ChatItem.Question -> null
@@ -162,14 +224,14 @@ private fun ConversationRow(
 
     Column {
         Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 76.dp)
+            modifier = Modifier.fillMaxWidth().heightIn(min = SizeTokens.rowConversation)
                 .semantics { role = Role.Button }
                 .pressClickable(pressedScale = 0.98f, onClick = onOpen, onLongClick = { menu = true })
                 .padding(horizontal = Space.page, vertical = Space.lg),
             horizontalArrangement = Arrangement.spacedBy(Space.lg),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            PortraitAvatar(graph, size = 52.dp, store = entry.portrait)
+            PortraitAvatar(graph, size = SizeTokens.avatarRow, store = entry.portrait)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                 Text(
                     text = entry.name,
@@ -185,6 +247,12 @@ private fun ConversationRow(
                     color = palette.ink2,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (unread > 0) {
+                Box(
+                    Modifier.size(8.dp).clip(CircleShape).background(palette.danger)
+                        .semantics { contentDescription = "$unread 条未读" },
                 )
             }
             if (entry.starred) {
@@ -203,7 +271,7 @@ private fun ConversationRow(
             )
         }
         HorizontalDivider(
-            modifier = Modifier.padding(start = Space.page + 52.dp + Space.lg, end = Space.page),
+            modifier = Modifier.padding(start = Space.page + SizeTokens.avatarRow + Space.lg, end = Space.page),
             color = palette.line,
         )
         if (menu) {
@@ -216,9 +284,18 @@ private fun ConversationRow(
                 },
                 onDelete = {
                     menu = false
-                    graph.agentDirectory.trash(entry.id)
+                    confirmDelete = true
                 },
                 onDismiss = { menu = false },
+            )
+        }
+        if (confirmDelete) {
+            ConfirmDangerDialog(
+                title = "删除「${entry.name}」？",
+                text = "会先放进「最近删除」，15 天内还能恢复。",
+                confirmLabel = "删除",
+                onConfirm = { graph.agentDirectory.trash(entry.id) },
+                onDismiss = { confirmDelete = false },
             )
         }
     }
@@ -245,56 +322,9 @@ private fun ConversationRowMenu(
     }
 }
 
-@Composable
-private fun CreateAgentDialog(
-    name: String,
-    onNameChange: (String) -> Unit,
-    onDismiss: () -> Unit,
-    onCreate: (String) -> Boolean,
-) {
-    var saveFailed by remember { mutableStateOf(false) }
-    val focusRequester = remember { FocusRequester() }
-    val trimmed = name.trim()
-    val tooLong = trimmed.length > PersonaSettings.MAX_NAME
-    val canCreate = trimmed.isNotEmpty() && !tooLong
-    val error = when {
-        tooLong -> "名称最多 ${PersonaSettings.MAX_NAME} 个字符"
-        saveFailed -> "创建失败，请重试"
-        else -> null
-    }
-    val submit = { if (canCreate) saveFailed = !onCreate(trimmed) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("添加好友") },
-        text = {
-            LilyTextField(
-                value = name,
-                onValueChange = {
-                    onNameChange(it.replace('\n', ' ').replace('\r', ' '))
-                    saveFailed = false
-                },
-                label = { Text("角色名称") },
-                singleLine = true,
-                isError = error != null,
-                supportingText = if (error != null) ({ Text(error) }) else null,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { submit() }),
-                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
-            )
-            LaunchedEffect(Unit) { focusRequester.requestFocus() }
-        },
-        confirmButton = {
-            TextButton(onClick = submit, enabled = canCreate) { Text("创建") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        },
-    )
-}
-
 /** 对话列表顶部的「群聊」入口，跟单聊排在一起，位置和微信一致。 */
 @Composable
-private fun GroupEntryRow(count: Int, memberIds: List<String>, onClick: () -> Unit) {
+private fun GroupEntryRow(count: Int, memberIds: List<String>, unread: Int, onClick: () -> Unit) {
     val palette = LocalLilyPalette.current
     Row(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
@@ -302,7 +332,7 @@ private fun GroupEntryRow(count: Int, memberIds: List<String>, onClick: () -> Un
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.size(44.dp).clip(CircleShape).background(palette.surface2),
+            Modifier.size(SizeTokens.avatarRow).clip(CircleShape).background(palette.surface2),
             contentAlignment = Alignment.Center,
         ) {
             Text("群", color = palette.ink2, fontSize = TypeScale.body.size, lineHeight = TypeScale.body.line)
@@ -317,6 +347,33 @@ private fun GroupEntryRow(count: Int, memberIds: List<String>, onClick: () -> Un
                 lineHeight = TypeScale.bodySmall.line,
             )
         }
+        if (unread > 0) {
+            UnreadBadge(unread)
+            Spacer(Modifier.width(Space.sm))
+        }
         Text("›", color = palette.ink2, fontSize = 18.sp)
+    }
+}
+
+/**
+ * 群聊未读数：红底小白字，跟私聊的红点同一个颜色。
+ * 群里一条消息可能好几个人接话，只给一个点看不出积了几条。
+ */
+@Composable
+internal fun UnreadBadge(count: Int) {
+    if (count <= 0) return
+    val palette = LocalLilyPalette.current
+    Box(
+        Modifier.size(if (count > 9) 22.dp else 18.dp).clip(CircleShape).background(palette.danger)
+            .semantics { contentDescription = "$count 条未读" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = if (count > 99) "99+" else count.toString(),
+            color = Color.White,
+            fontSize = 11.sp,
+            lineHeight = 13.sp,
+            fontWeight = FontWeight.Bold,
+        )
     }
 }

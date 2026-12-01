@@ -178,9 +178,10 @@ class VoiceMessages(
     }
 
     /**
-     * Adds the bubble immediately (so ordering is kept), then synthesizes sentence by sentence and
-     * plays each sentence as soon as it is ready. The combined mp3 is written to the bubble at the
-     * end so replaying later does not hit the network again.
+     * Adds the bubble immediately (so ordering is kept), then synthesizes and plays:
+     * - DeepSeek：一条 WebSocket 流，收到 PCM 就播，不按句切；
+     * - 其余家：逐句合成、逐句播。
+     * The combined audio is written to the bubble at the end so replaying later does not hit the network.
      */
     private fun voiceReply(text: String, id: Long, song: SongReply? = null): ChatItem {
         fun fallback() = ChatItem.Assistant(id, song?.let {
@@ -201,21 +202,68 @@ class VoiceMessages(
                 ?: TtsScript.performance(text)
             val buffer = java.io.ByteArrayOutputStream()
             val stopped = object : Exception() {}
-            try {
-                engine.stream(tts, text, instruction, current.ttsFallback) { _, bytes ->
-                    buffer.write(bytes)
-                    // 用户点了停止或离开聊天：不再为没人听的部分发请求，已合成的留作气泡。
-                    if (!player.playClipAwait(id, clipDir, bytes)) throw stopped
+            // DeepSeek 走流式 PCM；其余家仍是一句一个完整音频。
+            var pcmPath = false
+            if (tts.vendor == dev.lily.app.settings.VoiceVendor.DEEPSEEK) {
+                pcmPath = true
+                var any = false
+                try {
+                    if (!player.startPcm(id)) throw IllegalStateException("播放器打不开")
+                    engine.streamPcm(tts, text) { chunk ->
+                        buffer.write(chunk)
+                        any = true
+                        // 用户点了停止或离开聊天：不再为没人听的部分收音频，已合成的留作气泡。
+                        if (!player.writePcm(chunk)) throw stopped
+                    }
+                    player.stopPcm()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    player.stopPcm()
+                    if (e !== stopped || buffer.size() == 0) {
+                        val alt = current.ttsFallback
+                        // 已经出过声就保留已合成的部分；一点没出声才退回豆包或文字。
+                        if (!any) {
+                            if (alt == null) {
+                                session.replace(id, fallback())
+                                return@launch
+                            }
+                            buffer.reset()
+                            pcmPath = false
+                            try {
+                                engine.stream(alt, text, instruction, null) { _, bytes ->
+                                    buffer.write(bytes)
+                                    if (!player.playClipAwait(id, clipDir, bytes)) throw stopped
+                                }
+                            } catch (e2: CancellationException) {
+                                throw e2
+                            } catch (e2: Exception) {
+                                if (e2 !== stopped || buffer.size() == 0) {
+                                    session.replace(id, fallback())
+                                    return@launch
+                                }
+                            }
+                        }
+                    }
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (e !== stopped || buffer.size() == 0) {
-                    session.replace(id, fallback())
-                    return@launch
+            } else {
+                try {
+                    engine.stream(tts, text, instruction, current.ttsFallback) { _, bytes ->
+                        buffer.write(bytes)
+                        // 用户点了停止或离开聊天：不再为没人听的部分发请求，已合成的留作气泡。
+                        if (!player.playClipAwait(id, clipDir, bytes)) throw stopped
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (e !== stopped || buffer.size() == 0) {
+                        session.replace(id, fallback())
+                        return@launch
+                    }
                 }
             }
-            val file = audio.saveReply(id, buffer.toByteArray()) ?: run {
+            val raw = if (pcmPath) PcmStreamPlayer.wav(buffer.toByteArray()) else buffer.toByteArray()
+            val file = audio.saveReply(id, raw) ?: run {
                 session.replace(id, fallback())
                 return@launch
             }

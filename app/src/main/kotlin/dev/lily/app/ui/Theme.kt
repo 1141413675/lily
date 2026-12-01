@@ -20,12 +20,10 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -41,7 +39,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -55,7 +52,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import dev.lily.app.R
 
 /** 当前生效的语义色；字号与颜色都以 DesignTokens 为唯一来源。 */
 val LocalLilyPalette = staticCompositionLocalOf { DesignTokens.light }
@@ -82,6 +78,11 @@ fun popTween(): TweenSpec<Float> =
 @Composable
 fun pressTween(): TweenSpec<Float> =
     if (LocalMotionEnabled.current) tween(Motion.press, easing = Motion.easing) else tween(0)
+
+/** 列表项让位：跟进入同一条时长与曲线，但目标是位移。 */
+@Composable
+fun placementTween(): TweenSpec<IntOffset> =
+    if (LocalMotionEnabled.current) Motion.enter() else tween(0, easing = Motion.easing)
 
 /** 高度类变化（撤回、展开引用条）用 240ms，避免内容跳变。 */
 @Composable
@@ -147,8 +148,7 @@ fun rememberReduceMotion(): Boolean {
 }
 
 /**
- * 亮色是紫雾白：`#F7F4FA` 底 + 近白卡 + 加深柔淡紫主色 `#6E4D8F`，圆角 20/14/10。
- * 暗色是紫夜：冷紫黑底 + 浅丁香主色 `#C7A6E3`，文字浅紫白。
+ * 亮色是中性白场：`#FFFFFF` 底 + 一档灰分层，紫只做点缀；暗色是纯黑场 + 浅丁香主色。
  * 颜色与字号全部取自 DesignTokens（唯一来源），这里只做 Material 映射，不改业务逻辑。
  */
 @Composable
@@ -219,7 +219,7 @@ internal fun lilyTypography(): Typography = Typography(
 /** 数字与计时用等宽，避免通话秒数跳动。 */
 val MonoDigits = FontFamily.Monospace
 
-/** 文字型操作补到 44dp 最小热区：只扩大可点范围，不改视觉高度。 */
+/** 文字型操作补到 48dp 最小热区：只扩大可点范围，不改视觉高度。 */
 fun Modifier.tapTarget(): Modifier = heightIn(min = SizeTokens.touchTarget)
 
 /**
@@ -328,7 +328,7 @@ fun InlineError(text: String, modifier: Modifier = Modifier) {
         text,
         modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite },
         color = MaterialTheme.colorScheme.error,
-        style = MaterialTheme.typography.bodySmall,
+        style = CaptionTextStyle,
     )
 }
 
@@ -343,22 +343,20 @@ fun ConfirmDangerDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
     confirmLabel: String = "删除",
+    /** 失败时要留在弹窗里说明原因，由调用方自己关。 */
+    dismissOnConfirm: Boolean = true,
+    confirmEnabled: Boolean = true,
+    error: String? = null,
 ) {
-    val palette = LocalLilyPalette.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title, style = MaterialTheme.typography.titleMedium) },
-        text = { Text(text, style = MaterialTheme.typography.bodyMedium, color = palette.ink2) },
-        confirmButton = {
-            TextButton(onClick = {
-                onConfirm()
-                onDismiss()
-            }) { Text(confirmLabel, color = palette.danger) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel), color = palette.ink2)
-            }
-        },
+    LilyConfirmDialog(
+        title = title,
+        text = text,
+        confirmLabel = confirmLabel,
+        danger = true,
+        dismissOnConfirm = dismissOnConfirm,
+        confirmEnabled = confirmEnabled,
+        error = error,
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
     )
 }

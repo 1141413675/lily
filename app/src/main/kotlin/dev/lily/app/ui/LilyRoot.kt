@@ -1,6 +1,7 @@
 package dev.lily.app.ui
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
 import android.widget.Toast
 import androidx.annotation.StringRes
@@ -24,6 +25,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -61,8 +64,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.lily.app.AppGraph
 import dev.lily.app.R
+import dev.lily.app.chat.Unread
 import dev.lily.app.persona.AgentDirectory
-import dev.lily.app.persona.PersonaSettings
 
 /** 内部路由。底栏只展示动态 / 聊天 / 我的，聊天固定在正中。 */
 enum class Tab(@StringRes val label: Int, val icon: ImageVector) {
@@ -80,6 +83,8 @@ fun LilyRoot(graph: AppGraph) {
     var conversationId by rememberSaveable { mutableStateOf<String?>(null) }
     /** 聊天页右上「···」进入的聊天信息页；只对当前打开的对话有效。 */
     var chatInfoOpen by rememberSaveable { mutableStateOf(false) }
+    /** 新角色：创建页是否打开。 */
+    var creatingAgent by rememberSaveable { mutableStateOf(false) }
     /** 角色主页：为哪个角色打开。 */
     var roleHomeFor by rememberSaveable { mutableStateOf<String?>(null) }
     /** 角色专属聊天背景页：为哪个角色打开。 */
@@ -101,17 +106,39 @@ fun LilyRoot(graph: AppGraph) {
     var viewing by remember { mutableStateOf<Pair<AppGraph.Conversation, ViewingImage>?>(null) }
     val conversation = conversationId?.let(graph::conversation)
     val editor = editorId?.let(graph::conversation)
+    // 打开着的对话不算未读：进来先清一次，期间她再说的话也随到随标。
+    LaunchedEffect(conversationId) {
+        val id = conversationId ?: return@LaunchedEffect
+        graph.conversation(id)?.session?.items?.collect { Unread.markRead(id, it) }
+    }
     val context = LocalContext.current
     val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     // 切页时保留各屏的滚动位置与输入草稿。
     val stateHolder = rememberSaveableStateHolder()
-    // 页面转场统一节奏：淡入 + 轻微上移，和二级页、底栏共用同一组 token。
+    // 页面转场统一节奏：淡入 + 轻微横移；进入从右侧 12dp 进来，返回从左侧 12dp 退回去。
     val pageIn = remember { Animatable(0f) }
     val density = LocalDensity.current
-    val pageSpec = enterTween()
-    LaunchedEffect(tab, conversationId, editorId) {
+    val enterSpec = enterTween()
+    val exitSpec = exitTween()
+    var pageDirection by remember { mutableStateOf(1) }
+    var pageDepth by remember { mutableStateOf(0) }
+    LaunchedEffect(tab, conversationId, editorId, editorPage, roleHomeFor, agentBackgroundFor, styleSamplesFor) {
+        val depth = when {
+            editor != null -> when (editorPage) {
+                AgentEditorPage.PERSONA, AgentEditorPage.COMPANIONSHIP -> 1
+                AgentEditorPage.VOICE_CLONE, AgentEditorPage.RELATION,
+                AgentEditorPage.MEMORY, AgentEditorPage.CALL_RECORDS,
+                -> 2
+                AgentEditorPage.DREAM -> 3
+            }
+            conversation != null -> if (roleHomeFor != null || agentBackgroundFor != null || styleSamplesFor != null) 2 else 1
+            else -> 0
+        }
+        val next = if (depth >= pageDepth) 1 else -1
+        pageDirection = next
+        pageDepth = depth
         pageIn.snapTo(0f)
-        pageIn.animateTo(1f, pageSpec)
+        pageIn.animateTo(1f, if (next > 0) enterSpec else exitSpec)
     }
 
     // 每次启动清一次「最近删除」里过了保留期的她；调用是幂等的，没有到期的就什么都不做。
@@ -202,6 +229,31 @@ fun LilyRoot(graph: AppGraph) {
         )
         return
     }
+    if (creatingAgent) {
+        val appName = stringResource(R.string.app_name)
+        val shared by graph.settings.settings.collectAsStateWithLifecycle()
+        val directory by graph.agentDirectory.agents.collectAsStateWithLifecycle()
+        val existingNames = buildList {
+            add(shared.persona.nameOr(appName))
+            directory.filter { it.deletedAt == null }.forEach { add(it.persona.nameOr(appName)) }
+        }
+        CreateAgentScreen(
+            graph = graph,
+            existingNames = existingNames,
+            onBack = { creatingAgent = false },
+            onCreate = { persona, avatar ->
+                val created = graph.agentDirectory.create(persona)
+                if (created != null) {
+                    if (avatar != null) graph.conversation(created.id)?.portrait?.saveAvatar(avatar)
+                    creatingAgent = false
+                    // 建完直接进聊天，不再落到设置长页。
+                    openConversation(created.id)
+                }
+                created != null
+            },
+        )
+        return
+    }
     Box(Modifier.fillMaxSize()) {
         Scaffold(
             bottomBar = {
@@ -218,11 +270,11 @@ fun LilyRoot(graph: AppGraph) {
             },
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
-                val lift = with(density) { (1f - pageIn.value) * 14.dp.toPx() }
+                val shift = with(density) { pageDirection * (1f - pageIn.value) * 12.dp.toPx() }
                 Box(
                     Modifier.fillMaxSize().graphicsLayer {
                         alpha = pageIn.value
-                        translationY = lift
+                        translationX = shift
                     },
                 ) {
                     val screenKey = when {
@@ -317,10 +369,9 @@ fun LilyRoot(graph: AppGraph) {
                                         graph,
                                         conversation = conversation,
                                         onBack = { chatInfoOpen = false },
-                                        onOpenPersona = {
-                                            chatInfoOpen = false
-                                            roleHomeFor = conversation.id
-                                        },
+                                        // 只看和只改分开：主页留在聊天信息这一层之上，返回回到聊天信息。
+                                        onOpenHome = { roleHomeFor = conversation.id },
+                                        onOpenRoleSettings = { openEditor(conversation.id) },
                                         onOpenCompanionship = {
                                             chatInfoOpen = false
                                             openEditor(conversation.id, AgentEditorPage.COMPANIONSHIP)
@@ -346,6 +397,7 @@ fun LilyRoot(graph: AppGraph) {
                                     onOpenSettings = { openContent(Tab.ME) },
                                     onOpenAgentSettings = { openEditor(conversation.id) },
                                     onOpenCompanionship = { openEditor(conversation.id, AgentEditorPage.COMPANIONSHIP) },
+                                    onOpenHome = { roleHomeFor = conversation.id },
                                     onCall = { openVoiceCall(conversation.id) },
                                     onOpenChatInfo = { chatInfoOpen = true },
                                     onViewImage = { image -> viewing = image?.let { conversation to it } },
@@ -379,14 +431,7 @@ fun LilyRoot(graph: AppGraph) {
                                 ConversationListScreen(
                                     graph,
                                     conversations = roster,
-                                    onCreateAgent = { name ->
-                                        val created = graph.agentDirectory.create(PersonaSettings(nickname = name))
-                                        if (created != null) {
-                                            openConversation(created.id)
-                                            openEditor(created.id)
-                                        }
-                                        created != null
-                                    },
+                                    onStartCreate = { creatingAgent = true },
                                     onOpenConversation = ::openConversation,
                                 )
                             }
@@ -417,6 +462,16 @@ fun LilyRoot(graph: AppGraph) {
                     }
                 }
             }
+        }
+        // 通话收起后在别的页面逛：右上角一个小气泡，点一下回通话页。
+        val activeCall by graph.activeCall.collectAsStateWithLifecycle()
+        activeCall?.let { calling ->
+            MinimizedCallBubble(
+                graph = graph,
+                conversation = calling,
+                onReturn = { openVoiceCall(calling.id) },
+                modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing),
+            )
         }
         viewing?.let { (owner, img) ->
             ImageViewer(

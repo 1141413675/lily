@@ -69,6 +69,8 @@ class WdaDevice(
             ActionResult(true, "已滑动")
         }
         is Action.TypeText -> typeText(action)
+        is Action.Scroll -> scroll(action)
+        is Action.ScrollTo -> scrollTo(action)
         is Action.Back -> back()
         is Action.Home -> {
             client.home()
@@ -89,8 +91,52 @@ class WdaDevice(
         is Action.AskUser, is Action.Finish -> LOOP_ONLY
     }
 
-    private suspend fun press(nodeId: Int?, point: Point?, duration: Long): ActionResult {
-        val position = if (nodeId != null) {
+    /** 一次滚一屏；iOS 没有稳定的滚动无障碍动作，用坐标手势。 */
+    private suspend fun scroll(action: Action.Scroll): ActionResult {
+        ensureSize()
+        repeat(action.pages.coerceIn(1, 3)) { scrollOnce(action.direction) }
+        return ActionResult(true, "已滑动")
+    }
+
+    /** 按文字一屏一屏找，找到目标再交给下一步点击。 */
+    private suspend fun scrollTo(action: Action.ScrollTo): ActionResult {
+        val label = action.text?.trim()?.takeIf { it.isNotEmpty() }
+            ?: action.nodeId?.let { id -> latest.entries.getOrNull(id)?.ui?.let { it.text ?: it.description } }
+            ?: action.target?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return ActionResult(false, "scroll_to 需要 text 或 nodeId")
+        ensureSize()
+        repeat(action.maxScrolls.coerceIn(1, 10)) {
+            if (findLabel(label)) return ActionResult(true, "已滑到「$label」")
+            scrollOnce(action.direction)
+            delay(350)
+            refreshSnapshot()
+        }
+        return ActionResult(false, if (findLabel(label)) "已滑到「$label」" else "没滑到「$label」")
+    }
+
+    private fun findLabel(label: String): Boolean = latest.entries.any { entry ->
+        val text = entry.ui.text ?: entry.ui.description
+        val b = entry.ui.bounds
+        text?.contains(label) == true &&
+            (b.left + b.right) / 2 in 0..1000 &&
+            (b.top + b.bottom) / 2 in 0..1000
+    }
+
+    private suspend fun scrollOnce(direction: ScrollDirection) {
+        val (from, to) = when (direction) {
+            ScrollDirection.DOWN -> (width / 2 to (height * 0.75).roundToInt()) to (width / 2 to (height * 0.25).roundToInt())
+            ScrollDirection.UP -> (width / 2 to (height * 0.25).roundToInt()) to (width / 2 to (height * 0.75).roundToInt())
+            ScrollDirection.LEFT -> ((width * 0.2).roundToInt() to height / 2) to ((width * 0.8).roundToInt() to height / 2)
+            ScrollDirection.RIGHT -> ((width * 0.8).roundToInt() to height / 2) to ((width * 0.2).roundToInt() to height / 2)
+        }
+        gesture(from, to, 300)
+    }
+
+    private suspend fun refreshSnapshot() {
+        latest = withContext(Dispatchers.Default) { WdaSource.parseDetails(client.source(), width, height) }
+    }
+
+    private suspend fun press(nodeId: Int?, point: Point?, duration: Long): ActionResult {        val position = if (nodeId != null) {
             val entry = latest.entries.getOrNull(nodeId) ?: return unknownNode(nodeId)
             center(entry.ui.bounds)
         } else {

@@ -23,6 +23,8 @@ import dev.lily.api.AppInfo
 import dev.lily.api.Device
 import dev.lily.api.Point
 import dev.lily.api.ScreenState
+import dev.lily.api.ScrollDirection
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -57,17 +59,27 @@ class AccessibilityDevice(
     private val compactor = NodeCompactor(maxNodes = maxNodes)
     private val mutex = Mutex()
 
+    /**
+     * 用户按下悬浮窗的「暂停」后，下一次观察和下一步动作都在这里停住；
+     * 停止信号一到就放行并抛出取消，让任务立刻收尾，不再多截一张图、多问一次模型。
+     */
+    val pauseGate = PauseGate()
+
     /** id -> node of the latest observation, for actions that name a nodeId. Guarded by [mutex]. */
     private var latestNodes: List<CompactNode<AccessibilityNodeInfo>> = emptyList()
     private var lastScreenshotAt = 0L
 
     // ---------------------------------------------------------------- observe
 
-    override suspend fun observe(): ScreenState = mutex.withLock {
-        val service = serviceProvider() ?: throw ServiceNotConnectedException()
-        // Keep screenshots and node enumeration on the same unobstructed screen. Restoring the
-        // pill between them can put its Stop button into the model's node list.
-        overlay?.hiddenWhile { observeUnobstructed(service) } ?: observeUnobstructed(service)
+    override suspend fun observe(): ScreenState {
+        pauseGate.awaitPass()
+        if (pauseGate.stopped()) throw CancellationException(STOPPED)
+        return mutex.withLock {
+            val service = serviceProvider() ?: throw ServiceNotConnectedException()
+            // Keep screenshots and node enumeration on the same unobstructed screen. Restoring the
+            // pill between them can put its Stop button into the model's node list.
+            overlay?.hiddenWhile { observeUnobstructed(service) } ?: observeUnobstructed(service)
+        }
     }
 
     private suspend fun observeUnobstructed(service: LilyAccessibilityService): ScreenState {
@@ -216,6 +228,8 @@ class AccessibilityDevice(
     override suspend fun perform(action: Action): ActionResult {
         if (action is Action.AskUser || action is Action.Finish) return ActionResult(false, "not a device action")
         val service = serviceProvider() ?: return ActionResult(false, NOT_CONNECTED)
+        pauseGate.awaitPass()
+        if (pauseGate.stopped()) throw CancellationException(STOPPED)
         val result = try {
             mutex.withLock { execute(service, action) }
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -239,6 +253,8 @@ class AccessibilityDevice(
             gestureResult(service, path, action.durationMs.coerceIn(50, 5000), "swipe")
         }
         is Action.TypeText -> typeText(service, action)
+        is Action.Scroll -> scroll(service, action)
+        is Action.ScrollTo -> scrollTo(service, action)
         is Action.Back -> global(service, AccessibilityService.GLOBAL_ACTION_BACK, "back")
         is Action.Home -> global(service, AccessibilityService.GLOBAL_ACTION_HOME, "home")
         is Action.LaunchApp -> launch(service, action.packageName)
@@ -275,6 +291,202 @@ class AccessibilityDevice(
         val path = Path().apply { moveTo(x, y) }
         return gestureResult(service, path, durationMs, "press $what")
     }
+
+    // ---------------------------------------------------------------- scrolling
+
+    private suspend fun scroll(service: LilyAccessibilityService, action: Action.Scroll): ActionResult {
+        val pages = action.pages.coerceIn(1, MAX_SCROLL_PAGES)
+        var moved = 0
+        for (i in 0 until pages) {
+            if (!scrollOnce(service, action.nodeId, action.direction)) break
+            moved++
+            delay(SCROLL_SETTLE_MS)
+        }
+        return if (moved > 0) {
+            ActionResult(true, "scroll ${action.direction.name.lowercase()} x$moved")
+        } else {
+            ActionResult(false, "没有可以继续滚动的内容")
+        }
+    }
+
+    /** 滑到某个节点：按文字一屏一屏找，找到并且已经露在屏幕上才算完成。 */
+    private suspend fun scrollTo(service: LilyAccessibilityService, action: Action.ScrollTo): ActionResult {
+        val label = action.text?.trim()?.takeIf { it.isNotEmpty() }
+            ?: action.nodeId?.let { id -> latestNodes.getOrNull(id)?.let { it.ui.text ?: it.ui.description } }
+            ?: action.target?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return ActionResult(false, "scroll_to 需要 text 或 nodeId")
+        val max = action.maxScrolls.coerceIn(1, MAX_SCROLL_TO)
+        var moved = 0
+        repeat(max) {
+            foundOnScreen(service, label)?.let { (found, onScreen) ->
+                AccessibilityNodeTree.recycleCompat(found)
+                if (onScreen) return ActionResult(true, "found \"$label\"")
+            }
+            if (!scrollOnce(service, null, action.direction)) return@repeat
+            moved++
+            delay(SCROLL_SETTLE_MS)
+        }
+        // 最后一屏滚完也要看一眼。
+        foundOnScreen(service, label)?.let { (found, onScreen) ->
+            AccessibilityNodeTree.recycleCompat(found)
+            if (onScreen) return ActionResult(true, "found \"$label\"")
+        }
+        return ActionResult(false, if (moved > 0) "滑了几屏也没找到「$label」" else "没有滑到「$label」")
+    }
+
+    /** 一次翻页：先让可滚动节点自己滚（比坐标手势稳），不行再退回手势。 */
+    private suspend fun scrollOnce(service: LilyAccessibilityService, nodeId: Int?, direction: ScrollDirection): Boolean {
+        var viewport: PxRect? = null
+        val entry = nodeId?.let { latestNodes.getOrNull(it) }
+        if (nodeId == null || entry != null) {
+            var scrollable: AccessibilityNodeInfo? = null
+            var owns = false
+            if (entry == null) {
+                scrollable = largestScrollable(direction)
+                // latestNodes 里的节点归设备管，这里不回收。
+                owns = false
+            } else {
+                viewport = entry.boundsPx
+                runCatching { entry.source.refresh() }
+                if (runCatching { entry.source.isScrollable }.getOrDefault(false)) {
+                    scrollable = entry.source
+                } else {
+                    scrollable = scrollableAncestor(entry.source)
+                    owns = scrollable != null
+                }
+            }
+            if (scrollable != null && !owns) {
+                // latestNodes 里的节点不归这里回收，直接用。
+                val target = scrollable
+                runCatching { target.refresh() }
+                val actionId = scrollAction(direction)
+                if (actionId != null && runCatching { target.performAction(actionId) }.getOrDefault(false)) return true
+                viewport = runCatching { AccessibilityNodeTree.facts(target).boundsPx }.getOrNull() ?: viewport
+            } else if (scrollable != null) {
+                val target = scrollable
+                runCatching { target.refresh() }
+                viewport = runCatching { AccessibilityNodeTree.facts(target).boundsPx }.getOrNull() ?: viewport
+                val actionId = scrollAction(direction)
+                val ok = actionId != null && runCatching { target.performAction(actionId) }.getOrDefault(false)
+                AccessibilityNodeTree.recycleCompat(target)
+                if (ok) return true
+            }
+        }
+        return gestureScroll(service, viewport ?: displayRect(service), direction)
+    }
+
+    private fun scrollAction(direction: ScrollDirection): Int? = when (direction) {
+        ScrollDirection.DOWN -> AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+        ScrollDirection.UP -> AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        // 横滑用坐标手势，避开不同 SDK 上 ACTION_SCROLL_LEFT/RIGHT 的语义差异。
+        ScrollDirection.LEFT, ScrollDirection.RIGHT -> null
+    }
+
+    /** 屏幕上最大的可滚动区域；上下滑时优先竖长的那块，左右滑时优先横长的那块。 */
+    private fun largestScrollable(direction: ScrollDirection): AccessibilityNodeInfo? {
+        val vertical = direction == ScrollDirection.UP || direction == ScrollDirection.DOWN
+        val candidates = latestNodes.filter { it.ui.scrollable }
+        val shaped = candidates.filter {
+            val r = it.boundsPx
+            if (vertical) r.height >= r.width else r.width > r.height
+        }.ifEmpty { candidates }
+        val best = shaped.maxByOrNull { it.boundsPx.width.toLong() * it.boundsPx.height } ?: return null
+        return best.source.takeIf { runCatching { it.refresh() }.getOrDefault(false) }
+    }
+
+    /** 节点自己不能滚时，往上找最近的可滚动容器；返回的节点由调用方回收。 */
+    private fun scrollableAncestor(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var current = runCatching { node.parent }.getOrNull()
+        var depth = 0
+        while (current != null) {
+            val here = current
+            if (depth++ >= MAX_SCROLL_DEPTH) {
+                AccessibilityNodeTree.recycleCompat(here)
+                return null
+            }
+            if (runCatching { here.isScrollable }.getOrDefault(false)) return here
+            val parent = runCatching { here.parent }.getOrNull()
+            AccessibilityNodeTree.recycleCompat(here)
+            current = parent
+        }
+        return null
+    }
+
+    /** 用文字在无障碍树里找节点；返回节点和它是否已经整块露在屏幕上。 */
+    private fun foundOnScreen(service: LilyAccessibilityService, label: String): Pair<AccessibilityNodeInfo, Boolean>? {
+        val (w, h) = displaySize(service)
+        val hits: List<AccessibilityNodeInfo> = findTextNodes(service, label)
+        var best: AccessibilityNodeInfo? = null
+        var bestArea = Long.MAX_VALUE
+        var bestOnScreen = false
+        for (node in hits) {
+            if (!runCatching { node.isVisibleToUser }.getOrDefault(false)) {
+                AccessibilityNodeTree.recycleCompat(node)
+                continue
+            }
+            val rect = runCatching { AccessibilityNodeTree.facts(node).boundsPx }.getOrNull()
+            val onScreen = rect != null && rect.centerX in 0f..w.toFloat() && rect.centerY in 0f..h.toFloat()
+            val area = rect?.let { it.width.toLong() * it.height } ?: Long.MAX_VALUE
+            if (best == null || (onScreen && !bestOnScreen) || (onScreen == bestOnScreen && area < bestArea)) {
+                AccessibilityNodeTree.recycleCompat(best)
+                best = node
+                bestArea = area
+                bestOnScreen = onScreen
+            } else {
+                AccessibilityNodeTree.recycleCompat(node)
+            }
+        }
+        return best?.let { it to bestOnScreen }
+    }
+
+    /**
+     * 按文字在各窗口的根节点里找。服务本身不公开按文字查找，只有节点上有；窗口根（含弹窗）
+     * 用完即回收，返回的命中节点由调用方负责回收。
+     */
+    private fun findTextNodes(service: LilyAccessibilityService, label: String): List<AccessibilityNodeInfo> {
+        val roots = collectRoots(service)
+        val hits = ArrayList<AccessibilityNodeInfo>()
+        try {
+            for (root in roots) {
+                runCatching { root.findAccessibilityNodeInfosByText(label) }
+                    .getOrNull()
+                    ?.let { hits.addAll(it) }
+            }
+        } finally {
+            // 命中里可能就有根节点本身，那种交给调用方回收，避免重复回收。
+            roots.forEach { root -> if (hits.none { it === root }) AccessibilityNodeTree.recycleCompat(root) }
+        }
+        return hits
+    }
+
+    private suspend fun gestureScroll(service: LilyAccessibilityService, rect: PxRect, direction: ScrollDirection): Boolean {
+        val (w, h) = displaySize(service)
+        val left = rect.left.coerceIn(0, (w - 1).coerceAtLeast(0))
+        val right = rect.right.coerceIn(left + 1, w)
+        val top = rect.top.coerceIn(0, (h - 1).coerceAtLeast(0))
+        val bottom = rect.bottom.coerceIn(top + 1, h)
+        val cx = (left + right) / 2f
+        val cy = (top + bottom) / 2f
+        val dx = ((right - left) * 0.35f).coerceAtLeast(1f)
+        val dy = ((bottom - top) * 0.35f).coerceAtLeast(1f)
+        val stroke = when (direction) {
+            // 手指上滑 = 往下看后面的内容。
+            ScrollDirection.DOWN -> Stroke(cx, bottom - dy, cx, top + dy)
+            ScrollDirection.UP -> Stroke(cx, top + dy, cx, bottom - dy)
+            // 手指右滑 = 往回看左边的列。
+            ScrollDirection.LEFT -> Stroke(left + dx, cy, right - dx, cy)
+            ScrollDirection.RIGHT -> Stroke(right - dx, cy, left + dx, cy)
+        }
+        val path = Path().apply { moveTo(stroke.x1, stroke.y1); lineTo(stroke.x2, stroke.y2) }
+        return gestureResult(service, path, SCROLL_GESTURE_MS, "scroll").ok
+    }
+
+    private fun displayRect(service: Context): PxRect {
+        val (w, h) = displaySize(service)
+        return PxRect(0, 0, w, h)
+    }
+
+    private data class Stroke(val x1: Float, val y1: Float, val x2: Float, val y2: Float)
 
     private suspend fun gestureResult(service: LilyAccessibilityService, path: Path, durationMs: Long, what: String): ActionResult {
         val gesture = GestureDescription.Builder()
@@ -384,6 +596,7 @@ class AccessibilityDevice(
 
     companion object {
         const val NOT_CONNECTED = "无障碍服务未开启"
+        const val STOPPED = "已停止"
         private const val TAG = "Lily"
         private const val SCREENSHOT_INTERVAL_MS = 1050L
         private const val SCREENSHOT_ATTEMPTS = 3
@@ -391,5 +604,10 @@ class AccessibilityDevice(
         private const val FOCUS_DELAY_MS = 400L
         private const val SUBMIT_DELAY_MS = 150L
         private const val MAX_WAIT_MS = 30_000L
+        private const val SCROLL_SETTLE_MS = 350L
+        private const val SCROLL_GESTURE_MS = 350L
+        private const val MAX_SCROLL_PAGES = 3
+        private const val MAX_SCROLL_TO = 10
+        private const val MAX_SCROLL_DEPTH = 12
     }
 }

@@ -219,8 +219,7 @@ private fun ServiceCard(server: CatalogServer, selection: McpSelection, status: 
                 }
                 val missing = server.keys.filter { selection.keys[it.name].isNullOrBlank() }.map { it.label }
                 if (missing.isNotEmpty()) {
-                    Text(stringResource(R.string.mcp_missing_key, missing.joinToString("、")), style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error)
+                    LilyErrorNotice(stringResource(R.string.mcp_missing_key, missing.joinToString("、")))
                 }
             }
             status?.let { StatusLine(it) }

@@ -49,7 +49,23 @@ class RelationshipStore(
         if (role != "user" || text.isBlank()) return
         scope.launch {
             runCatching {
-                update { it.copy(previousContactAt = it.lastContactAt, interactions = it.interactions + 1, lastContactAt = clock()) }
+                update { current ->
+                    val now = clock()
+                    // 普通聊天也更新心情：先按自然缓和后的心情判，再叠这一句。
+                    val reading = MoodRules.classify(
+                        text,
+                        MoodRules.effective(current.mood, current.moodAt, now),
+                        now,
+                    )
+                    current.copy(
+                        previousContactAt = current.lastContactAt,
+                        interactions = current.interactions + 1,
+                        lastContactAt = now,
+                        mood = reading?.first ?: current.mood,
+                        moodBasis = reading?.second ?: current.moodBasis,
+                        moodAt = if (reading != null) now else current.moodAt,
+                    )
+                }
             }
         }
     }
@@ -111,13 +127,20 @@ class RelationshipStore(
     suspend fun scheduleGreeting(at: Long) = update { it.copy(pendingGreetingAt = at) }
 
     /** Records one proactive opening and marks the followed-up topic / nudged habit. */
-    suspend fun markProactive(now: Long, topic: OpenTopic?, habit: Habit?, clearGreeting: Boolean = false) = update { relationship ->
+    suspend fun markProactive(
+        now: Long,
+        topic: OpenTopic?,
+        habit: Habit?,
+        clearGreeting: Boolean = false,
+        occasionOn: String = "",
+    ) = update { relationship ->
         val today = Dates.text(now, zone)
         relationship.copy(
             lastProactiveAt = now,
             proactiveDate = today,
             proactiveCount = if (relationship.proactiveDate == today) relationship.proactiveCount + 1 else 1,
             pendingGreetingAt = if (clearGreeting) 0 else relationship.pendingGreetingAt,
+            lastOccasionOn = occasionOn.ifEmpty { relationship.lastOccasionOn },
             openTopics = if (topic == null) relationship.openTopics else relationship.openTopics.map {
                 if (it.text == topic.text && it.notedOn == topic.notedOn) it.copy(followedOn = today) else it
             },

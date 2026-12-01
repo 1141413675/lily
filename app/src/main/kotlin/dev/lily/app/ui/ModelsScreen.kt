@@ -1,6 +1,5 @@
 package dev.lily.app.ui
 
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,7 +15,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -61,12 +59,14 @@ fun ModelsScreen(graph: AppGraph, onBack: () -> Unit) {
     val baseline = remember(settings) { SettingsForm.of(settings) }
     var form by remember { mutableStateOf(baseline) }
     var saved by remember { mutableStateOf(false) }
+    var saveError by remember { mutableStateOf<String?>(null) }
     var askSave by remember { mutableStateOf(false) }
     val parsed = form.toSettings()
     val dirty = form != baseline
     val palette = LocalLilyPalette.current
 
     fun save(): Boolean {
+        saveError = null
         val p = parsed ?: return false
         val base = graph.settings.current
         val persisted = graph.settings.save(
@@ -87,7 +87,7 @@ fun ModelsScreen(graph: AppGraph, onBack: () -> Unit) {
             ),
         )
         if (!persisted) {
-            Toast.makeText(context, R.string.models_save_failed, Toast.LENGTH_SHORT).show()
+            saveError = context.getString(R.string.models_save_failed)
             return false
         }
         // 保存后按规范化结果刷新表单，避免紧接着又被判定为「有未保存改动」。
@@ -131,10 +131,18 @@ fun ModelsScreen(graph: AppGraph, onBack: () -> Unit) {
             }
             if (form.provisioning == dev.lily.app.settings.ProvisioningMode.UNIFIED) {
                 SettingsGroup(stringResource(R.string.models_unified_title)) {
-                    UnifiedSection(form.unified) {
-                        form = form.copy(unified = it)
-                        saved = false
-                    }
+                    UnifiedSection(
+                        form = form.unified,
+                        image = form.image,
+                        onChange = {
+                            form = form.copy(unified = it)
+                            saved = false
+                        },
+                        onImageChange = {
+                            form = form.copy(image = it)
+                            saved = false
+                        },
+                    )
                 }
             }
             SettingsGroup(stringResource(R.string.models_usage_title)) {
@@ -252,31 +260,26 @@ fun ModelsScreen(graph: AppGraph, onBack: () -> Unit) {
                         )
                     }
                 }
+                saveError?.let {
+                    LilyErrorNotice(it, Modifier.padding(horizontal = Space.page, vertical = Space.sm))
+                }
             }
         }
     }
 
     if (askSave) {
-        AlertDialog(
-            onDismissRequest = { askSave = false },
-            title = { Text(stringResource(R.string.models_unsaved_title)) },
-            text = { Text(stringResource(R.string.models_unsaved_body)) },
-            confirmButton = {
-                TextButton(
-                    enabled = parsed != null,
-                    onClick = { if (save()) { askSave = false; onBack() } },
-                ) { Text(stringResource(R.string.models_unsaved_save)) }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = { askSave = false; onBack() }) {
-                        Text(stringResource(R.string.models_unsaved_discard))
-                    }
-                    TextButton(onClick = { askSave = false }) {
-                        Text(stringResource(R.string.models_unsaved_stay))
-                    }
-                }
-            },
+        LilyConfirmDialog(
+            title = stringResource(R.string.models_unsaved_title),
+            text = stringResource(R.string.models_unsaved_body),
+            confirmLabel = stringResource(R.string.models_unsaved_save),
+            dismissLabel = stringResource(R.string.models_unsaved_stay),
+            extraLabel = stringResource(R.string.models_unsaved_discard),
+            confirmEnabled = parsed != null,
+            dismissOnConfirm = false,
+            error = saveError,
+            onConfirm = { if (save()) { askSave = false; onBack() } },
+            onExtra = { askSave = false; onBack() },
+            onDismiss = { askSave = false },
         )
     }
 }

@@ -28,7 +28,8 @@ data class ModelSettings(
         baseUrl = baseUrl.trim(),
         model = model.trim(),
         apiKey = apiKey.trim(),
-        temperature = temperature,
+        // Anthropic 只接受 0–1；旧版本存下的越界值在发出前夹住，避免服务端 400。
+        temperature = temperature?.coerceIn(0.0, protocol.maxTemperature),
         protocol = protocol,
     )
 
@@ -218,6 +219,12 @@ data class TtsSettings(
                     ?: dev.lily.app.persona.Voices.doubao3Default(gender)
                 configOf(vendor).copy(voice = voice, vendor = vendor)
             }
+            VoiceVendor.DEEPSEEK -> {
+                // DeepSeek 只有 stella / tide 两个音色；人设里选的不属于它就按性别取默认。
+                val voice = picked.takeIf { dev.lily.app.persona.Voices.vendorOf(it) == vendor }
+                    ?: dev.lily.app.persona.Voices.deepseekDefault(gender)
+                configOf(vendor).copy(voice = voice, vendor = vendor)
+            }
             VoiceVendor.SILICONFLOW -> {
                 val voice = picked.takeIf { dev.lily.app.persona.Voices.vendorOf(it) == vendor }
                     ?: dev.lily.app.persona.Voices.defaultVoice(gender)
@@ -266,6 +273,16 @@ data class AsrSettings(
     val siliconFallback: VoiceSettings?
         get() = configOf(VoiceVendor.SILICONFLOW).takeIf { it.configured }
 
+    /**
+     * DeepSeek 识别不通时的兜底顺序：先豆包，再硅基。
+     *
+     * DeepSeek 是一次性请求，失败就是整段没有文字；退回豆包至少还能继续这一轮。
+     */
+    fun voiceFallbacks(): List<VoiceSettings> = buildList {
+        configOf(VoiceVendor.DOUBAO).takeIf { it.apiKey.isNotBlank() }?.let(::add)
+        configOf(VoiceVendor.SILICONFLOW).takeIf { it.configured }?.let(::add)
+    }
+
     /** 还缺哪些必填项（可读文字）；空表示当前引擎已配好。 */
     val missing: List<String>
         get() {
@@ -303,6 +320,8 @@ data class ImageSettings(
     val model: String = DEFAULT_MODEL,
     /** 生图用哪一家。只有支持 OpenAI 风格生图接口的厂商才行。 */
     val vendor: ModelVendor = ModelVendor.ARK,
+    /** 单独填的生图地址；留空就跟着 [vendor] 走。 */
+    val baseUrl: String = "",
     /** 这一家的 Key；留空就沿用聊天那家的。 */
     val apiKey: String = "",
 ) {
@@ -314,8 +333,8 @@ data class ImageSettings(
     val effectiveModel: String
         get() = model.trim().ifBlank { vendor.imageModels.firstOrNull() ?: DEFAULT_MODEL }
 
-    /** 生图用的地址：跟着厂商走，两家都是 OpenAI 风格的 `/images/generations`。 */
-    val effectiveBaseUrl: String get() = vendor.baseUrl
+    /** 生图用的地址：填了就按填的走，否则跟着厂商走（OpenAI 风格 `/images/generations`）。 */
+    val effectiveBaseUrl: String get() = baseUrl.trim().ifBlank { vendor.baseUrl }
 
     companion object {
         /** 方舟当前在售的 Seedream 5.0 flash；旧 4.0 已下线。 */
@@ -412,23 +431,59 @@ data class AppSettings(
 
     /** 实际用于朗读/语音消息的音色：人格设定里留空时按性别默认；豆包音色不送进硅基实时通道。 */
     val speechVoice: String
-        get() = if (dev.lily.app.persona.Voices.isDoubao(persona.voice.trim())) {
-            dev.lily.app.persona.Voices.defaultVoice(persona.gender)
-        } else {
-            dev.lily.app.persona.Voices.effective(persona.voice, persona.gender)
+        get() = when {
+            // 实时通道只认豆包；DeepSeek 包下别把 stella/tide 送进去。
+            tts.vendor == VoiceVendor.DEEPSEEK -> dev.lily.app.persona.Voices.doubaoDefault(persona.gender)
+            dev.lily.app.persona.Voices.isDoubao(persona.voice.trim()) ->
+                dev.lily.app.persona.Voices.defaultVoice(persona.gender)
+            else -> dev.lily.app.persona.Voices.effective(persona.voice, persona.gender)
         }
 
     /** 本次朗读要用的接口配置（含供应商、音色、Resource ID）。 */
     val ttsRequest: VoiceSettings get() = tts.request(persona.voice, persona.gender)
 
-    /** 豆包出错时的兜底：硅基还配着就用它，保证通话不会整段没声音。 */
+    /**
+     * 朗读出错时的兜底。
+     *
+     * - 豆包出错：硅基还配着就用它；
+     * - DeepSeek 出错或超时：先回豆包，豆包没配再退硅基，保证通话不会整段没声音。
+     */
     val ttsFallback: VoiceSettings?
-        get() = if (tts.vendor == VoiceVendor.DOUBAO) {
-            tts.copy(vendor = VoiceVendor.SILICONFLOW)
+        get() = when (tts.vendor) {
+            VoiceVendor.DEEPSEEK -> sequenceOf(VoiceVendor.DOUBAO, VoiceVendor.SILICONFLOW)
+                .map { alt -> tts.copy(vendor = alt).request(persona.voice, persona.gender) }
+                .firstOrNull { it.configured }
+            VoiceVendor.DOUBAO -> tts.copy(vendor = VoiceVendor.SILICONFLOW)
                 .request(persona.voice, persona.gender)
                 .takeIf { it.configured }
+            else -> null
+        }
+
+    /** 当前是否由一体化整包接管；自定义模式下各家仍可分开配。 */
+    val usesVendorPack: Boolean
+        get() = provisioning == ProvisioningMode.UNIFIED && unified.enabled
+
+    /**
+     * 当前生效的厂商整包：一体化时跟着一体化服务方，自定义时跟着聊天厂商。
+     *
+     * 联网搜索、读链接、看图这几项在设置里没有单独的入口，全靠这个包决定走谁。
+     */
+    val capabilityPack: VendorCapabilityPack
+        get() = if (usesVendorPack) {
+            VendorCapabilityPack.of(unified.vendor, chat.model)
         } else {
-            null
+            VendorCapabilityPack.of(chat.vendor, chat.model)
+        }
+
+    /**
+     * 看图那一路用的连接：聊天那套地址与密钥，模型换成整包里能看图的。
+     *
+     * DeepSeek 的 `deepseek-v4-pro` 不带图，这里会固定换回 `deepseek-flash`。
+     */
+    val vision: ModelSettings
+        get() {
+            val model = capabilityPack.of(VendorCapability.VISION).model
+            return if (model.isBlank()) chat else chat.copy(model = model)
         }
 
     /** Values to mask in traces and logs. 所有厂商的 Key 都算，包括暂时没在用的那几套。 */
@@ -526,6 +581,26 @@ data class SettingsForm(
             secretAccessKey = secretAccessKey.trim(),
         )
 
+        /**
+         * 换服务方：旧厂商的模型名带不过去，按新家的默认值换掉。
+         *
+         * 用户自己敲的模型名（清单里没有、也不属于别家）保留；
+         * 生图只在下一家能生图时才带模型，否则清空。
+         */
+        fun switchVendor(next: ModelVendor): UnifiedForm {
+            if (next == vendor) return this
+            return copy(
+                vendor = next,
+                chatModel = chatModel.takeIf { next.ownsModel(it) } ?: next.defaultModel,
+                operatorModel = operatorModel.takeIf { next.ownsModel(it) } ?: next.defaultModel,
+                imageModel = if (next.supportsImage) {
+                    imageModel.takeIf { next.ownsImageModel(it) } ?: next.imageModels.firstOrNull().orEmpty()
+                } else {
+                    ""
+                },
+            )
+        }
+
         override fun toString() =
             "UnifiedForm(vendor=$vendor, chatModel=$chatModel, operatorModel=$operatorModel, " +
                 "imageModel=$imageModel, ttsModel=$ttsModel, asrModel=$asrModel, " +
@@ -540,9 +615,15 @@ data class SettingsForm(
                 // 漏了 ttsVendor，选了豆包 3.0 也会在保存后显示回 2.0。
                 voiceApiKey = u.voiceApiKey,
                 ttsVendor = u.ttsVendor,
-                chatModel = u.chatModel,
-                operatorModel = u.operatorModel,
-                imageModel = u.imageModel,
+                // 旧配置里可能还留着别家的模型名；换成本家默认，界面与保存都以能发出去的为准。
+                chatModel = u.chatModel.takeIf { u.vendor.ownsModel(it) } ?: u.vendor.defaultModel,
+                operatorModel = u.operatorModel.takeIf { u.vendor.ownsModel(it) } ?: u.vendor.defaultModel,
+                imageModel = if (u.vendor.supportsImage) {
+                    u.imageModel.takeIf { u.vendor.ownsImageModel(it) }
+                        ?: u.vendor.imageModels.firstOrNull().orEmpty()
+                } else {
+                    ""
+                },
                 ttsModel = u.ttsModel,
                 asrModel = u.asrModel,
                 accessKeyId = u.accessKeyId,
@@ -559,10 +640,11 @@ data class SettingsForm(
         val vendor: ModelVendor = ModelVendor.ARK,
         val protocol: ApiProtocol = ApiProtocol.OPENAI,
     ) {
-        val temperatureValid: Boolean get() = parseTemperature(temperature) != null || temperature.isBlank()
+        val temperatureValid: Boolean
+            get() = parseTemperature(temperature, protocol) != null || temperature.isBlank()
 
         fun toSettings(): ModelSettings? {
-            val t = if (temperature.isBlank()) null else parseTemperature(temperature) ?: return null
+            val t = if (temperature.isBlank()) null else parseTemperature(temperature, protocol) ?: return null
             return ModelSettings(baseUrl.trim(), model.trim(), apiKey.trim(), t, vendor, protocol)
         }
 
@@ -571,7 +653,7 @@ data class SettingsForm(
             baseUrl = baseUrl.trim(),
             model = model.trim(),
             apiKey = apiKey.trim(),
-            temperature = parseTemperature(temperature),
+            temperature = parseTemperature(temperature, protocol),
             vendor = vendor,
             protocol = protocol,
         )
@@ -734,8 +816,8 @@ data class SettingsForm(
     /**
      * 把一体化接法写进它覆盖的能力。
      *
-     * 选了「一体化」并且填了 Key 才会生效：聊天、操作、发图都用那一个服务方；
-     * 语音只有火山方舟带豆包语音，挑别家时语音仍归自定义那边管。
+     * 选了「一体化」并且填了 Key 才会生效：对话、看图、联网、读链接都用那一个服务方。
+     * 语音跟着整包走：火山包用豆包，DeepSeek 包用它自家的 TTS/ASR。
      * 幂等：可以反复调用。
      */
     fun applyUnified(): SettingsForm {
@@ -748,8 +830,16 @@ data class SettingsForm(
         var tts = tts
         var asr = asr
         var realtime = realtime
-        if (u.chatModel.isNotBlank()) chat = ModelForm.of(u.chatSettings())
-        if (u.operatorModel.isNotBlank()) operator = ModelForm.of(u.operatorSettings())
+        // 一体化表单没有温度字段：覆盖地址/模型/Key 时保留用户已在自定义里填过的温度，
+        // 否则保存一次就被静默清成默认值；新协议不接受这个值时才留空。
+        if (u.effectiveChatModel.isNotBlank()) {
+            val next = ModelForm.of(u.chatSettings())
+            chat = next.copy(temperature = chat.temperature.takeIf { parseTemperature(it, next.protocol) != null }.orEmpty())
+        }
+        if (u.effectiveOperatorModel.isNotBlank()) {
+            val next = ModelForm.of(u.operatorSettings())
+            operator = next.copy(temperature = operator.temperature.takeIf { parseTemperature(it, next.protocol) != null }.orEmpty())
+        }
         // 发图只在服务方真能生图时才接管：别家没有这个接口，把模型名发过去
         // 只会失败；而用户自己在「发图」页配好的那套（有独立厂商与密钥）是能用的。
         if (u.supportsImage) {
@@ -759,10 +849,48 @@ data class SettingsForm(
                     model = imageModel,
                     vendor = u.vendor,
                     apiKey = u.apiKey,
+                    // 整包接管生图时用这家自己的地址，别把旧的自填地址带过来。
+                    baseUrl = "",
                 )
             }
+        } else if (!image.vendor.supportsImage) {
+            // DeepSeek 这类没有生图接口：不置灰，默认指向火山 Seedream，
+            // 用户在六项归属里单独填的地址/模型/Key 原样保留。
+            image = image.copy(vendor = ModelVendor.ARK)
         }
-        if (u.isVolcano) {
+        // 语音跟着整包走：
+        // - DeepSeek 包用 DeepSeek 自家的 TTS/ASR，同一把模型密钥就能用；
+        // - 火山包继续用豆包，需要语音控制台的密钥（方舟的 ark- 密钥调不了）。
+        if (u.usesDeepSeekVoice) {
+            val voiceModel = VoiceVendor.DEEPSEEK.ttsModels.firstOrNull().orEmpty()
+            val asrModel = VoiceVendor.DEEPSEEK.asrModels.firstOrNull().orEmpty()
+            tts = tts.copy(
+                vendor = VoiceVendor.DEEPSEEK,
+                byVendor = tts.byVendor + (
+                    VoiceVendor.DEEPSEEK to SettingsForm.VoiceForm(
+                        baseUrl = VoiceVendor.DEEPSEEK.ttsBaseUrl,
+                        model = voiceModel,
+                        apiKey = u.apiKey,
+                        speed = tts.active.speed,
+                        // 音色只放在人设页；这里留空，由性别默认值兜底。
+                        voice = tts.active.voice.takeIf {
+                            dev.lily.app.persona.Voices.vendorOf(it) == VoiceVendor.DEEPSEEK
+                        }.orEmpty(),
+                    )
+                    ),
+            )
+            asr = asr.copy(
+                vendor = VoiceVendor.DEEPSEEK,
+                byVendor = asr.byVendor + (
+                    VoiceVendor.DEEPSEEK to SettingsForm.VoiceForm(
+                        baseUrl = VoiceVendor.DEEPSEEK.asrBaseUrl,
+                        model = asrModel,
+                        apiKey = u.apiKey,
+                    )
+                    ),
+            )
+        }
+        if (u.usesDoubaoVoice) {
             // 「用哪一代语音」是模型选择，与「有没有密钥」是两件事——
             // 之前把两者绑在一起，用户在统一面板里选了豆包 3.0，
             // 因为没填语音密钥就被整段跳过，保存后又变回 2.0。
@@ -888,6 +1016,34 @@ data class SettingsForm(
             memoryEmbedding = s.memoryEmbedding,
         )
 
-        fun parseTemperature(text: String): Double? = text.trim().toDoubleOrNull()?.takeIf { it in 0.0..2.0 }
+        /** 温度上限随协议变：Anthropic 只收 0–1，OpenAI 兼容接口按 0–2 校验。 */
+        fun parseTemperature(text: String, protocol: ApiProtocol = ApiProtocol.OPENAI): Double? =
+            text.trim().toDoubleOrNull()?.takeIf { it in 0.0..protocol.maxTemperature }
     }
+}
+
+/**
+ * 该协议接受的温度上限：Anthropic 是 0–1，其余 OpenAI 兼容接口按 0–2 处理。
+ */
+private val ApiProtocol.maxTemperature: Double
+    get() = if (this == ApiProtocol.ANTHROPIC) 1.0 else 2.0
+
+/**
+ * 按用途写死的采样温度。
+ *
+ * 聊天与通话仍用设置里那个可调值；下列链路要的是稳定、少编、能复现，
+ * 所以在这里定死，不额外给用户旋钮。
+ */
+object ModelTuning {
+    /** 记忆抽取与做梦：事实要稳，同一段对话不该每晚抽出不同结论。 */
+    const val MEMORY = 0.1
+
+    /** 动态文案、配图规格、动态反应与评论回复：还要自然，但不能跑 JSON 格式。 */
+    const val FEED = 0.5
+
+    /** 看图描述：只说真的看见的，不补画面里没有的细节。 */
+    const val VISION = 0.2
+
+    /** UI 操作：点哪里必须可重复。 */
+    const val OPERATOR = 0.1
 }

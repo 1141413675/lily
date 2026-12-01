@@ -129,7 +129,7 @@ class OpenAiCompatibleClient(
 
     private fun encodeMessage(message: ChatMessage): JsonObject = buildJsonObject {
         put("role", message.role.name.lowercase())
-        val hasImage = message.parts.any { it is ContentPart.ImagePng }
+        val hasImage = message.parts.any { it is ContentPart.ImagePng || it is ContentPart.ImageJpeg }
         when {
             hasImage -> putJsonArray("content") {
                 message.parts.forEach { part ->
@@ -143,6 +143,12 @@ class OpenAiCompatibleClient(
                                 put("type", "image_url")
                                 putJsonObject("image_url") {
                                     put("url", "data:image/png;base64," + Base64.getEncoder().encodeToString(part.bytes))
+                                }
+                            }
+                            is ContentPart.ImageJpeg -> {
+                                put("type", "image_url")
+                                putJsonObject("image_url") {
+                                    put("url", "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(part.bytes))
                                 }
                             }
                         }

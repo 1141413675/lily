@@ -36,7 +36,9 @@ class AudioStore(val dir: File) {
     }
 
     fun saveReply(id: Long, audio: ByteArray): File? = try {
-        replyFile(id).apply { writeBytes(audio) }
+        // DeepSeek 合成返回 WAV；扩展名跟内容走，播放器和时长读取才不会被误导。
+        val target = if (audio.isWavContainer()) File(dir, "a-$id.wav") else replyFile(id)
+        target.apply { writeBytes(audio) }
     } catch (e: Exception) {
         null
     }

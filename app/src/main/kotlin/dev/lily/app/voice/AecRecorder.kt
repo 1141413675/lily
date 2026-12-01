@@ -132,7 +132,11 @@ class AecRecorder(context: Context) {
         file = null
         if (target == null) return null
         val bytes = (target.length() - HEADER_SIZE).coerceAtLeast(0)
-        if (bytes <= 0) return null
+        if (bytes <= 0) {
+            // 没录到东西就删掉临时文件；否则免提空闲时每 10 秒的重开都会留一个空 WAV。
+            target.delete()
+            return null
+        }
         writeHeader(target, bytes)
         return target
     }
@@ -167,7 +171,12 @@ class AecRecorder(context: Context) {
                     } catch (e: Exception) {
                         -1
                     }
-                    if (count <= 0) continue
+                    // 与聊天录音同一处理：设备没了就退出，其余错误退让 5ms，避免空转。
+                    if (count == AudioRecord.ERROR_DEAD_OBJECT) break
+                    if (count <= 0) {
+                        Thread.sleep(5)
+                        continue
+                    }
                     var max = 0
                     for (i in 0 until count) {
                         val value = buffer[i].toInt()

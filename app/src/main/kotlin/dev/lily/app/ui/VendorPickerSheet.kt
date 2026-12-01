@@ -98,7 +98,7 @@ internal fun VendorPickerSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
             LazyColumn(
-                Modifier.fillMaxWidth().heightIn(max = 460.dp).padding(top = Space.md),
+                Modifier.fillMaxWidth().heightIn(max = SizeTokens.sheetMaxHeight).padding(top = Space.md),
             ) {
                 grouped.forEach { (kind, vendors) ->
                     item(key = "head-${kind.name}") {
@@ -144,7 +144,7 @@ private fun VendorRow(vendor: ModelVendor, selected: Boolean, onClick: () -> Uni
         modifier = Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(Radius.sm))
             .clickable(onClick = onClick)
-            .heightIn(min = 52.dp)
+            .heightIn(min = SizeTokens.rowSingle)
             .padding(horizontal = Space.sm, vertical = Space.sm),
     ) {
         Column(Modifier.weight(1f)) {

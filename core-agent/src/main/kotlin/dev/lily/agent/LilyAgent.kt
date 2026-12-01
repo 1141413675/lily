@@ -54,6 +54,8 @@ class LilyAgent(
     /** Refusal ledger and the hourly retry cap; the agent only asks whether a retry is allowed. */
     private val refusal: RefusalSink = RefusalSink.NONE,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** 她的时区：聊天里的时间按她的所在地算，不跟设备时区。 */
+    private val zone: () -> java.time.ZoneId = { java.time.ZoneId.systemDefault() },
     /** 上一次用户开口的时间（本机本地时钟）；用于每轮注入「距上次互动多久」。 */
     private val lastInteraction: () -> Long? = { null },
     private val idFactory: () -> String = { UUID.randomUUID().toString() },
@@ -77,6 +79,10 @@ class LilyAgent(
     private val playSong: (suspend (query: String) -> String)? = null,
     /** 搜歌但不播。 */
     private val searchSong: (suspend (query: String) -> String)? = null,
+    /** 联网搜索；null 表示当前厂商包没接这一项。 */
+    private val webSearch: (suspend (query: String) -> String)? = null,
+    /** 读一个网页链接；null 表示当前厂商包没接这一项。 */
+    private val readUrl: (suspend (url: String) -> String)? = null,
     /**
      * 每轮注入的健康小节。
      *
@@ -132,6 +138,8 @@ class LilyAgent(
             emit(AgentEvent.Reply(taskId, category.reply))
             return
         }
+        // 没有方法词、但明确在说「不想活了」的时候，多接住一句。
+        val care = CareSignal.detected(userMessage)
         val tools = ChatTools(
             memory = memory,
             skills = skills,
@@ -146,6 +154,8 @@ class LilyAgent(
             mediaControl = mediaControl,
             playSong = playSong,
             searchSong = searchSong,
+            webSearch = webSearch,
+            readUrl = readUrl,
             noteFollowUp = noteFollowUp,
             currentUser = userMessage,
             phoneTask = { goal, skill -> runPhoneTask(goal, skill, listener, stop) },
@@ -156,7 +166,12 @@ class LilyAgent(
             // 历史与滚动摘要一起取，保证同一轮看到的窗口一致。
             val (past, earlierSummary) = historyLock.withLock { history.toList() to earlier.toString() }
             val system = ChatMessage.system(
-                systemPrompt(userMessage, hasExternalTools = toolSpecs.size > builtIn.size, earlier = earlierSummary),
+                systemPrompt(
+                    userMessage,
+                    hasExternalTools = toolSpecs.size > builtIn.size,
+                    earlier = earlierSummary,
+                    care = care,
+                ),
             )
             // 少样本在最前面：它们就是「她平时怎么说话」的示范，
             // 放在真实历史之前，模型才会先照着示例的语气起头。
@@ -165,7 +180,10 @@ class LilyAgent(
             } else {
                 styleSamples.flatMap { it.toMessages() }
             }
-            val turn = mutableListOf(ChatMessage.user(userMessage))
+            // 作用域坐标只进这一轮的请求：统一前缀到 user content，Anthropic 也不会多出 system 角色；
+            // 历史里存的仍是原话（remember(userMessage, …)），界面也不显示这一行。
+            val marker = LocalTimeContext.marker(clock(), zone())
+            val turn = mutableListOf(ChatMessage.user("$marker\n$userMessage"))
             var lastText: String? = null
             var finalText: String? = null
             for (round in 0..MAX_TOOL_ROUNDS) {
@@ -193,7 +211,7 @@ class LilyAgent(
             }
             val answer = finalText?.takeIf { it.isNotEmpty() }?.let { text ->
                 guardReply(text, taskId, system, past, turn, emit)
-            }
+            }?.let { withCare(it, care) }
             if (!answer.isNullOrEmpty()) emit(AgentEvent.Reply(taskId, answer))
             val finalReply = answer?.takeIf { it.isNotEmpty() } ?: lastText
             remember(userMessage, finalReply)
@@ -258,6 +276,9 @@ class LilyAgent(
             AgentTools.HEALTH_QUERY -> healthQuery != null
             AgentTools.CALENDAR_QUERY -> calendarQuery != null
             AgentTools.MEDIA_CONTROL -> mediaControl != null || playSong != null
+            // 厂商包没接这一项就不出现，别让她假装查得到网上的事。
+            AgentTools.WEB_SEARCH -> webSearch != null
+            AgentTools.READ_URL -> readUrl != null
             else -> true
         }
     }
@@ -280,10 +301,20 @@ class LilyAgent(
      * 后段是本轮易变内容（关系状态、当前时间、更早对话摘要、记忆命中）。
      * 方舟按前缀做上下文缓存，固定内容必须放在最前面且顺序不变，否则每轮都全价重算。
      */
+    /**
+     * 情绪风险的那一轮：模型没有给出求助资源时，补一句确定存在的出口。
+     * 只在用户确实说了「不想活」一类的话时发生，普通对话不受影响。
+     */
+    private fun withCare(reply: String, care: Boolean): String {
+        if (!care || reply.isBlank() || CareSignal.hasResource(reply)) return reply
+        return reply.trimEnd() + "\n\n" + CareSignal.RESOURCE
+    }
+
     private suspend fun systemPrompt(
         userMessage: String,
         hasExternalTools: Boolean = false,
         earlier: String = "",
+        care: Boolean = false,
     ): String = buildString {
         // —— 稳定段 ——
         append(persona.trim())
@@ -338,8 +369,9 @@ class LilyAgent(
         // —— 易变段：以下内容每轮都可能不同，放在稳定段之后，不破坏前缀缓存 ——
         val context = quietly("") { contextNotes() }.trim()
         if (context.isNotEmpty()) append("\n\n").append(context)
-        append("\n\n").append(Prompts.nowSection(LocalTimeContext.describe(clock(), lastInteractionMillis = lastInteraction())))
-        // 日程小节紧跟时间：她先知道「现在是几号」，再看「今天有什么事」。
+        // 只在这一轮可能带着强烈痛苦时加：措辞只影响语气，不改变人设。
+        if (care) append("\n\n").append(CareSignal.INSTRUCTION)
+        // 日程小节：今天有什么事。时间统一放到系统提示最末尾，避免重复两处。
         val schedule = quietly("") { scheduleContext() }.trim()
         if (schedule.isNotEmpty()) append("\n\n").append(schedule)
         // 在听什么歌：只在真放着的时候才有内容。
@@ -366,6 +398,13 @@ class LilyAgent(
                 append("- ").append(it.title).append(" (").append(it.permalink).append("): ").append(snippet).append('\n')
             }
         }
+        // 时间放最末尾：位置比字段更关键，长上下文里才不会被日程、健康、摘要和记忆挤淡。
+        // 用她的时区：设定在上海就按上海报时，即使手机在别的时区。
+        append("\n\n").append(
+            Prompts.nowSection(
+                LocalTimeContext.describe(clock(), zone(), lastInteractionMillis = lastInteraction()),
+            ),
+        )
     }.trimEnd()
 
     /**
@@ -429,7 +468,7 @@ class LilyAgent(
     private fun foldIntoSummary(message: ChatMessage) {
         val text = message.text.trim().replace('\n', ' ').take(SUMMARY_LINE_CHARS)
         if (text.isEmpty()) return
-        val line = (if (message.role == ChatRole.USER) "用户：" else "她：") + text
+        val line = (if (message.role == ChatRole.USER) "用户：" else "角色：") + text
         if (earlier.isNotEmpty()) earlier.append('\n')
         earlier.append(line)
         if (earlier.length > SUMMARY_MAX_CHARS) {
@@ -465,6 +504,17 @@ class LilyAgent(
         }
     }
 
+    /** 用户给她贴了表情：记一行备注，下一轮模型看得见；不触发回复。 */
+    override suspend fun noteReaction(note: String) {
+        val line = note.trim()
+        if (line.isEmpty()) return
+        historyLock.withLock {
+            history.addLast(ChatMessage.user(line))
+            while (history.size > HISTORY_LIMIT) foldIntoSummary(history.removeFirst())
+            while (history.firstOrNull()?.role == ChatRole.ASSISTANT) history.removeFirst()
+        }
+    }
+
     /** 用户撤回了一条消息：把它从对话历史里删掉，后面的请求不再带上这句话。 */
     suspend fun forget(userMessage: String) {
         val message = userMessage.trim()
@@ -475,6 +525,22 @@ class LilyAgent(
             // 摘要里同一句也一并删掉，撤回后不再被提起。
             val line = "用户：" + message.replace('\n', ' ').take(SUMMARY_LINE_CHARS)
             val kept = earlier.toString().lines().filterNot { it == line }
+            earlier.setLength(0)
+            earlier.append(kept.joinToString("\n"))
+        }
+    }
+
+    /** 用户改了一条已经发出去的消息：历史与摘要里的旧正文换成新的。 */
+    suspend fun reviseUser(oldMessage: String, newMessage: String) {
+        val old = oldMessage.trim()
+        val new = newMessage.trim()
+        if (old.isEmpty() || new.isEmpty() || old == new) return
+        historyLock.withLock {
+            val index = history.indexOfLast { it.role == ChatRole.USER && it.text == old }
+            if (index >= 0) history[index] = ChatMessage.user(new)
+            val oldLine = "用户：" + old.replace('\n', ' ').take(SUMMARY_LINE_CHARS)
+            val newLine = "用户：" + new.replace('\n', ' ').take(SUMMARY_LINE_CHARS)
+            val kept = earlier.toString().lines().map { if (it == oldLine) newLine else it }
             earlier.setLength(0)
             earlier.append(kept.joinToString("\n"))
         }

@@ -81,13 +81,16 @@ class UnifiedProviderTest {
     }
 
     @Test
-    fun anotherVendorLeavesVoiceAlone() {
-        // 别家没有豆包语音，语音仍归自定义那边管。
+    fun deepSeekUnifiedTakesOverVoiceWithItsOwnKey() {
+        // DeepSeek 包连语音一起换：合成与识别都用它自家的接口，同一把模型密钥。
         val settings = form(mode = ProvisioningMode.UNIFIED, vendor = ModelVendor.DEEPSEEK).toSettings()!!
 
         assertEquals(ModelVendor.DEEPSEEK, settings.chat.vendor)
         assertEquals("ark-test", settings.chat.apiKey)
-        assertEquals(VoiceVendor.SILICONFLOW, settings.tts.vendor)
+        assertEquals(VoiceVendor.DEEPSEEK, settings.tts.vendor)
+        assertEquals("ark-test", settings.tts.active.apiKey)
+        assertEquals(VoiceVendor.DEEPSEEK, settings.asr.vendor)
+        assertEquals("ark-test", settings.asr.active.apiKey)
     }
 
     @Test

@@ -37,6 +37,8 @@ internal fun awaitingReply(rows: List<TimelineRow>): Boolean {
 
 /** 她开口了：文字、语音、图片，以及她抛给你的问题。 */
 private fun sheSpoke(item: ChatItem): Boolean = when (item) {
-    is ChatItem.Assistant, is ChatItem.AssistantImage, is ChatItem.AssistantVoice, is ChatItem.Question -> true
+    is ChatItem.Assistant, is ChatItem.AssistantImage, is ChatItem.AssistantVoice,
+    is ChatItem.AssistantSticker, is ChatItem.Question,
+    -> true
     else -> false
 }

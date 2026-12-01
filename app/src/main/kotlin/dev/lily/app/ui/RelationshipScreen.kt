@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -53,6 +55,7 @@ import dev.lily.app.feed.FeedStore
 import dev.lily.app.life.FeedTexts
 import dev.lily.app.life.LifeSettings
 import dev.lily.app.relationship.Habit
+import dev.lily.app.relationship.Milestones
 import dev.lily.app.relationship.OpenTopic
 import dev.lily.app.relationship.ProactiveDecision
 import dev.lily.app.relationship.Relationship
@@ -122,11 +125,11 @@ internal fun RelationshipScreen(conversation: AppGraph.Conversation, onBack: () 
                 verticalArrangement = Arrangement.spacedBy(Space.xs),
             ) {
                 Text(
-                    if (showBack) stringResource(R.string.relation_title) else settings.persona.pronoun,
+                    if (showBack) stringResource(R.string.relation_title) else settings.persona.nameOr(stringResource(R.string.app_name)),
                     style = MaterialTheme.typography.titleLarge,
                 )
                 Text(
-                    stringResource(R.string.us_subtitle, settings.persona.nameOr(stringResource(R.string.app_name)), settings.persona.pronoun),
+                    stringResource(R.string.us_subtitle, settings.persona.nameOr(stringResource(R.string.app_name)), settings.persona.nameOr(stringResource(R.string.app_name))),
                     style = MaterialTheme.typography.bodyMedium,
                     color = LocalLilyPalette.current.ink2,
                 )
@@ -137,7 +140,8 @@ internal fun RelationshipScreen(conversation: AppGraph.Conversation, onBack: () 
                 .padding(start = Space.page, end = Space.page, top = Space.sm, bottom = Space.block),
             verticalArrangement = Arrangement.spacedBy(Space.xl),
         ) {
-            ProfileCard(relationship, vm)
+            ProfileCard(relationship, vm, life = settings.life)
+            MilestoneCard(relationship)
             SharedCard(relationship, vm)
             TopicCard(relationship, vm)
             HabitCard(relationship, vm)
@@ -148,7 +152,12 @@ internal fun RelationshipScreen(conversation: AppGraph.Conversation, onBack: () 
 }
 
 @Composable
-private fun ProfileCard(relationship: Relationship, vm: RelationshipViewModel) {
+private fun ProfileCard(
+    relationship: Relationship,
+    vm: RelationshipViewModel,
+    /** 只用来显示「她那边几点」；时区按她的所在地算。 */
+    life: dev.lily.app.life.LifeSettings,
+) {
     var draft by remember(relationship.address) { mutableStateOf(relationship.address) }
     val today = LocalDate.now()
     val days = relationship.daysKnown(today)
@@ -163,6 +172,24 @@ private fun ProfileCard(relationship: Relationship, vm: RelationshipViewModel) {
             Stat(relationship.interactions.toString(), "次说话", Modifier.weight(1f))
             Stat(RelationshipTiers.name(relationship.tier), "现在", Modifier.weight(1f))
         }
+        // 周年日期：每年这天她会主动开口，先让用户看得到。
+        relationship.anniversaryLabel().takeIf { it.isNotEmpty() }?.let { label ->
+            Text(
+                "相识纪念日：每年 $label",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = Space.xs),
+            )
+        }
+        // 她那边现在几点：只有和你时区不同的时候才显示，聊天页不出现。
+        dev.lily.app.life.CharacterTime.clockLine(life)?.let { clock ->
+            Text(
+                clock,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = Space.xs),
+            )
+        }
         LilyTextField(
             value = draft,
             onValueChange = { draft = it },
@@ -176,7 +203,9 @@ private fun ProfileCard(relationship: Relationship, vm: RelationshipViewModel) {
         ) {
             Text(stringResource(R.string.relation_save))
         }
-        if (relationship.mood.isNotBlank()) {
+        // 显示的是叠了「自然缓和」之后的心情：生气/冷战过一阵会自己淡下去。
+        val mood = relationship.effectiveMood()
+        if (mood.isNotBlank()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(top = Space.xs),
@@ -186,9 +215,9 @@ private fun ProfileCard(relationship: Relationship, vm: RelationshipViewModel) {
                     color = MaterialTheme.colorScheme.secondaryContainer,
                 ) {
                     Text(
-                        Relationship.moodLabel(relationship.mood),
+                        Relationship.moodLabel(mood),
                         style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = Space.md, vertical = Space.xs),
                     )
                 }
                 if (relationship.moodBasis.isNotBlank()) {
@@ -223,6 +252,82 @@ private fun ProfileCard(relationship: Relationship, vm: RelationshipViewModel) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+/**
+ * 里程碑：一眼看到走到第几天、下一站在哪，以及已经走过的几个日子。
+ *
+ * 只回看、不催：没有「快去互动」之类的提示，日子自己会到。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MilestoneCard(relationship: Relationship) {
+    val today = LocalDate.now()
+    val since = Milestones.parseSince(relationship.since) ?: return
+    val reached = Milestones.reached(since, today)
+    val next = Milestones.next(since, today)
+    val palette = LocalLilyPalette.current
+    SectionCard("一起走过的") {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+            Text(
+                "第 ${Milestones.daysKnown(since, today)} 天",
+                style = MaterialTheme.typography.titleLarge,
+                color = palette.ink,
+            )
+            Text(
+                "从 ${since.year} 年 ${since.monthValue} 月 ${since.dayOfMonth} 日开始",
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.ink2,
+                textAlign = TextAlign.End,
+                modifier = Modifier.weight(1f).padding(start = Space.sm, bottom = 2.dp),
+            )
+        }
+        if (next != null) {
+            Text(
+                "下一站 · ${next.label}（${next.date.monthValue} 月 ${next.date.dayOfMonth} 日），还有 ${Milestones.daysUntil(next, today)} 天",
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.ink2,
+            )
+        } else {
+            Text(
+                "五个年头都走过了。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.ink2,
+            )
+        }
+        if (reached.isNotEmpty()) {
+            Text(
+                "到过的日子",
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.ink2,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                verticalArrangement = Arrangement.spacedBy(Space.xs),
+            ) {
+                reached.asReversed().take(5).forEach { milestone ->
+                    Surface(
+                        shape = RoundedCornerShape(Radius.pill),
+                        color = palette.surface2,
+                    ) {
+                        Text(
+                            "${milestone.label} · ${milestone.date.monthValue}/${milestone.date.dayOfMonth}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.ink2,
+                            modifier = Modifier.padding(horizontal = Space.md, vertical = Space.xs),
+                        )
+                    }
+                }
+            }
+            if (reached.size > 5) {
+                Text(
+                    "更早的 ${reached.size - 5} 个也在记忆里。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.ink2,
+                )
+            }
         }
     }
 }
@@ -538,7 +643,7 @@ internal fun EmptyBox(content: @Composable androidx.compose.foundation.layout.Co
     Surface(
         shape = RoundedCornerShape(Radius.sm),
         color = MaterialTheme.colorScheme.surfaceVariant,
-        border = androidx.compose.foundation.BorderStroke(1.dp, LocalLilyPalette.current.line2),
+        border = androidx.compose.foundation.BorderStroke(SizeTokens.hairline, LocalLilyPalette.current.line2),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(

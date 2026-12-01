@@ -5,9 +5,12 @@ import dev.lily.agent.LocalTimeContext
 import dev.lily.api.ChatMessage
 import dev.lily.api.ChatRequest
 import dev.lily.api.ModelRole
+import dev.lily.app.image.FeedImagePrompt
+import dev.lily.app.image.FeedPhotoKind
 import dev.lily.app.life.FeedTexts
 import dev.lily.app.life.LifeSettings
 import dev.lily.app.settings.AppSettings
+import dev.lily.app.settings.ModelTuning
 import dev.lily.llm.LlmClientFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -19,6 +22,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import org.json.JSONObject
+import java.io.File
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -27,7 +32,10 @@ import java.time.ZoneId
  * 她的文字动态：按自己的生活设定 + 设备本地时间生一条（模型可用就用模型），
  * 模型没配 / 调用失败 / 返回不合规时退回模板，永远不空着、不报错。
  *
- * 时间一律取本机时区；23:00–4:59 不自动发，模板也不含「早安/晚安」这类会错时段的问候。
+ * 模型能同时给出配图规格（自拍 / 他拍 / 景物），按规格生成一张真实照片随动态发出；
+ * 生图不可用或失败时退回纯文字，不挡发布。
+ *
+ * 时间一律取本机时区；不按钟点挡发布，模板仍按当前时段选词，避免「凌晨说早安」。
  */
 class FeedEngine(
     private val store: FeedStore,
@@ -36,13 +44,33 @@ class FeedEngine(
     private val scope: CoroutineScope,
     private val clock: () -> Long = System::currentTimeMillis,
     private val zone: ZoneId = ZoneId.systemDefault(),
+    /** 昵称为空时的回退名（当前应用名）。 */
+    private val appName: String = "",
+    /** 她的头像：自拍与他拍都拿它当参考图，只锁长相与体型。 */
+    private val portraitFile: () -> File? = { null },
+    /** 生图链路：返回图片字节；null 表示未配置或失败，调用方退回纯文字。 */
+    private val generate: (suspend (prompt: String, reference: File?, size: String) -> ByteArray?)? = null,
 ) {
+    /** 一条待发布的动态：正文 + 可选的画面规格；[planned] 表示模型确实按 JSON 给过画面决定。 */
+    internal data class Draft(val text: String, val photo: PhotoSpec? = null, val planned: Boolean = true)
+
+    internal data class PhotoSpec(val kind: FeedPhotoKind, val description: String)
+
     companion object {
         const val MAX_PER_DAY = 3
         const val MIN_GAP_MILLIS = 4 * 60 * 60 * 1000L
-        const val MIN_HOUR = 5
-        const val MAX_HOUR = 22
         const val MAX_LENGTH = 80
+
+        /**
+         * 现场有别人在场，才轮得到「他拍」。
+         *
+         * 一个人吃饭、一个人走路时硬塞一张第三人称照片，会像有个隐形人跟着——
+         * 这类线索只在生活设定和画面描述里找，找不到就退回自拍。
+         */
+        internal val COMPANION_CUE = Regex(
+            "(朋友|同事|同学|家人|闺蜜|男友|女友|对象|伴侣|室友|一起|聚会|约会|同行|大家|我们|" +
+                "和.{0,4}(吃|喝|逛|看|聊|玩)|(帮|替|给).{0,2}拍)",
+        )
     }
 
     private val refreshLock = Mutex()
@@ -69,7 +97,7 @@ class FeedEngine(
             val part = partAt(now)
             val fromModel = if (current.chat.configured) {
                 try {
-                    modelPost(current, life, part, now)
+                    modelDraft(current, life, part, now)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -79,8 +107,28 @@ class FeedEngine(
                 null
             }
             currentCoroutineContext().ensureActive()
-            val text = fromModel ?: FeedTexts.template(life, part, now)
-            return store.add(text, now, if (fromModel != null) FeedStore.SOURCE_MODEL else FeedStore.SOURCE_TEMPLATE)
+            val draft = fromModel ?: Draft(FeedTexts.template(life, part, now), planned = false)
+            // 模型没按格式给画面决定时追一句「这条配什么图」，免得整条链路永远没有图。
+            val canIllustrate = generate != null && current.image.enabled
+            val spec = draft.photo ?: if (!draft.planned && fromModel != null && canIllustrate) {
+                runCatching { photoSpecFromModel(current, draft.text) }.getOrNull()
+            } else {
+                null
+            }
+            // 先落文字，再补图：生图失败、超时或提交失败都不能让整条动态消失。
+            currentCoroutineContext().ensureActive()
+            val post = store.addHer(
+                draft.text,
+                now,
+                if (fromModel != null) FeedStore.SOURCE_MODEL else FeedStore.SOURCE_TEMPLATE,
+            ) ?: return null
+            if (spec != null) {
+                val path = photoFor(spec, life, now).firstOrNull()
+                if (path != null && !store.setImages(post.id, listOf(path))) {
+                    runCatching { File(path).delete() }
+                }
+            }
+            return store.posts.value.firstOrNull { it.id == post.id } ?: post
         } finally {
             _writing.value = false
             refreshLock.unlock()
@@ -89,7 +137,6 @@ class FeedEngine(
 
     fun shouldPost(now: Long, posts: List<FeedStore.Post>): Boolean {
         val zoned = Instant.ofEpochMilli(now).atZone(zone)
-        if (zoned.hour !in MIN_HOUR..MAX_HOUR) return false
         val today = zoned.toLocalDate()
         val characterPosts = posts.filter { it.author == FeedStore.AUTHOR_HER }
         val todayCount = characterPosts.count { localDate(it.at) == today }
@@ -98,24 +145,158 @@ class FeedEngine(
         return last == 0L || now - last >= MIN_GAP_MILLIS
     }
 
+    /**
+     * 用户明确让她发一条时用：只守每天上限，不再被「刚自动发过一条」的 4 小时间隔挡住。
+     *
+     * 自动发动态仍走 [shouldPost]；否则她会在用户开口前刚发完一条，然后拒绝用户的要求，
+     * 表面看就像照片发不出去。
+     */
+    fun shouldPostExplicit(now: Long, posts: List<FeedStore.Post>): Boolean {
+        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val todayCount = posts.count { it.author == FeedStore.AUTHOR_HER && localDate(it.at) == today }
+        return todayCount < MAX_PER_DAY
+    }
+
     fun partAt(now: Long): DayPart = LocalTimeContext.dayPart(Instant.ofEpochMilli(now).atZone(zone).hour)
 
     private fun localDate(millis: Long): LocalDate = Instant.ofEpochMilli(millis).atZone(zone).toLocalDate()
 
-    private suspend fun modelPost(settings: AppSettings, life: LifeSettings, part: DayPart, now: Long): String? {
+    private suspend fun modelDraft(settings: AppSettings, life: LifeSettings, part: DayPart, now: Long): Draft? {
         val request = ChatRequest(
             listOf(
                 ChatMessage.system(
-                    "你在写一条只给自己看的日常动态，会显示在「动态」页。要求：" +
-                        "中文，1–2 句，不超过 45 字；写今天做了什么、看了什么、心情如何；用第一人称；" +
+                    "你在写一条只给自己看的日常动态，会显示在「动态」页。只输出一个 JSON 对象，不要解释：" +
+                        "{\"text\":\"动态正文\",\"photo\":{\"kind\":\"selfie|candid|scene\",\"description\":\"画面内容\"}}；" +
+                        "不想配图时 photo 写 null。" +
+                        "正文要求：中文，1–2 句，不超过 45 字；写今天做了什么、看了什么、心情如何；用第一人称；" +
                         "不写问候语（不要出现早安、晚安、早点睡）；不编造设定里没有的地点、宠物或事件；" +
-                        "严格按给出的时段写。只输出动态正文，不要引号，不要解释。",
+                        "严格按给出的时段写。" +
+                        "配图要求：大约一半的动态值得配一张照片，必须是真实生活照而不是插画。" +
+                        "selfie 是手机前置摄像头自拍（手持近景、轻微广角），不是对镜自拍，画面里不能有镜子和反光；" +
+                        "脸严格保持头像的样子，只换衣服、场景和动作。" +
+                        "candid 是别人替你拍，只有现场确实有另一个人能替你拍时才用（有同伴、有人帮忙），" +
+                        "独自一人时不要用 candid。" +
+                        "拍景物、小动物、宠物、日常物件时用 scene，正常拍摄视角，画面里不要有你的正脸。" +
+                        "description 用一句中文说清镜头里有什么。",
                 ),
                 ChatMessage.user(userPrompt(life, part, now)),
             ),
         )
-        val text = llm.create(settings.chat.toModelConfig(ModelRole.CHAT)).complete(request).text
-        return sanitize(text)
+        val text = llm.create(settings.chat.toModelConfig(ModelRole.CHAT).copy(temperature = ModelTuning.FEED)).complete(request).text
+        return parseDraft(text)
+    }
+
+    /** 解析模型的 JSON；老模型只给正文时按纯文字处理，解析不出正文返回 null 交给模板。 */
+    internal fun parseDraft(raw: String): Draft? {
+        val start = raw.indexOf('{')
+        val end = raw.lastIndexOf('}')
+        if (start >= 0 && end > start) {
+            val obj = runCatching { JSONObject(raw.substring(start, end + 1)) }.getOrNull()
+            val body = obj?.let { sanitize(it.optString("text")) }
+            // 有 JSON 外壳但解析不出正文：别把花括号和字段名当成动态发出去。
+            return if (obj != null && body != null) Draft(body, parsePhoto(obj.opt("photo"))) else null
+        }
+        return sanitize(raw)?.let { Draft(it, planned = false) }
+    }
+
+    private fun parsePhoto(value: Any?): PhotoSpec? {
+        val obj = value as? JSONObject ?: return null
+        val kind = FeedPhotoKind.of(obj.optString("kind")) ?: return null
+        return PhotoSpec(kind, obj.optString("description").trim().take(80))
+    }
+
+    /** 生活设定或画面描述里有没有「另有一个人在场」的线索。 */
+    internal fun hasCompanion(life: LifeSettings, description: String): Boolean =
+        COMPANION_CUE.containsMatchIn(listOf(life.doing, life.bio, description).joinToString(" "))
+
+    /** 按规格生成一张并落进 `feed/images`；任何一步失败都返回空列表，动态照常发文字。 */
+    private suspend fun photoFor(spec: PhotoSpec, life: LifeSettings, now: Long): List<String> {
+        val current = settings()
+        val image = current.image
+        val generator = generate ?: return emptyList()
+        if (!image.enabled) return emptyList()
+        val portrait = portraitFile()
+        // 自拍/他拍要参考图锁长相；没有头像或不许露脸时改拍景物，别硬塞一张没有脸的自拍。
+        val kind = when {
+            spec.kind != FeedPhotoKind.SCENE && (portrait == null || !image.includeSelfie) ->
+                FeedPhotoKind.SCENE
+            // 他拍必须有第二个人在场：设定和画面描述里都找不到同伴，就按自拍处理。
+            spec.kind == FeedPhotoKind.CANDID && !hasCompanion(life, spec.description) ->
+                FeedPhotoKind.SELFIE
+            else -> spec.kind
+        }
+        val prompt = FeedImagePrompt.build(
+            kind = kind,
+            description = spec.description,
+            name = current.persona.nameOr(appName),
+            life = life,
+            at = Instant.ofEpochMilli(now).atZone(zone).toLocalDateTime(),
+        )
+        val bytes = try {
+            generator.invoke(
+                prompt,
+                if (kind == FeedPhotoKind.SCENE) null else portrait,
+                // 人像竖图 4:5（1536×1920）；景物横图 4:3（2048×1536）。
+                if (kind == FeedPhotoKind.SCENE) "2048x1536" else "1536x1920",
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        val path = bytes?.let { store.saveImage(it) } ?: return emptyList()
+        return listOf(path)
+    }
+
+    /**
+     * 工具发出的动态是模型在聊天里写好的文字，没有画面规格；
+     * 发布后再异步问一句「这条该配什么图」，补一张上去，失败就保持纯文字。
+     */
+    fun attachPhoto(postId: String) {
+        scope.launch(Dispatchers.IO) { runCatching { attachPhotoNow(postId) } }
+    }
+
+    suspend fun attachPhotoNow(postId: String): String? {
+        val current = settings()
+        if (!current.image.enabled || generate == null) return null
+        val post = store.posts.value.firstOrNull {
+            it.id == postId && it.author == FeedStore.AUTHOR_HER && it.images.isEmpty()
+        } ?: return null
+        val body = post.text.trim()
+        if (body.isEmpty()) return null
+        val spec = if (current.chat.configured) {
+            runCatching { photoSpecFromModel(current, body) }.getOrNull()
+        } else {
+            null
+        } ?: PhotoSpec(FeedPhotoKind.SCENE, body)
+        val path = photoFor(spec, current.life.trimmed(), post.at).firstOrNull() ?: return null
+        // 动态已经不在了或已经有图：这张刚生成的文件没人引用，删掉，别留孤儿图。
+        if (!store.setImages(postId, listOf(path))) {
+            runCatching { File(path).delete() }
+            return null
+        }
+        return path
+    }
+
+    private suspend fun photoSpecFromModel(settings: AppSettings, body: String): PhotoSpec? {
+        val request = ChatRequest(
+            listOf(
+                ChatMessage.system(
+                    "为一条生活动态配一张照片。只输出 JSON：{\"kind\":\"selfie|candid|scene\",\"description\":\"画面内容\"}。" +
+                        "selfie 是手机前置自拍（手持近景、轻微广角），不是对镜自拍；" +
+                        "candid 是别人替她拍，只有现场确实有另一个人时才用，独自一人不要用；" +
+                        "拍景物、小动物、宠物、日常物件时用 scene，正常拍摄视角，画面里不要有她的正脸。" +
+                        "description 用一句中文说清镜头里有什么，不超过 40 字。",
+                ),
+                ChatMessage.user("动态正文：$body"),
+            ),
+        )
+        val raw = llm.create(settings.chat.toModelConfig(ModelRole.CHAT).copy(temperature = ModelTuning.FEED)).complete(request).text
+        val start = raw.indexOf('{')
+        val end = raw.lastIndexOf('}')
+        if (start < 0 || end <= start) return null
+        val obj = runCatching { JSONObject(raw.substring(start, end + 1)) }.getOrNull() ?: return null
+        return parsePhoto(obj)
     }
 
     private fun userPrompt(life: LifeSettings, part: DayPart, now: Long): String = buildString {

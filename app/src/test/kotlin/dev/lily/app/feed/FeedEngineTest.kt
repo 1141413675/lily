@@ -101,11 +101,48 @@ class FeedEngineTest {
         assertEquals(2, modelCalls)
     }
 
+    @Test
+    fun explicitPostIgnoresAutomaticGapButKeepsDailyCap() = runBlocking {
+        val store = FeedStore(folder.root)
+        store.add("刚自动发过一条", at(12), FeedStore.SOURCE_TEMPLATE)
+        val engine = engine(this, store, now = at(12))
+
+        // 自动发动态仍守 4 小时间隔。
+        assertFalse(engine.shouldPost(at(13), store.posts.value))
+        // 用户当面让她发，不再被刚发过的那条挡住。
+        assertTrue(engine.shouldPostExplicit(at(13), store.posts.value))
+
+        repeat(2) { store.add("今天第 ${it + 2} 条", at(14 + it), FeedStore.SOURCE_TEMPLATE) }
+        // 每天上限仍然有效。
+        assertFalse(engine.shouldPostExplicit(at(16), store.posts.value))
+    }
+
+    @Test
+    fun refreshPublishesTextEvenWhenPhotoGenerationFails() = runBlocking {
+        val store = FeedStore(folder.root)
+        val engine = engine(
+            this,
+            store,
+            model = {
+                ChatResponse("""{"text":"傍晚在咖啡馆坐了一会儿。","photo":{"kind":"selfie","description":"窗边自拍"}}""")
+            },
+            generate = { _, _, _ -> null },
+        )
+
+        val post = assertNotNull(engine.refreshNow())
+        assertEquals("傍晚在咖啡馆坐了一会儿。", post.text)
+        assertTrue(post.images.isEmpty())
+        assertEquals(1, store.posts.value.size)
+        // 生图失败不留孤儿文件。
+        assertTrue(store.imagesDir().listFiles().orEmpty().isEmpty())
+    }
+
     private fun engine(
         scope: CoroutineScope,
         store: FeedStore,
         now: Long = at(12),
         model: (suspend () -> ChatResponse)? = null,
+        generate: (suspend (prompt: String, reference: java.io.File?, size: String) -> ByteArray?)? = null,
     ): FeedEngine = FeedEngine(
         store = store,
         settings = {
@@ -123,6 +160,7 @@ class FeedEngineTest {
         scope = scope,
         clock = { now },
         zone = zone,
+        generate = generate,
     )
 
     private fun at(hour: Int): Long =

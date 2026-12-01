@@ -18,6 +18,19 @@ data class Point(val x: Int, val y: Int) {
     }
 }
 
+/** Where to look inside a scrollable area: which side of the content to bring into view. */
+@Serializable
+enum class ScrollDirection {
+    /** 往回看上面的内容（手指向下滑）。 */
+    UP,
+
+    /** 往下看后面的内容（手指向上滑）。 */
+    DOWN,
+
+    LEFT,
+    RIGHT,
+}
+
 /** A rectangle in normalized 0..1000 coordinates. */
 @Serializable
 data class Bounds(val left: Int, val top: Int, val right: Int, val bottom: Int) {
@@ -81,6 +94,36 @@ sealed class Action {
 
     @Serializable @SerialName("swipe")
     data class Swipe(val from: Point, val to: Point, val durationMs: Long = 300, override val target: String? = null, override val reason: String? = null) : Action()
+
+    /**
+     * Scrolls a list or page by content direction, using the accessibility scroll actions first.
+     * [nodeId] names the scrollable container; without it the largest scrollable area on screen is
+     * used, and non-scrollable screens fall back to a touch gesture.
+     */
+    @Serializable @SerialName("scroll")
+    data class Scroll(
+        val direction: ScrollDirection = ScrollDirection.DOWN,
+        val nodeId: Int? = null,
+        /** How many screens to move; 1 by default, capped by the device. */
+        val pages: Int = 1,
+        override val target: String? = null,
+        override val reason: String? = null,
+    ) : Action()
+
+    /**
+     * Scrolls until a node is on screen: by [text] (found by scrolling and re-reading each time) or
+     * by a [nodeId] that is present but clipped. Used to reveal a target before tapping it.
+     */
+    @Serializable @SerialName("scroll_to")
+    data class ScrollTo(
+        val text: String? = null,
+        val nodeId: Int? = null,
+        val direction: ScrollDirection = ScrollDirection.DOWN,
+        /** Scroll attempts; 6 by default, capped by the device. */
+        val maxScrolls: Int = 6,
+        override val target: String? = null,
+        override val reason: String? = null,
+    ) : Action()
 
     /** Types into the focused editable field, or into [nodeId] when given. */
     @Serializable @SerialName("type")

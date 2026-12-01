@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForwardIos
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -49,7 +48,10 @@ internal fun ChatInfoScreen(
     graph: AppGraph,
     conversation: AppGraph.Conversation,
     onBack: () -> Unit,
-    onOpenPersona: () -> Unit,
+    /** 她的主页：看资料，也能就地改。 */
+    onOpenHome: () -> Unit,
+    /** 主页不展示的声音、表情、生活图库与相处方式。 */
+    onOpenRoleSettings: () -> Unit,
     onOpenCompanionship: () -> Unit,
     onOpenAppearance: () -> Unit,
     onOpenStyleSamples: () -> Unit,
@@ -58,8 +60,6 @@ internal fun ChatInfoScreen(
     val palette = LocalLilyPalette.current
     val settings by conversation.effectiveSettings.collectAsStateWithLifecycle()
     val name = settings.persona.nameOr(stringResource(R.string.app_name))
-    // 称呼跟角色的性别走：她是「她」，他是「他」，没指定就是「TA」。
-    val ta = settings.persona.gender.pronoun
     val agents by graph.agentDirectory.agents.collectAsStateWithLifecycle()
     val primaryState by graph.agentDirectory.primary.collectAsStateWithLifecycle()
     val blocked = agents.firstOrNull { it.id == conversation.id }?.blocked
@@ -73,7 +73,7 @@ internal fun ChatInfoScreen(
             Modifier.fillMaxWidth().padding(vertical = Space.lg),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            PortraitAvatar(graph, 64.dp, store = conversation.portrait)
+            PortraitAvatar(graph, SizeTokens.avatarProfile, store = conversation.portrait)
             Spacer(Modifier.height(Space.md))
             Text(
                 name,
@@ -87,21 +87,22 @@ internal fun ChatInfoScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 color = palette.ink2,
             )
-            TextButton(onClick = onOpenPersona) {
-                // §3：可读文字只有 ink / ink2 两级，accent 不承载正文。
-                Text("查看主页", color = palette.ink2, style = MaterialTheme.typography.bodyMedium)
-            }
-
         }
 
         HorizontalDivider(color = palette.line)
         Spacer(Modifier.height(Space.xl))
 
-        SettingsGroup("关于${ta}") {
+        SettingsGroup("关于${name}") {
             SettingsRow(
-                title = "角色设置",
-                description = "名字、说话方式、声音",
-                onClick = onOpenPersona,
+                title = "主页",
+                description = "看她，也能改资料",
+                onClick = onOpenHome,
+                trailing = { ForwardChevron(palette.ink2) },
+            )
+            SettingsRow(
+                title = "更多设置",
+                description = "声音、表情、生活图库、相处方式",
+                onClick = onOpenRoleSettings,
                 trailing = { ForwardChevron(palette.ink2) },
             )
             // 发图是**每个角色自己的**开关，所以放在这里，不放在「我的」。
@@ -111,10 +112,10 @@ internal fun ChatInfoScreen(
             // settings 已经是覆盖后的，拿它做比较会切不回「跟随默认」。
             val globalDefault = graph.settings.current.image.enabled
             SettingsRow(
-                title = "允许${ta}发图",
+                title = "允许${name}发图",
                 description = when (override) {
-                    true -> "${ta}可以按聊天内容生成图片"
-                    false -> "${ta}不会发图"
+                    true -> "${name}可以按聊天内容生成图片"
+                    false -> "${name}不会发图"
                     null -> "跟随默认（当前${if (globalDefault) "允许" else "不允许"}）"
                 },
                 trailing = {
@@ -129,7 +130,7 @@ internal fun ChatInfoScreen(
             if (override != null) {
                 SettingsRow(
                     title = "跟随默认设置",
-                    description = "以后「我的 → 发图设置」改了默认，${ta}也跟着变",
+                    description = "以后「我的 → 发图设置」改了默认，${name}也跟着变",
                     onClick = { conversation.setImagesEnabled(null) },
                 )
             }
@@ -142,29 +143,29 @@ internal fun ChatInfoScreen(
             // 语气示例是**每个角色自己**的：她学的示范只来自她自己说过的话。
             SettingsRow(
                 title = stringResource(R.string.style_samples_entry),
-                description = stringResource(R.string.style_samples_entry_desc, ta),
+                description = stringResource(R.string.style_samples_entry_desc, name),
                 onClick = onOpenStyleSamples,
                 trailing = { ForwardChevron(palette.ink2) },
             )
         }
 
-        Spacer(Modifier.height(Radius.lg * 2))
+        Spacer(Modifier.height(Space.block))
 
         SettingsGroup("聊天背景") {
             SettingsRow(
                 title = "这个角色的背景",
-                description = "可以跟全局一样，也可以给${ta}单独换一张",
+                description = "可以跟全局一样，也可以给${name}单独换一张",
                 onClick = onOpenAppearance,
                 trailing = { ForwardChevron(palette.ink2) },
             )
         }
 
-        Spacer(Modifier.height(Radius.lg * 2))
+        Spacer(Modifier.height(Space.block))
 
-        SettingsGroup("${ta}与你的边界") {
+        SettingsGroup("${name}与你的边界") {
             SettingsRow(
-                title = "拉黑${ta}",
-                description = "${ta}的主动消息、来电、做梦推送都会停下；历史和你说过的话都还在",
+                title = "拉黑${name}",
+                description = "${name}的主动消息、来电、做梦推送都会停下；历史和你说过的话都还在",
                 trailing = {
                     LilySwitch(
                         checked = blocked,
@@ -174,51 +175,40 @@ internal fun ChatInfoScreen(
             )
         }
 
-        Spacer(Modifier.height(Radius.lg * 2))
+        Spacer(Modifier.height(Space.block))
 
         OutlinedButton(
             onClick = { if (!deleting) confirming = true },
             enabled = !deleting,
-            modifier = Modifier.fillMaxWidth().height(48.dp),
+            modifier = Modifier.fillMaxWidth().height(SizeTokens.touchTarget),
             shape = RoundedCornerShape(Radius.md),
-            border = BorderStroke(1.dp, palette.line),
+            border = BorderStroke(SizeTokens.hairline, palette.line),
         ) {
-            Text("删除${ta}", color = palette.danger, fontSize = TypeScale.body.size, lineHeight = TypeScale.body.line, fontWeight = FontWeight.Medium)
+            Text("删除${name}", color = palette.danger, fontSize = TypeScale.body.size, lineHeight = TypeScale.body.line, fontWeight = FontWeight.Medium)
         }
         Spacer(Modifier.height(Space.lg))
         Text(
-            "删除之后，${ta}会先进「最近删除」，15 天内还能找回来。过了这 15 天，${ta}的对话、照片、记忆、关系档案和通话记录才会真正清空。",
+            "删除之后，${name}会先进「最近删除」，15 天内还能找回来。过了这 15 天，${name}的对话、照片、记忆、关系档案和通话记录才会真正清空。",
             style = MaterialTheme.typography.bodyMedium,
             color = palette.ink2,
         )
     }
 
     if (confirming) {
-        AlertDialog(
-            onDismissRequest = { confirming = false },
-            title = { Text("删除$name？") },
-            text = {
-                Text("${ta}会先被放进「最近删除」，15 天内随时可以恢复。这 15 天里${ta}的对话、照片、记忆都还留着；到期之后才会真正清空，那之后就找不回来了。")
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirming = false
-                        deleting = true
-                        scope.launch {
-                            val ok = withContext(Dispatchers.IO) { graph.trashAgent(conversation.id) }
-                            deleting = false
-                            if (ok) onDeleted()
-                        }
-                    },
-                ) {
-                    Text("删除", color = palette.danger)
+        ConfirmDangerDialog(
+            title = "删除$name？",
+            text = "${name}会先被放进「最近删除」，15 天内随时可以恢复。这 15 天里${name}的对话、照片、记忆都还留着；到期之后才会真正清空，那之后就找不回来了。",
+            confirmLabel = "删除",
+            onConfirm = {
+                confirming = false
+                deleting = true
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) { graph.trashAgent(conversation.id) }
+                    deleting = false
+                    if (ok) onDeleted()
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { confirming = false }) { Text("再想想", color = palette.ink2) }
-            },
-            containerColor = palette.surface,
+            onDismiss = { confirming = false },
         )
     }
 }

@@ -44,6 +44,10 @@ class WebServerTest {
     private fun create(s: WebServer, code: String? = null) = request(s, "/api/session", code = code, body = "{}").json.str("sessionId")
     private fun events(text: String) = text.lineSequence().filter { it.startsWith("data: ") }
         .map { Json.parseToJsonElement(it.removePrefix("data: ")).jsonObject }.toList()
+    /** 本轮 user 内容最前面带时空坐标（`[此刻 …]`，见 LocalTimeContext.marker）；假模型只认用户真正说的那句话。 */
+    private fun userSaid(request: ChatRequest): String =
+        request.messages.last { it.role == ChatRole.USER }.text.lineSequence()
+            .dropWhile { it.startsWith("[此刻 ") }.joinToString("\n")
     private fun chatBody(message: String = "read", url: String? = null): String = buildJsonObject {
         put("message", message)
         put("model", buildJsonObject { put("baseUrl", "https://llm.invalid"); put("model", "fake"); put("apiKey", "llm-secret-123") })
@@ -59,7 +63,7 @@ class WebServerTest {
         override val config = config
         override suspend fun complete(request: ChatRequest): ChatResponse {
             if (request.messages.last().role == ChatRole.TOOL) return ChatResponse("完成 llm-secret-123 mcp-secret-456")
-            val message = request.messages.last { it.role == ChatRole.USER }.text
+            val message = userSaid(request)
             val call = when (message) {
                 "reminder" -> ToolCall("1", "reminder_set", """{"text":"喝水,带伞;\\\n出门","at":"2099-11-03T18:30"}""")
                 "memory" -> ToolCall("1", "memory_write", """{"title":"家","observations":[{"category":"地址","content":"北京"}]}""")

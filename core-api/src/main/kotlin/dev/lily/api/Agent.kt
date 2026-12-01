@@ -77,4 +77,11 @@ interface Agent {
      * 容易顺着旧答案往下写，就不是"重新生成"了。
      */
     suspend fun forgetTurn(userMessage: String)
+
+    /**
+     * 记下用户对某条消息的反应（例如贴了一个表情），下一轮对话会带上。
+     *
+     * 不触发回复，也不算一轮对话；不需要这个能力的实现可以不管。
+     */
+    suspend fun noteReaction(note: String) {}
 }

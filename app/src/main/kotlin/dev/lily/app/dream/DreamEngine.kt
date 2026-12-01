@@ -9,6 +9,7 @@ import dev.lily.api.Note
 import dev.lily.api.Observation
 import dev.lily.app.MessageSource
 import dev.lily.app.settings.AppSettings
+import dev.lily.app.settings.ModelTuning
 import dev.lily.llm.LlmClientFactory
 import dev.lily.memory.BasicMemoryFormat
 import dev.lily.memory.Permalinks
@@ -188,7 +189,7 @@ class DreamEngine(
             jsonMode = true,
         )
         _status.value = "正在整理记忆…"
-        val client = llm.create(settings().chat.toModelConfig(ModelRole.CHAT))
+        val client = llm.create(settings().chat.toModelConfig(ModelRole.CHAT).copy(temperature = ModelTuning.MEMORY))
         val response = try {
             client.complete(request)
         } catch (e: LlmException) {

@@ -25,6 +25,8 @@ class ImageGenerator(private val http: OkHttpClient = LlmClients.sharedHttp) {
         model: String,
         prompt: String,
         reference: File?,
+        /** "2K" 为方档；也可传具体像素，如 1536x1920（4:5）。 */
+        size: String = "2K",
     ): ByteArray? = withContext(Dispatchers.IO) {
         if (baseUrl.isBlank() || apiKey.isBlank() || prompt.isBlank()) return@withContext null
         val client = http.newBuilder()
@@ -36,7 +38,7 @@ class ImageGenerator(private val http: OkHttpClient = LlmClients.sharedHttp) {
             // 优先直接要 base64；个别部署不支持 b64 时用 URL 再试一次。
             for (format in listOf("b64_json", "url")) {
                 try {
-                    return@withContext post(client, url, apiKey, model, prompt, reference, format)
+                    return@withContext post(client, url, apiKey, model, prompt, reference, format, size)
                         ?.takeIf { it.isNotEmpty() }
                 } catch (e: HttpResponseException) {
                     if (e.code != 400) break
@@ -56,12 +58,13 @@ class ImageGenerator(private val http: OkHttpClient = LlmClients.sharedHttp) {
         prompt: String,
         reference: File?,
         format: String,
+        size: String,
     ): ByteArray? {
         val body = JSONObject().apply {
             put("model", model)
             put("prompt", prompt.take(MAX_PROMPT))
-            // Seedream 5.x 官方示例同样是 2K 档；response_format 支持 url，b64_json 失败会自动重试。
-            put("size", "2K")
+            // 方档 2K 由聊天发图沿用；动态按画面需要传具体像素（4:5 / 4:3）。
+            put("size", size)
             put("response_format", format)
             put("watermark", false)
             // 5.x 文档未提供组图参数，只在 4.x 及更早的 Seedream 上关闭组图，避免 5.x 因未知参数被拒。
@@ -110,14 +113,14 @@ class ImageGenerator(private val http: OkHttpClient = LlmClients.sharedHttp) {
 
     companion object {
         private const val TIMEOUT_SECONDS = 120L
-        private const val MAX_PROMPT = 800
+        private const val MAX_PROMPT = 1000
         private val JSON = "application/json; charset=utf-8".toMediaType()
     }
 }
 
 /**
- * 把当前这轮对话、人设与生活设定拼成图片提示词；不写入任何 Key。
- * 提示词必须锚定对话里的具体细节（在做什么、手里拿什么、在哪、时间与光线），不能退化成随机生活场景。
+ * 聊天发图的提示词：只负责把对话、人设、生活设定收成参数，
+ * 具体镜头几何与公共约束全部交给 [PhotoPrompt]，与动态配图共用同一套模板。
  */
 object ImagePrompt {
     fun build(
@@ -136,22 +139,21 @@ object ImagePrompt {
             .map { it.trim() }
             .filter { it.isNotBlank() }
             .joinToString("，")
-        val scene = if (details.isBlank()) "她的日常生活里" else details
-        val moment = momentOf(at.hour)
-        val light = lightOf(at.hour)
+        val scene = if (details.isBlank()) "角色的日常生活里" else details
         val anchor = "画面必须对应对话里提到的动作、饮品、物件与地点，不要把随机生活场景套进来。"
-        return if (selfie) {
-            "手机前置自拍，画面里是${name}本人；保持与参考图相同的五官、发型、年龄与肤色。" +
-                "此刻是${moment}，${light}；${scene}。对话里刚发生的是：$hint。$anchor" +
-                "真实手机照片，轻度手持感，不过度美颜，无文字、无水印。"
-        } else {
-            "第一人称视角的生活随手拍（${name}本人不出镜）：$hint。" +
-                "此刻是${moment}，${light}；${scene}。$anchor" +
-                "真实手机照片，生活化，自然光，无文字、无水印。"
-        }.take(800)
+        return PhotoPrompt.build(
+            shot = if (selfie) PhotoShot.SELFIE else PhotoShot.OBJECT,
+            name = name,
+            moment = momentOf(at.hour),
+            light = lightOf(at.hour),
+            life = scene,
+            context = hint,
+            extra = anchor,
+            frame = if (selfie) "竖构图，" else "",
+        )
     }
 
-    private fun momentOf(hour: Int): String = when (hour) {
+    internal fun momentOf(hour: Int): String = when (hour) {
         in 5..7 -> "清晨"
         in 8..10 -> "上午"
         in 11..13 -> "中午"
@@ -161,7 +163,7 @@ object ImagePrompt {
         else -> "深夜"
     }
 
-    private fun lightOf(hour: Int): String = when (hour) {
+    internal fun lightOf(hour: Int): String = when (hour) {
         in 6..8 -> "柔和的晨光从侧面进来"
         in 9..15 -> "明亮的自然日光"
         in 16..18 -> "偏暖的低角度夕光"
@@ -169,3 +171,60 @@ object ImagePrompt {
         else -> "只开着一盏小灯的室内"
     }
 }
+
+/** 她动态里照片的拍摄方式：自拍、别人替她拍、只拍生活景物。 */
+enum class FeedPhotoKind {
+    SELFIE,
+    CANDID,
+    SCENE;
+
+    companion object {
+        fun of(raw: String): FeedPhotoKind? = when (raw.trim().lowercase()) {
+            "selfie", "自拍" -> SELFIE
+            "candid", "抓拍", "被人拍" -> CANDID
+            "scene", "scenery", "景物", "风景", "生活", "物件" -> SCENE
+            else -> null
+        }
+    }
+}
+
+/**
+ * 动态配图提示词：只把动态的画面规格翻成 [PhotoShot] 与画幅，
+ * 镜头几何、锁脸、禁镜面、真实摄影风格都交给 [PhotoPrompt] 这一份模板。
+ */
+object FeedImagePrompt {
+    fun build(
+        kind: FeedPhotoKind,
+        description: String,
+        name: String,
+        life: LifeSettings,
+        at: java.time.LocalDateTime = java.time.LocalDateTime.now(),
+    ): String {
+        val detail = description.lineSequence().map { it.trim() }.filter { it.isNotBlank() }
+            .joinToString(" ").take(80)
+        val scene = listOf(life.city, life.doing, life.routine, life.media)
+            .map { it.trim() }.filter { it.isNotBlank() }.joinToString("，")
+        // 宠物只在景物照里作为画面内容出现，不塞进人像的生活摘要里。
+        val pet = life.pet.trim()
+        val lifeText = if (kind == FeedPhotoKind.SCENE && pet.isNotBlank()) {
+            listOf(scene, pet).filter { it.isNotBlank() }.joinToString("，")
+        } else {
+            scene
+        }
+        val shot = when (kind) {
+            FeedPhotoKind.SELFIE -> PhotoShot.SELFIE
+            FeedPhotoKind.CANDID -> PhotoShot.CANDID
+            FeedPhotoKind.SCENE -> PhotoShot.SCENE
+        }
+        return PhotoPrompt.build(
+            shot = shot,
+            name = name,
+            moment = ImagePrompt.momentOf(at.hour),
+            light = ImagePrompt.lightOf(at.hour),
+            life = lifeText,
+            context = detail,
+            frame = if (kind == FeedPhotoKind.SCENE) "横构图 4:3，" else "竖构图 4:5，",
+        )
+    }
+}
+

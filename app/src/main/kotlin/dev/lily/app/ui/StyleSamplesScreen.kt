@@ -36,13 +36,11 @@ internal fun StyleSamplesScreen(
     val store = graph.styleSamplesFor(conversation.id)
     val settings by conversation.effectiveSettings.collectAsStateWithLifecycle()
     val name = settings.persona.nameOr(stringResource(R.string.app_name))
-    // 称呼跟角色的性别走：她是「她」，他是「他」，没指定就是「TA」。
-    val ta = settings.persona.gender.pronoun
     val pinned by store.pinned.collectAsStateWithLifecycle()
     val candidates by store.candidates.collectAsStateWithLifecycle()
 
     SettingsSubpage(stringResource(R.string.style_samples_title), onBack) {
-        SettingsNote(stringResource(R.string.style_samples_intro, name, ta))
+        SettingsNote(stringResource(R.string.style_samples_intro, name))
 
         if (pinned.isNotEmpty()) {
             SettingsGroup(stringResource(R.string.style_samples_pinned)) {
@@ -54,7 +52,7 @@ internal fun StyleSamplesScreen(
 
         SettingsGroup(stringResource(R.string.style_samples_candidates)) {
             if (candidates.isEmpty()) {
-                SettingsNote(stringResource(R.string.style_samples_empty, ta))
+                SettingsNote(stringResource(R.string.style_samples_empty, name))
             } else {
                 candidates.take(30).forEach { sample ->
                     StyleSampleRow(sample, store)

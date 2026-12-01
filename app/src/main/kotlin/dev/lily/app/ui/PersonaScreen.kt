@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -43,10 +42,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.lily.app.AppGraph
 import dev.lily.app.R
 import dev.lily.app.chat.EmojiStyle
+import dev.lily.app.life.LifeClock
 import dev.lily.app.life.LifeSettings
 import dev.lily.app.media.SceneryStore
+import dev.lily.app.persona.Expression
 import dev.lily.app.persona.Gender
+import dev.lily.app.persona.Length
 import dev.lily.app.persona.PersonaSettings
+import dev.lily.app.persona.SelfRef
+import dev.lily.app.persona.Tone
 import dev.lily.app.persona.VoiceOption
 import dev.lily.app.persona.Doubao3Voices
 import dev.lily.app.persona.Voices
@@ -82,7 +86,7 @@ fun PersonaScreen(
     val appName = stringResource(R.string.app_name)
     val displayName = persona.nameOr(appName)
     var editing by rememberSaveable { mutableStateOf<AgentProfileField?>(null) }
-    var editingAvatar by rememberSaveable { mutableStateOf(false) }
+    var editingCustomSelf by remember { mutableStateOf(false) }
     var resetConfirm by remember { mutableStateOf(false) }
     var clearLifeConfirm by remember { mutableStateOf(false) }
     var previewVoice by remember { mutableStateOf<String?>(null) }
@@ -108,55 +112,48 @@ fun PersonaScreen(
 
     DisposableEffect(speaker) { onDispose { speaker.stop() } }
     val palette = LocalLilyPalette.current
-    if (editingAvatar) {
-        SettingsSubpage("角色头像", onBack = { editingAvatar = false }) {
-            PortraitCard(graph, store = portraitStore)
-        }
-        return
-    }
 
     val today = LocalDate.now()
-    val birthday = persona.profileBirthdayText()
-    val age = persona.ageAt(today)
-    SettingsSubpage("${displayName}的设置", onBack) {
+    SettingsSubpage("更多设置", onBack) {
         if (saveError) InlineError("保存失败，请重试。")
-        ProfileGroup("基本资料") {
-            ProfileRow(
-                "头像",
-                value = null,
-                trailingContent = { PortraitAvatar(graph, SizeTokens.avatarHeader, store = portraitStore) },
-                onClick = { editingAvatar = true },
+        // 头像、名字、性别、生日、家乡、简介、关于她、生活已经搬到主页就地改；
+        // 这里只留主页不展示的行为配置。
+        ProfileGroup("相处方式") {
+            ChoiceRow(
+                title = "自称",
+                options = SelfRef.entries,
+                selected = persona.selfRef,
+                label = { it.choiceLabel() },
+                onPick = { update(persona.copy(selfRef = it)) },
             )
-            AgentProfileRow(AgentProfileField.NICKNAME, settings) { editing = it }
-            AgentProfileRow(AgentProfileField.GENDER, settings) { editing = it }
-            ProfileRow(
-                "生日",
-                birthday,
-                hint = if (birthday != null) "年龄按生日实时算" else "1998-03-05，留空用固定年龄",
-                onClick = { editing = AgentProfileField.BIRTHDAY },
-            )
-            if (birthday != null) {
-                ProfileRow("年龄", age?.let { "$it 岁 · 由生日计算" }, editable = false)
-            } else {
-                ProfileRow("年龄", age?.let { "$it 岁" }, onClick = { editing = AgentProfileField.AGE })
+            if (persona.selfRef == SelfRef.CUSTOM) {
+                ProfileRow(
+                    "自定义称呼",
+                    persona.customSelf.takeIf { it.isNotBlank() },
+                    onClick = { editingCustomSelf = true },
+                )
             }
-            AgentProfileRow(AgentProfileField.HOMETOWN, settings) { editing = it }
-            AgentProfileRow(AgentProfileField.CITY, settings) { editing = it }
-        }
-        ProfileGroup("生活") {
-            AgentProfileRow(AgentProfileField.EDUCATION, settings) { editing = it }
-            AgentProfileRow(AgentProfileField.PET, settings) { editing = it }
-            AgentProfileRow(AgentProfileField.RELATIONSHIP, settings) { editing = it }
-            AgentProfileRow(AgentProfileField.LIFESTYLE, settings) { editing = it }
-        }
-        ProfileGroup("关于角色") {
-            AgentProfileRow(AgentProfileField.APPEARANCE, settings) { editing = it }
-            AgentProfileRow(AgentProfileField.PERSONALITY, settings) { editing = it }
-            AgentProfileRow(AgentProfileField.SPEECH_STYLE, settings) { editing = it }
-            AgentProfileRow(AgentProfileField.BACKGROUND, settings) { editing = it }
-        }
-        ProfileGroup("角色设定") {
-            AgentProfileRow(AgentProfileField.BIO, settings) { editing = it }
+            ChoiceRow(
+                title = "说话的样子",
+                options = Tone.entries,
+                selected = persona.tone,
+                label = { it.label },
+                onPick = { update(persona.copy(tone = it)) },
+            )
+            ChoiceRow(
+                title = "说多少",
+                options = Length.entries,
+                selected = persona.length,
+                label = { it.label },
+                onPick = { update(persona.copy(length = it)) },
+            )
+            ChoiceRow(
+                title = "距离感",
+                options = Expression.entries,
+                selected = persona.expression,
+                label = { it.label },
+                onPick = { update(persona.copy(expression = it)) },
+            )
         }
 
         if (isPrimary && settings.personaVoiceNotice) {
@@ -192,8 +189,15 @@ fun PersonaScreen(
         }
 
         ProfileGroup("生活细节") {
+            // 主页只展示概况；常驻城市与宠物这类细节仍在这里改。
+            AgentProfileRow(AgentProfileField.CITY, settings) { editing = it }
+            AgentProfileRow(AgentProfileField.PET, settings) { editing = it }
             AgentProfileRow(AgentProfileField.DOING, settings) { editing = it }
             AgentProfileRow(AgentProfileField.ROUTINE, settings) { editing = it }
+            AgentProfileRow(AgentProfileField.WAKE_AT, settings) { editing = it }
+            AgentProfileRow(AgentProfileField.SLEEP_AT, settings) { editing = it }
+            AgentProfileRow(AgentProfileField.WORK_HOURS, settings) { editing = it }
+            AgentProfileRow(AgentProfileField.CURRENT_CITY, settings) { editing = it }
             AgentProfileRow(AgentProfileField.MEDIA, settings) { editing = it }
             AgentProfileRow(AgentProfileField.LIFE_BIO, settings) { editing = it }
         }
@@ -205,7 +209,7 @@ fun PersonaScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            ScenerySection(sceneryStore, pronoun = persona.pronoun)
+            ScenerySection(sceneryStore, pronoun = persona.nameOr(stringResource(R.string.app_name)))
             TextButton(
                 enabled = !settings.life.isEmpty,
                 onClick = { clearLifeConfirm = true },
@@ -224,6 +228,8 @@ fun PersonaScreen(
                     picked.takeIf { Voices.vendorOf(it) == provider } ?: Voices.doubaoDefault(persona.gender)
                 dev.lily.app.settings.VoiceVendor.DOUBAO3 ->
                     picked.takeIf { Voices.vendorOf(it) == provider } ?: Voices.doubao3Default(persona.gender)
+                dev.lily.app.settings.VoiceVendor.DEEPSEEK ->
+                    picked.takeIf { Voices.vendorOf(it) == provider } ?: Voices.deepseekDefault(persona.gender)
                 dev.lily.app.settings.VoiceVendor.SILICONFLOW ->
                     picked.takeIf { Voices.vendorOf(it) == provider } ?: Voices.defaultVoice(persona.gender)
                 // 其它家音色 id 各不相同：人设里选的那个就用自己的，没选就用这一家的默认。
@@ -241,6 +247,7 @@ fun PersonaScreen(
                         val fallback = when (provider) {
                             dev.lily.app.settings.VoiceVendor.DOUBAO -> Voices.doubaoDefault(persona.gender)
                             dev.lily.app.settings.VoiceVendor.DOUBAO3 -> Voices.doubao3Default(persona.gender)
+                            dev.lily.app.settings.VoiceVendor.DEEPSEEK -> Voices.deepseekDefault(persona.gender)
                             else -> Voices.defaultVoice(persona.gender)
                         }
                         update(persona.copy(voice = fallback, voiceChosen = true))
@@ -252,7 +259,7 @@ fun PersonaScreen(
                 !dev.lily.app.voice.VoiceRouting.realtimeSupports(settings.realtime.baseUrl, current)
             ) {
                 Text(
-                    "克隆音色用于朗读、语音消息与免提通话；实时通话仍用 TA 自己的音色。",
+                    "克隆音色用于朗读、语音消息与免提通话；实时通话仍用角色自己的音色。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -303,7 +310,7 @@ fun PersonaScreen(
                         }
                     }
                 },
-                avatar = { PortraitAvatar(graph, 52.dp, store = portraitStore) },
+                avatar = { PortraitAvatar(graph, SizeTokens.avatarRow, store = portraitStore) },
             )
             Column(Modifier.fillMaxWidth().padding(top = Space.sm)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -361,6 +368,20 @@ fun PersonaScreen(
         TextButton(onClick = { resetConfirm = true }) { Text(stringResource(R.string.persona_reset)) }
     }
 
+    if (editingCustomSelf) {
+        ProfileTextEditDialog(
+            title = "自定义称呼",
+            initial = persona.customSelf,
+            hint = "她怎么称呼自己",
+            maxLength = PersonaSettings.MAX_SELF,
+            onDismiss = { editingCustomSelf = false },
+            onConfirm = { value ->
+                if (update(persona.copy(customSelf = value, selfRef = SelfRef.CUSTOM))) {
+                    editingCustomSelf = false
+                }
+            },
+        )
+    }
     editing?.let { field ->
         AgentProfileEditDialog(
             field = field,
@@ -371,34 +392,26 @@ fun PersonaScreen(
         )
     }
     if (clearLifeConfirm) {
-        AlertDialog(
-            onDismissRequest = { clearLifeConfirm = false },
-            title = { Text("清空生活设定") },
-            text = { Text("会清空常驻城市、宠物和生活细节。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (save(settings.copy(life = LifeSettings.EMPTY))) clearLifeConfirm = false
-                }) { Text("清空") }
-            },
-            dismissButton = { TextButton(onClick = { clearLifeConfirm = false }) { Text("取消") } },
+        ConfirmDangerDialog(
+            title = "清空生活设定",
+            text = "会清空常驻城市、宠物和生活细节，清空后无法恢复。",
+            confirmLabel = "清空",
+            onConfirm = { if (save(settings.copy(life = LifeSettings.EMPTY))) clearLifeConfirm = false },
+            onDismiss = { clearLifeConfirm = false },
+            dismissOnConfirm = false,
         )
     }
     if (resetConfirm) {
-        AlertDialog(
-            onDismissRequest = { resetConfirm = false },
-            title = { Text(stringResource(R.string.persona_reset)) },
-            text = { Text("会清空填写的角色资料和人设，并恢复默认性别和表达方式。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    val resetName = if (isPrimary) appName else persona.nickname
-                    if (update(PersonaSettings.reset(persona).copy(nickname = resetName))) {
-                        resetConfirm = false
-                    }
-                }) { Text(stringResource(R.string.persona_reset_yes)) }
+        ConfirmDangerDialog(
+            title = stringResource(R.string.persona_reset),
+            text = "会清空填写的角色资料和人设，并恢复默认性别和表达方式。",
+            confirmLabel = stringResource(R.string.persona_reset_yes),
+            onConfirm = {
+                val resetName = if (isPrimary) appName else persona.nickname
+                if (update(PersonaSettings.reset(persona).copy(nickname = resetName))) resetConfirm = false
             },
-            dismissButton = {
-                TextButton(onClick = { resetConfirm = false }) { Text(stringResource(R.string.persona_reset_no)) }
-            },
+            onDismiss = { resetConfirm = false },
+            dismissOnConfirm = false,
         )
     }
 }
@@ -495,6 +508,10 @@ private enum class AgentProfileField(
     BIO("人设", "写角色是谁、怎么说话、在意什么", multiline = true, maxLength = PersonaSettings.MAX_BIO),
     DOING("在做什么", "比如：在小书店选书，周三休息", maxLength = LifeSettings.MAX_DOING),
     ROUTINE("作息", "比如：七点起，十一点半睡", maxLength = LifeSettings.MAX_ROUTINE),
+    WAKE_AT("几点起", "比如：07:00，用来推算此刻在做什么", maxLength = LifeSettings.MAX_WAKE_AT),
+    SLEEP_AT("几点睡", "比如：23:30，早于起床时间按跨夜算", maxLength = LifeSettings.MAX_SLEEP_AT),
+    WORK_HOURS("工作时段", "比如：09:00-18:00；不上班就留空", maxLength = LifeSettings.MAX_WORK_HOURS),
+    CURRENT_CITY("此刻在哪", "出差/旅行时填，留空按常驻城市", maxLength = LifeSettings.MAX_CURRENT_CITY),
     MEDIA("在读 / 在追", "比如：在读《夜航西飞》", maxLength = LifeSettings.MAX_MEDIA),
     LIFE_BIO("一句自述", "比如：不太会安慰人，但会一直听", maxLength = LifeSettings.MAX_BIO);
 
@@ -519,6 +536,10 @@ private enum class AgentProfileField(
             BIO -> persona.bio
             DOING -> life.doing
             ROUTINE -> life.routine
+            WAKE_AT -> life.wakeAt
+            SLEEP_AT -> life.sleepAt
+            WORK_HOURS -> life.workHours
+            CURRENT_CITY -> life.currentCity
             MEDIA -> life.media
             LIFE_BIO -> life.bio
         }
@@ -539,6 +560,8 @@ private enum class AgentProfileField(
                 val age = value.toIntOrNull()
                 if (age == null || age !in PersonaSettings.AGE_RANGE) "填 1–130 之间的年龄" else null
             }
+            WAKE_AT, SLEEP_AT -> if (LifeClock.parseTime(value) == null) "按 07:00 这样填" else null
+            WORK_HOURS -> if (LifeClock.parseRange(value) == null) "按 09:00-18:00 这样填，或留空" else null
             else -> null
         }
     }
@@ -572,8 +595,46 @@ private enum class AgentProfileField(
             BIO -> settings.copy(persona = persona.copy(bio = value))
             DOING -> settings.copy(life = life.copy(doing = value))
             ROUTINE -> settings.copy(life = life.copy(routine = value))
+            WAKE_AT -> settings.copy(life = life.copy(wakeAt = value))
+            SLEEP_AT -> settings.copy(life = life.copy(sleepAt = value))
+            WORK_HOURS -> settings.copy(life = life.copy(workHours = value))
+            CURRENT_CITY -> settings.copy(life = life.copy(currentCity = value))
             MEDIA -> settings.copy(life = life.copy(media = value))
             LIFE_BIO -> settings.copy(life = life.copy(bio = value))
         }
     }
+}
+
+/** 相处方式的一行选择：标题 + 等宽胶囊。 */
+@Composable
+private fun <T> ChoiceRow(
+    title: String,
+    options: List<T>,
+    selected: T,
+    label: (T) -> String,
+    onPick: (T) -> Unit,
+) {
+    val palette = LocalLilyPalette.current
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = Space.xl, vertical = Space.sm),
+        verticalArrangement = Arrangement.spacedBy(Space.sm),
+    ) {
+        Text(title, style = MaterialTheme.typography.bodyMedium, color = palette.ink)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+            options.forEach { option ->
+                LilyChip(
+                    selected = selected == option,
+                    onClick = { onPick(option) },
+                    label = label(option),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+private fun SelfRef.choiceLabel(): String = when (this) {
+    SelfRef.ME -> "我"
+    SelfRef.NAME -> "昵称"
+    SelfRef.CUSTOM -> "自定义"
 }

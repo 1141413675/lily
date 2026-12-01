@@ -56,6 +56,30 @@ class VoiceApi {
      * 豆包失败（连接/鉴权/超时/空结果）自动回落到已配置的硅基；两边都失败会拼出可读原因。
      */
     suspend fun transcribe(asr: AsrSettings, audio: File): String = withContext(Dispatchers.IO) {
+        if (asr.vendor == VoiceVendor.DEEPSEEK) {
+            val failure = try {
+                val text = DeepSeekVoice.transcribe(asr.active, audio)
+                if (text.isNotBlank()) return@withContext text
+                "语音识别失败：DeepSeek 没有识别出内容。"
+            } catch (e: Exception) {
+                Log.w("Lily", "deepseek asr failed: ${e.message}")
+                e.message ?: "语音识别失败"
+            }
+            // DeepSeek 不通就回豆包；豆包再不通才退硅基。
+            for (config in asr.voiceFallbacks()) {
+                try {
+                    val text = if (config.vendor == VoiceVendor.DOUBAO) {
+                        DoubaoAsr.transcribeFile(config, audio)
+                    } else {
+                        transcribe(config, audio)
+                    }
+                    if (text.isNotBlank()) return@withContext text
+                } catch (e: Exception) {
+                    Log.w("Lily", "asr fallback ${config.vendor} failed: ${e.message}")
+                }
+            }
+            throw error("$failure 兜底也没有识别出内容，请到设置里检查语音识别。")
+        }
         if (asr.vendor != VoiceVendor.DOUBAO) {
             // 其它家都是 OpenAI 兼容的 `/audio/transcriptions`。
             return@withContext transcribe(asr.active, audio)
@@ -123,29 +147,35 @@ class VoiceApi {
         if (spoken != text) {
             Log.w("Lily", "tts: stripped direction wording <${TtsScript.directionLeak(text)}> from body")
         }
-        if (config.vendor == VoiceVendor.DOUBAO) {
-            // 豆包出错（错误帧、超时、断线）时若硅基还配着，就降级到硅基，保证通话不会整段没声音。
-            return@withContext try {
-                doubaoSpeak(config, spoken, instruction)
-            } catch (e: Exception) {
-                val alt = fallback?.takeIf { it.configured && it.vendor == VoiceVendor.SILICONFLOW }
-                if (alt == null) throw e
-                Log.w("Lily", "doubao tts failed, fallback to siliconflow: ${e.message}")
-                return@withContext openAiSpeak(alt, spoken, instruction)
-            }
-        }
-        return@withContext when (config.vendor.protocol) {
-            VoiceProtocol.OPENAI_COMPATIBLE -> openAiSpeak(config, spoken, instruction)
-            VoiceProtocol.MINIMAX -> MiniMaxTts.speak(config, spoken)
-            VoiceProtocol.ELEVENLABS -> ElevenLabsTts.speak(config, spoken)
-            VoiceProtocol.DOUBAO_TTS3 -> DoubaoTts3.speak(config, spoken)
-            // 豆包 2.0 走到这里说明配置串了，按 OpenAI 兼容处理并留痕。
-            VoiceProtocol.DOUBAO -> {
-                Log.w("Lily", "tts: doubao vendor reached openai path, vendor=${config.vendor}")
-                openAiSpeak(config, spoken, instruction)
-            }
+        // 一家失败就换下一家：DeepSeek 失败/超时先回豆包，豆包失败再回硅基，
+        // 保证通话不会整段没声音。回退只用同一段，不改语气指令。
+        val alt = fallback?.takeIf { it.configured && it.vendor != config.vendor }
+        return@withContext try {
+            speakOnce(config, spoken, instruction)
+        } catch (e: Exception) {
+            if (alt == null) throw e
+            Log.w("Lily", "tts ${config.vendor} failed, fallback to ${alt.vendor}: ${e.message}")
+            speakOnce(alt, spoken, instruction)
         }
     }
+
+    private suspend fun speakOnce(config: VoiceSettings, spoken: String, instruction: String?): ByteArray =
+        when (config.vendor) {
+            // 豆包与 DeepSeek 的协议不是 OpenAI 兼容那套，先单独分流。
+            VoiceVendor.DOUBAO -> doubaoSpeak(config, spoken, instruction)
+            VoiceVendor.DEEPSEEK -> DeepSeekVoice.speak(config, spoken)
+            else -> when (config.vendor.protocol) {
+                VoiceProtocol.OPENAI_COMPATIBLE -> openAiSpeak(config, spoken, instruction)
+                VoiceProtocol.MINIMAX -> MiniMaxTts.speak(config, spoken)
+                VoiceProtocol.ELEVENLABS -> ElevenLabsTts.speak(config, spoken)
+                VoiceProtocol.DOUBAO_TTS3 -> DoubaoTts3.speak(config, spoken)
+                // 走到这里说明配置串了，按 OpenAI 兼容处理并留痕。
+                VoiceProtocol.DOUBAO, VoiceProtocol.DEEPSEEK -> {
+                    Log.w("Lily", "tts: voice vendor reached openai path, vendor=${config.vendor}")
+                    openAiSpeak(config, spoken, instruction)
+                }
+            }
+        }
 
     /** OpenAI 兼容的 `/audio/speech`；硅基、OpenAI、Groq 都走这一条。 */
     private fun openAiSpeak(config: VoiceSettings, spoken: String, instruction: String?): ByteArray {
@@ -262,7 +292,7 @@ private fun String.intField(name: String): Int? =
     Regex("\"${Regex.escape(name)}\"\\s*:\\s*(-?\\d+)").find(this)?.groupValues?.get(1)?.toIntOrNull()
 
 /** Value of the first string field [name] in [json], unescaped; null when absent. */
-private fun String.field(name: String): String? {
+internal fun String.field(name: String): String? {
     val match = Regex("\"${Regex.escape(name)}\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(this) ?: return null
     return match.groupValues[1].unescaped()
 }

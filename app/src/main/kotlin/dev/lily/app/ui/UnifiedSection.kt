@@ -197,7 +197,9 @@ private fun ProvisioningPickerSheet(
 @Composable
 internal fun UnifiedSection(
     form: SettingsForm.UnifiedForm,
+    image: dev.lily.app.settings.ImageSettings,
     onChange: (SettingsForm.UnifiedForm) -> Unit,
+    onImageChange: (dev.lily.app.settings.ImageSettings) -> Unit,
 ) {
     var vendorMenu by remember { mutableStateOf(false) }
     var showKey by remember { mutableStateOf(false) }
@@ -243,7 +245,7 @@ internal fun UnifiedSection(
     if (vendorMenu) {
         VendorPickerSheet(
             current = form.vendor,
-            onPick = { onChange(form.copy(vendor = it)) },
+            onPick = { onChange(form.switchVendor(it)) },
             onDismiss = { vendorMenu = false },
         )
     }
@@ -269,8 +271,11 @@ internal fun UnifiedSection(
     )
     SettingsNote(
         stringResource(
-            if (provider.looksLikeArkOnlyKey) R.string.models_unified_key_hint_ark
-            else R.string.models_unified_key_hint,
+            when {
+                provider.isDeepSeek -> R.string.models_unified_key_hint_deepseek
+                provider.looksLikeArkOnlyKey -> R.string.models_unified_key_hint_ark
+                else -> R.string.models_unified_key_hint
+            },
         ),
     )
 
@@ -369,6 +374,9 @@ internal fun UnifiedSection(
         // 结果就贴在诊断按钮下面。
         capabilityResults?.let { CapabilityResultCard(it) }
     }
+    if (provider.isDeepSeek) {
+        SettingsNote(stringResource(R.string.models_unified_deepseek_voice_hint))
+    }
 
     UnifiedModelField(
         label = stringResource(R.string.models_ark_model_chat),
@@ -425,7 +433,18 @@ internal fun UnifiedSection(
             if (form.vendor == ModelVendor.ARK) {
                 ArkCatalog.modelsFor(purpose)
             } else {
-                form.vendor.modelsFor(purpose).mapNotNull { ArkCatalog.byId(it) }
+                // 非方舟的模型不在方舟目录里；用 ID 造一条，价格留空。
+                form.vendor.modelsFor(purpose).map { id ->
+                    ArkCatalog.byId(id) ?: dev.lily.app.settings.ArkModel(
+                        id = id,
+                        displayName = id,
+                        modality = if (purpose == dev.lily.app.settings.ModelPurpose.IMAGE) {
+                            dev.lily.app.settings.ArkModality.IMAGE
+                        } else {
+                            dev.lily.app.settings.ArkModality.CHAT
+                        },
+                    )
+                }
             }
         }
         val current = when (purpose) {
@@ -495,7 +514,108 @@ internal fun UnifiedSection(
     if (form.vendor == ModelVendor.ARK) {
         ArkAccountSection(form, onChange)
     }
+
+    VendorCapabilitySummary(form, image, onImageChange)
 }
+
+/** 这套包到底覆盖了哪六项、每项归谁；切换服务方时它们一起换。 */
+@Composable
+private fun VendorCapabilitySummary(
+    form: SettingsForm.UnifiedForm,
+    image: dev.lily.app.settings.ImageSettings,
+    onImageChange: (dev.lily.app.settings.ImageSettings) -> Unit,
+) {
+    val pack = remember(form.vendor, form.chatModel) {
+        dev.lily.app.settings.VendorCapabilityPack.of(form.vendor, form.chatModel)
+    }
+    SettingsNote(stringResource(R.string.models_capability_hint))
+    pack.capabilities.forEach { binding ->
+        SettingsRow(
+            title = binding.capability.displayName,
+            description = listOfNotNull(
+                binding.provider.takeIf { it.isNotBlank() },
+                binding.model.takeIf { it.isNotBlank() },
+                binding.note.takeIf { it.isNotBlank() },
+            ).joinToString(" · ").ifBlank { null },
+            trailing = { SettingsValue(capabilityStatus(binding)) },
+        )
+    }
+    // 生图是唯一可单独指定的一项：整包没有原生生图时，就在这儿填一家，
+    // 默认火山 Seedream；地址、模型、Key 任意填了别的就按填的走。
+    val imageBinding = pack.of(dev.lily.app.settings.VendorCapability.IMAGE)
+    if (imageBinding.source != dev.lily.app.settings.CapabilitySource.NATIVE) {
+        ImageOverrideFields(image, onImageChange)
+    }
+}
+
+/** DeepSeek 等没有生图接口时的单独配置；不灰、不藏，填了就能发图。 */
+@Composable
+private fun ImageOverrideFields(
+    image: dev.lily.app.settings.ImageSettings,
+    onChange: (dev.lily.app.settings.ImageSettings) -> Unit,
+) {
+    var showKey by remember { mutableStateOf(false) }
+    SettingsNote(stringResource(R.string.models_image_override_hint))
+    LilyTextField(
+        value = image.baseUrl,
+        onValueChange = { onChange(image.copy(baseUrl = it)) },
+        label = { Text(stringResource(R.string.models_image_address)) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    SettingsNote(
+        stringResource(
+            R.string.models_image_address_default,
+            image.vendor.baseUrl.ifBlank { dev.lily.app.settings.ModelVendor.ARK.baseUrl },
+        ),
+    )
+    LilyTextField(
+        value = image.model,
+        onValueChange = { onChange(image.copy(model = it)) },
+        label = { Text(stringResource(R.string.models_image_model)) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    SettingsNote(
+        stringResource(
+            R.string.models_image_model_default,
+            dev.lily.app.settings.ImageSettings.DEFAULT_MODEL,
+        ),
+    )
+    LilyTextField(
+        value = image.apiKey,
+        onValueChange = { onChange(image.copy(apiKey = it)) },
+        label = { Text(stringResource(R.string.models_image_key)) },
+        visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+        trailingIcon = {
+            IconButton(onClick = { showKey = !showKey }) {
+                Icon(
+                    if (showKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                    contentDescription = stringResource(
+                        if (showKey) R.string.settings_hide_key else R.string.settings_show_key,
+                    ),
+                )
+            }
+        },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    SettingsNote(stringResource(R.string.models_image_key_hint))
+}
+
+@Composable
+private fun capabilityStatus(binding: dev.lily.app.settings.CapabilityBinding): String =
+    stringResource(
+        when (binding.source) {
+            dev.lily.app.settings.CapabilitySource.NATIVE -> R.string.models_capability_native
+            dev.lily.app.settings.CapabilitySource.COMPATIBLE -> R.string.models_capability_compatible
+            dev.lily.app.settings.CapabilitySource.SHARED -> R.string.models_capability_shared
+            dev.lily.app.settings.CapabilitySource.NONE -> R.string.models_capability_none
+        },
+    )
 
 /**
  * 火山引擎账号：填了 AK/SK 才能查官方价格与官方用量。
@@ -511,6 +631,7 @@ private fun ArkAccountSection(
     var showSecret by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    var messageFailed by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
@@ -565,9 +686,11 @@ private fun ArkAccountSection(
         onClick = {
             refreshing = true
             message = null
+            messageFailed = false
             scope.launch {
                 val result = runCatching { refreshOfficialPrices(form, priceFile) }
                 refreshing = false
+                messageFailed = result.isFailure
                 message = result.fold(
                     onSuccess = { context.getString(R.string.models_ark_price_refreshed, it) },
                     onFailure = { it.message ?: context.getString(R.string.models_ark_price_failed) },
@@ -581,7 +704,9 @@ private fun ArkAccountSection(
             else stringResource(R.string.models_ark_refresh_price),
         )
     }
-    if (message != null) SettingsNote(message!!)
+    if (message != null) {
+        if (messageFailed) LilyErrorNotice(message!!) else SettingsNote(message!!)
+    }
     if (PriceBook.usingOfficial) {
         SettingsNote(stringResource(R.string.models_ark_price_official, PriceBook.officialCount))
     }

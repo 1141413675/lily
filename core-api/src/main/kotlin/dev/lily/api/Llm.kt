@@ -43,6 +43,8 @@ enum class ChatRole { SYSTEM, USER, ASSISTANT, TOOL }
 sealed class ContentPart {
     data class Text(val text: String) : ContentPart()
     data class ImagePng(val bytes: ByteArray) : ContentPart()
+    /** 摄像头取到的静帧：体积比 PNG 小得多，适合按秒采样上传。 */
+    data class ImageJpeg(val bytes: ByteArray) : ContentPart()
 }
 
 data class ChatMessage(

@@ -90,7 +90,9 @@ class ReminderToolTest {
         val request = h.chat.requests[0]
         val system = request.messages[0].text
         assertTrue(Prompts.NOW_HEADER in system)
-        assertTrue(ReminderTimes.promptNow(nowMillis) in system)
+        // 聊天的时间行现在由 LocalTimeContext 统一格式化（周几用「周六」这种短写法），
+        // 这里只校验日期与时刻这一段，避免两家格式互相绑架。
+        assertTrue(ReminderTimes.promptNow(nowMillis).take(16) in system)
         assertEquals(builtInToolNames(), request.tools.map { it.name })
         assertTrue(AgentTools.REMINDER_SET in request.tools.map { it.name })
     }

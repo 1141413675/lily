@@ -85,7 +85,10 @@ class ModelVendorTest {
     fun `model choices merge fetched ids with builtin defaults without duplicates`() {
         val form = SettingsForm()
         val choices = form.modelChoices(ModelVendor.DEEPSEEK, listOf("deepseek-chat", "deepseek-v3"))
-        assertEquals(listOf("deepseek-chat", "deepseek-reasoner", "deepseek-v3"), choices)
+        assertEquals(
+            listOf("deepseek-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-v3"),
+            choices,
+        )
         assertEquals(choices, choices.distinct())
     }
 

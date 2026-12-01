@@ -44,6 +44,12 @@ class NotifierCallTest {
         )
     }
 
+    @Test fun `status chip shows the character name instead of the app name`() {
+        val notification = Notifier(context) { "阿梨" }.call(startedAt = 1_700_000_000_000L)
+        // 状态栏胶囊只认这条短文本；缺了它系统就退回应用名。
+        assertEquals("阿梨", notification.extras.getString(Notifier.EXTRA_SHORT_CRITICAL_TEXT))
+    }
+
     @Test fun `promoted ongoing only exists on api 36 and above`() {
         // 低版本系统读到不认识的 extras 键会直接忽略，所以这条在所有版本上都安全。
         val notification = Notifier(context) { "Lily" }.call(startedAt = 1_700_000_000_000L)

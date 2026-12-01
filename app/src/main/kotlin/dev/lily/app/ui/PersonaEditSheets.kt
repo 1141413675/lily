@@ -1,0 +1,355 @@
+package dev.lily.app.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import dev.lily.app.AppGraph
+import dev.lily.app.persona.Gender
+import dev.lily.app.persona.PersonaSettings
+import dev.lily.app.portrait.PortraitStore
+import java.time.Instant
+import java.time.ZoneOffset
+
+/** 主页上可以就地改的四块。 */
+internal enum class HomeEditSheet { BASIC, BIO, ABOUT, LIFE }
+
+/**
+ * 主页的半屏编辑：一次只改一块，保存后由调用方原地更新，页面不跳走。
+ *
+ * 半屏里才出现输入框；主页始终是展示态。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun PersonaEditSheet(
+    target: HomeEditSheet,
+    persona: PersonaSettings,
+    graph: AppGraph,
+    portraitStore: PortraitStore,
+    onDismiss: () -> Unit,
+    onSave: (PersonaSettings) -> Boolean,
+) {
+    val palette = LocalLilyPalette.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var draft by remember(target, persona) { mutableStateOf(persona) }
+    var error by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var confirmDiscard by remember { mutableStateOf(false) }
+    var showDatePicker by remember { mutableStateOf(false) }
+    val pickAvatar = rememberPortraitPicker(graph, portraitStore)
+    val bioFocus = remember { FocusRequester() }
+
+    // 简介是唯一需要「进来就能写」的字段，其它半屏不抢键盘。
+    LaunchedEffect(target) {
+        if (target == HomeEditSheet.BIO) {
+            kotlinx.coroutines.delay(240)
+            runCatching { bioFocus.requestFocus() }
+        }
+    }
+
+    val dirty = draft != persona
+    fun requestDismiss() {
+        if (dirty) confirmDiscard = true else onDismiss()
+    }
+
+    val title = when (target) {
+        HomeEditSheet.BASIC -> "基本资料"
+        HomeEditSheet.BIO -> "简介"
+        HomeEditSheet.ABOUT -> "关于她"
+        HomeEditSheet.LIFE -> "生活"
+    }
+    val nameValid = draft.nickname.trim().isNotEmpty() && draft.nickname.trim().length <= PersonaSettings.MAX_NAME
+
+    ModalBottomSheet(
+        onDismissRequest = ::requestDismiss,
+        sheetState = sheetState,
+        containerColor = palette.bg,
+    ) {
+        Column(
+            Modifier.fillMaxWidth().navigationBarsPadding().imePadding()
+                .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.72f).dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = Space.page)
+                .padding(bottom = Space.lg),
+            verticalArrangement = Arrangement.spacedBy(Space.md),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.ink,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = ::requestDismiss, modifier = Modifier.size(SizeTokens.touchTarget)) {
+                    Icon(
+                        Icons.Filled.Close,
+                        contentDescription = "关闭",
+                        tint = palette.ink2,
+                        modifier = Modifier.size(IconSize.lg),
+                    )
+                }
+            }
+
+            when (target) {
+                HomeEditSheet.BASIC -> {
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = Space.sm),
+                        horizontalArrangement = Arrangement.spacedBy(Space.lg),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        PortraitAvatar(graph, 56.dp, store = portraitStore)
+                        TextButton(onClick = pickAvatar, modifier = Modifier.height(SizeTokens.touchTarget)) {
+                            Text("换一张")
+                        }
+                    }
+                    SheetField(
+                        label = "名字",
+                        value = draft.nickname,
+                        maxLength = PersonaSettings.MAX_NAME,
+                        singleLine = true,
+                        counter = "${draft.nickname.length}/${PersonaSettings.MAX_NAME}",
+                    ) { draft = draft.copy(nickname = it) }
+                    SheetLabel("性别")
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                        Gender.entries.forEach { option ->
+                            LilyChip(
+                                selected = draft.gender == option,
+                                onClick = { draft = draft.copy(gender = option) },
+                                label = option.label,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    SheetLabel("生日")
+                    Row(
+                        Modifier.fillMaxWidth().height(SizeTokens.touchTarget)
+                            .clickable { showDatePicker = true },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            draft.birthdayDate()?.toString() ?: "未填",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = if (draft.birthdayDate() == null) palette.ink2 else palette.ink,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (draft.birthdayDate() != null) {
+                            TextButton(
+                                onClick = {
+                                    draft = draft.copy(
+                                        birthdayYear = null,
+                                        birthdayMonth = null,
+                                        birthdayDay = null,
+                                    )
+                                },
+                            ) { Text("清除") }
+                        }
+                    }
+                    SheetField(
+                        label = "家乡",
+                        value = draft.hometown,
+                        maxLength = 20,
+                        singleLine = true,
+                    ) { draft = draft.copy(hometown = it) }
+                }
+
+                HomeEditSheet.BIO -> {
+                    SheetField(
+                        label = "简介",
+                        value = draft.bio,
+                        maxLength = PersonaSettings.MAX_BIO,
+                        multiline = true,
+                        minLines = 6,
+                        counter = "${draft.bio.length}/${PersonaSettings.MAX_BIO}",
+                        modifier = Modifier.focusRequester(bioFocus),
+                    ) { draft = draft.copy(bio = it) }
+                    Text(
+                        "这段话会作为她的人设",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.ink2,
+                    )
+                }
+
+                HomeEditSheet.ABOUT -> {
+                    SheetField("外貌", draft.appearance, PersonaSettings.MAX_BACKGROUND, multiline = true, minLines = 2) {
+                        draft = draft.copy(appearance = it)
+                    }
+                    SheetField("性格", draft.personality, PersonaSettings.MAX_BACKGROUND, multiline = true, minLines = 2) {
+                        draft = draft.copy(personality = it)
+                    }
+                    SheetField("说话", draft.speechStyle, PersonaSettings.MAX_BACKGROUND, multiline = true, minLines = 2) {
+                        draft = draft.copy(speechStyle = it)
+                    }
+                    SheetField("背景", draft.background, PersonaSettings.MAX_BACKGROUND, multiline = true, minLines = 2) {
+                        draft = draft.copy(background = it)
+                    }
+                }
+
+                HomeEditSheet.LIFE -> {
+                    SheetField("学历", draft.education, 60, singleLine = true) { draft = draft.copy(education = it) }
+                    SheetField("感情", draft.relationshipStatus, 60, singleLine = true) {
+                        draft = draft.copy(relationshipStatus = it)
+                    }
+                    SheetField("生活", draft.lifestyle, 60, singleLine = true) { draft = draft.copy(lifestyle = it) }
+                }
+            }
+
+            if (error) InlineError("没保存上，再试一次")
+
+            Button(
+                onClick = {
+                    if (saving || !nameValid) return@Button
+                    saving = true
+                    error = false
+                    val ok = onSave(draft.copy(nickname = draft.nickname.trim()))
+                    saving = false
+                    if (!ok) error = true
+                },
+                enabled = !saving && (target != HomeEditSheet.BASIC || nameValid),
+                shape = RoundedCornerShape(Radius.pill),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = palette.accent,
+                    contentColor = palette.accentInk,
+                    disabledContainerColor = palette.accent.copy(alpha = 0.3f),
+                    disabledContentColor = palette.ink3,
+                ),
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+            ) {
+                if (saving) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = palette.accentInk,
+                    )
+                } else {
+                    Text("保存", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Spacer(Modifier.height(Space.sm))
+        }
+    }
+
+    if (confirmDiscard) {
+        LilyConfirmDialog(
+            title = "放弃修改？",
+            text = "这次改的内容不会保留。",
+            confirmLabel = "放弃",
+            dismissLabel = "继续编辑",
+            onConfirm = onDismiss,
+            onDismiss = { confirmDiscard = false },
+        )
+    }
+
+    if (showDatePicker) {
+        val dateState = rememberDatePickerState(
+            initialSelectedDateMillis = draft.birthdayDate()
+                ?.atStartOfDay(ZoneOffset.UTC)
+                ?.toInstant()
+                ?.toEpochMilli(),
+        )
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    dateState.selectedDateMillis?.let { millis ->
+                        val date = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+                        draft = draft.copy(
+                            birthdayYear = date.year,
+                            birthdayMonth = date.monthValue,
+                            birthdayDay = date.dayOfMonth,
+                            fixedAge = null,
+                        )
+                    }
+                    showDatePicker = false
+                }) { Text("确定") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) { Text("取消") }
+            },
+        ) {
+            DatePicker(state = dateState)
+        }
+    }
+}
+
+@Composable
+private fun SheetLabel(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodySmall,
+        color = LocalLilyPalette.current.ink2,
+    )
+}
+
+@Composable
+private fun SheetField(
+    label: String,
+    value: String,
+    maxLength: Int,
+    multiline: Boolean = false,
+    minLines: Int = 1,
+    singleLine: Boolean = false,
+    counter: String? = null,
+    modifier: Modifier = Modifier,
+    onChange: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+        SheetLabel(label)
+        LilyTextField(
+            value = value,
+            onValueChange = { raw -> onChange(raw.take(maxLength)) },
+            singleLine = singleLine,
+            minLines = if (multiline) minLines else 1,
+            maxLines = if (singleLine) 1 else 10,
+            textStyle = MaterialTheme.typography.bodyLarge,
+            modifier = modifier.fillMaxWidth(),
+        )
+        if (counter != null) {
+            Text(
+                counter,
+                style = MaterialTheme.typography.labelMedium,
+                color = LocalLilyPalette.current.ink2,
+            )
+        }
+    }
+}

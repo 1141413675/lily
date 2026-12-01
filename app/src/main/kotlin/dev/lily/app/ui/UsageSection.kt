@@ -163,7 +163,7 @@ private fun OfficialUsageBlock(ark: dev.lily.app.settings.UnifiedProvider) {
                 },
         )
     }
-    if (error != null) SettingsNote(error!!)
+    if (error != null) LilyErrorNotice(error!!)
 }
 
 /** 本月的第一天，`yyyy-MM-dd`。 */
