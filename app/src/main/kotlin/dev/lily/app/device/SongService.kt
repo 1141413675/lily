@@ -68,7 +68,7 @@ sealed interface SongResult {
     /** 播起来了。 */
     data class Playing(val song: SongCandidate) : SongResult
 
-    /** 没播成。带候选，方便告诉她有哪些选择。 */
+    /** 没播成。带候选，方便告诉角色有哪些选择。 */
     data class Failed(
         val reason: String,
         val candidates: List<SongCandidate> = emptyList(),
@@ -78,7 +78,7 @@ sealed interface SongResult {
      * 能直接读给用户的一句话。
      *
      * 带链接是故意的：真人聊天里分享音乐，发的就是链接。用户点开能在
-     * 音乐 App 里听完整版——试听片段只是此刻先让她有声音。
+     * 音乐 App 里听完整版——试听片段只是此刻先让角色有声音。
      */
     fun say(): String = when (this) {
         is Playing -> {

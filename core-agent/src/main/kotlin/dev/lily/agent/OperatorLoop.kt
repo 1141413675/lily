@@ -280,6 +280,9 @@ internal class OperatorLoop(
         return ChatRequest(
             messages = listOf(ChatMessage.system(Prompts.operatorSystem(config.operatorNotes)), userMessage(sections.joinToString("\n\n"), screen)),
             jsonMode = true,
+            // 读屏是复杂任务：默认开高思考；截图要看清小字，默认高精细度。
+            thinking = config.operatorThinking,
+            imageDetail = config.operatorImageDetail,
         )
     }
 

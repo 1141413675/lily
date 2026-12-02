@@ -17,10 +17,10 @@ import java.time.ZoneId
  * 系统日历。
  *
  * 走的是 Android 自带的 CalendarContract——不需要第三方 SDK，
- * 也不需要用户装什么。授权一次，她就能知道你的日程。
+ * 也不需要用户装什么。授权一次，角色就能知道你的日程。
  *
  * 只**读**：写入日程用日历应用的 intent 更好（用户看得见在改什么），
- * 这里不做写入，免得她在背后悄悄改你的日历。
+ * 这里不做写入，免得角色在背后悄悄改你的日历。
  */
 class SystemCalendarSource(private val context: Context) : CalendarSource {
 

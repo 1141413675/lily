@@ -25,7 +25,7 @@ import kotlinx.serialization.json.putJsonArray
 internal class ToolArgumentException(message: String) : Exception(message)
 
 /**
- * 她记下一件事的请求。
+ * 角色记下一件事的请求。
  *
  * [currentUser] 是这一轮用户刚说的话——用来核对 [quote] 是不是用户真说过的
  * （群聊里的话不留档，只能拿这一轮的话对）。
@@ -35,7 +35,7 @@ data class FollowUpNote(
     val quote: String,
     val currentUser: String,
     val dueAt: Long?,
-    /** 交给谁去问（角色名）；空 = 她自己问。 */
+    /** 交给谁去问（角色名）；空 = 角色自己问。 */
     val forRole: String?,
 )
 
@@ -77,7 +77,7 @@ internal class ChatTools(
      * 这一轮里已经用过的「身体」能力。
      *
      * 模型可能在一轮里连着调好几次发图或发动态；同一轮里每项只该生效一次，
-     * 否则她能一口气刷出好几条动态。这个集合是每轮新建的（[ChatTools] 每次 handle 都新建），
+     * 否则角色能一口气刷出好几条动态。这个集合是每轮新建的（[ChatTools] 每次 handle 都新建），
      * 所以不影响下一轮。
      */
     private val usedCompanionTools = HashSet<String>()
@@ -85,7 +85,7 @@ internal class ChatTools(
     /**
      * 这一轮记下几件事了。
      *
-     * 跟「身体」能力分开算：她可以发完图再记一件事，但别一口气记十条。
+     * 跟「身体」能力分开算：角色可以发完图再记一件事，但别一口气记十条。
      */
     private var notedFollowUps = 0
 
@@ -139,7 +139,7 @@ internal class ChatTools(
     /**
      * 查健康数据。
      *
-     * 返回的是能直接读的句子，不是原始记录——她要回答的是「你今天走了多少步」，
+     * 返回的是能直接读的句子，不是原始记录——角色要回答的是「你今天走了多少步」，
      * 不是把 8000 条心率记录念一遍。
      */
     private suspend fun calendar(
@@ -334,7 +334,7 @@ internal class ChatTools(
         }.toString()
     }
 
-    /** 她主动发图：描述可以留空，由 App 按当前语境决定拍什么。 */
+    /** 角色主动发图：描述可以留空，由 App 按当前语境决定拍什么。 */
     private suspend fun image(args: JsonObject, send: suspend (String, Boolean?) -> String): String {
         if (!usedCompanionTools.add(AgentTools.SEND_IMAGE)) {
             return "这一轮已经发过一张了，不用再发。"
@@ -348,7 +348,7 @@ internal class ChatTools(
         return send(description.trim(), selfie)
     }
 
-    /** 她主动发动态：正文必须由她自己写，App 只负责落盘。 */
+    /** 角色主动发动态：正文必须由角色自己写，App 只负责落盘。 */
     private suspend fun dynamic(args: JsonObject, post: suspend (String) -> String): String {
         if (!usedCompanionTools.add(AgentTools.POST_DYNAMIC)) {
             return "这一轮已经发过一条了，不用再发。"
@@ -359,9 +359,9 @@ internal class ChatTools(
     }
 
     /**
-     * 她记下一件以后要回头问的事。
+     * 角色记下一件以后要回头问的事。
      *
-     * [quote] 是用户的原话——她得照抄，不能改写：兑现的时候要照着原话问回来。
+     * [quote] 是用户的原话——角色得照抄，不能改写：兑现的时候要照着原话问回来。
      * [currentUser] 是这一轮用户刚说的话，用来核对那句原话。
      */
     private suspend fun followUp(
@@ -389,7 +389,7 @@ internal class ChatTools(
     }
 
     companion object {
-        /** 一轮里最多记几件；再多就是她在原地打转，不是真的有事要问。 */
+        /** 一轮里最多记几件；再多就是角色在原地打转，不是真的有事要问。 */
         const val MAX_FOLLOWUPS_PER_TURN = 3
     }
 }

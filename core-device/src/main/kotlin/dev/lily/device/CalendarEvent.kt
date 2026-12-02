@@ -7,8 +7,8 @@ import java.time.ZoneId
 /**
  * 一条日程。
  *
- * 只留她真正用得上的字段——时间、标题、地点。
- * 参加者、描述、重复规则这些是给日历应用自己看的，不进她的上下文。
+ * 只留角色真正用得上的字段——时间、标题、地点。
+ * 参加者、描述、重复规则这些是给日历应用自己看的，不进角色的上下文。
  */
 data class CalendarEvent(
     val id: String,
@@ -19,7 +19,7 @@ data class CalendarEvent(
     val allDay: Boolean = false,
 
 ) {
-    /** 给她看的说法：「下午 3 点 开始会议」这样。 */
+    /** 给角色看的说法：「下午 3 点 开始会议」这样。 */
     fun describe(zone: ZoneId = ZoneId.systemDefault()): String {
         val startText = if (allDay) "全天" else timeText(start, zone)
         val endText = if (allDay) "" else "–${timeText(end, zone)}"
@@ -51,7 +51,7 @@ data class CalendarEvent(
 /**
  * 一天的日程，以及从里面能看出的几件事。
  *
- * 她关心的是「你接下来有事吗」「要迟到了吗」，不是日历本身——
+ * 角色关心的是「你接下来有事吗」「要迟到了吗」，不是日历本身——
  * 所以这里顺带算好冲突和临期。
  */
 data class DaySchedule(

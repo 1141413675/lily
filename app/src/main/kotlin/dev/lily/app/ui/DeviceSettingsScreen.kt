@@ -22,7 +22,7 @@ import dev.lily.device.DaySchedule
 /**
  * 日程与音乐。
  *
- * 日历要用户授权才能读；音乐控制不需要任何权限，她随时能放能停。
+ * 日历要用户授权才能读；音乐控制不需要任何权限，角色随时能放能停。
  * 这一页把两件事分开说清楚——一个是「你给不给看」，一个是「本来就该能做」。
  */
 @Composable
@@ -64,6 +64,9 @@ internal fun DeviceSettingsScreen(graph: AppGraph, onBack: () -> Unit) {
                             .replace("\n- ", " · ")
                     },
                 )
+            } else {
+                // 权限被拒绝不是错误，但要让用户知道这一块现在读不到。
+                SettingsNote("还没给日历权限，这里暂时读不到日程。")
             }
         }
 

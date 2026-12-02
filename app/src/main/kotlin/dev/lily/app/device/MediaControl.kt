@@ -66,7 +66,7 @@ class MediaControl(private val context: Context) {
      * 有缓存——会话列表是跨进程查询，每轮对话都查会拖慢响应。
      */
     fun nowPlaying(): NowPlaying? {
-        // 自己播的优先——那是最新放上的，用户刚让她点的歌。
+        // 自己播的优先——那是最新放上的，用户刚让角色点的歌。
         songPlayer?.currentSong()?.let { song ->
             return NowPlaying(
                 title = song.title,
@@ -207,7 +207,7 @@ data class NowPlaying(
 enum class MediaAction {
     PLAY, PAUSE, TOGGLE, NEXT, PREVIOUS, STOP;
 
-    /** 给她看的说法。 */
+    /** 给角色看的说法。 */
     val label: String
         get() = when (this) {
             PLAY -> "继续播放"

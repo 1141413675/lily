@@ -1,8 +1,8 @@
 package dev.lily.app.web
 
 import android.util.Log
-import dev.lily.app.settings.AppSettings
 import dev.lily.app.settings.CapabilityTransport
+import dev.lily.app.settings.RuntimeCapabilities
 import dev.lily.app.settings.VendorCapability
 import dev.lily.llm.LlmClients
 import kotlinx.coroutines.Dispatchers
@@ -25,20 +25,25 @@ interface WebCapability {
 
 /** 按当前生效的整包挑实现；没接这一项就返回 null，聊天工具也会相应隐藏。 */
 object WebCapabilityFactory {
-    fun of(settings: AppSettings): WebCapability? {
-        val pack = settings.capabilityPack
-        val binding = pack.of(VendorCapability.WEB_SEARCH)
-        if (!binding.available) return null
-        val key = settings.chat.apiKey.trim()
-        if (key.isBlank()) return null
-        return when (binding.transport) {
-            CapabilityTransport.DEEPSEEK_SEARCH -> DeepSeekWeb(key, binding.baseUrl)
-            CapabilityTransport.ARK_WEB_SEARCH -> ArkWeb(
-                apiKey = key,
-                baseUrl = binding.baseUrl,
-                model = pack.of(VendorCapability.WEB_SEARCH).model,
-            )
+    fun of(runtime: RuntimeCapabilities): WebCapability? {
+        val search = runtime.of(VendorCapability.WEB_SEARCH)
+        val read = runtime.of(VendorCapability.READ_URL)
+        if (!search.available && !read.available) return null
+        val searcher = when (search.transport) {
+            CapabilityTransport.DEEPSEEK_SEARCH -> DeepSeekWeb(search.apiKey, search.baseUrl)
+            CapabilityTransport.ARK_WEB_SEARCH -> ArkWeb(search.apiKey, search.baseUrl, search.model)
             else -> null
+        }
+        val reader = when (read.transport) {
+            CapabilityTransport.DEEPSEEK_FETCH -> DeepSeekWeb(read.apiKey, read.baseUrl)
+            else -> null
+        }
+        return object : WebCapability {
+            override suspend fun search(query: String): String =
+                searcher?.search(query) ?: throw IOException("这一家没有接入联网搜索。")
+
+            override suspend fun read(url: String): String =
+                reader?.read(url) ?: PageReader.read(url)
         }
     }
 }

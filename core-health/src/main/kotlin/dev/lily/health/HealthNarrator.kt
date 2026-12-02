@@ -6,7 +6,7 @@ import kotlin.math.roundToInt
  * 把健康快照变成「给模型看的文字」。
  *
  * 用户选了「可传明细」，所以心率曲线与睡眠阶段都会带上——
- * 但措辞要克制：这是她的观察，不是诊断，更不是建议用户去看病。
+ * 但措辞要克制：这是角色的观察，不是诊断，更不是建议用户去看病。
  */
 object HealthNarrator {
 
@@ -104,15 +104,15 @@ object HealthNarrator {
         val sleeps = recent.mapNotNull { it.sleepMinutes }
         if (sleeps.size >= 4) {
             val avg = sleeps.average()
-            if (avg < 6.5 * 60) out += "他最近平均只睡 ${formatDuration(avg.roundToInt())}"
-            if (sleeps.count { it < 6 * 60 } >= sleeps.size * 0.6) out += "他常常睡不够六小时"
+            if (avg < 6.5 * 60) out += "最近平均只睡 ${formatDuration(avg.roundToInt())}"
+            if (sleeps.count { it < 6 * 60 } >= sleeps.size * 0.6) out += "常常睡不够六小时"
         }
         val active = recent.mapNotNull { it.activeMinutes }
-        if (active.size >= 4 && active.average() < 20) out += "他平时活动量不大"
+        if (active.size >= 4 && active.average() < 20) out += "平时活动量不大"
         val resting = recent.mapNotNull { it.restingHeartRate }
         if (resting.size >= 4) {
             val avg = resting.average()
-            if (avg >= 80) out += "他静息心率偏高（平均 ${avg.roundToInt()}）"
+            if (avg >= 80) out += "静息心率偏高（平均 ${avg.roundToInt()}）"
         }
         return out
     }

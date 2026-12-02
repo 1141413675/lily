@@ -45,7 +45,7 @@ class SensorHealthProvider(private val context: Context) : HealthProvider {
         val today = runCatching { LocalDate.parse(date) }.getOrElse { LocalDate.now() }
         val recorded = StepStore.steps(date)
         if (recorded > 0 || StepStore.hasBaseline(date)) {
-            // 记步服务在跑就如实报（包括 0 步——那说明她今天还没动）。
+            // 记步服务在跑就如实报（包括 0 步——那说明用户今天还没动）。
             metrics += HealthMetric.Steps(recorded)
         } else {
             val counter = manager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)

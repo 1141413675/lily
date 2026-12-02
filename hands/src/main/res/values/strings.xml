@@ -16,7 +16,7 @@
     <string name="lily_overlay_stop">停止</string>
     <string name="lily_overlay_stop_description">停止当前操作，松开手机</string>
     <string name="lily_overlay_approve">确认</string>
-    <string name="lily_overlay_approve_description">确认这一步，让她继续</string>
+    <string name="lily_overlay_approve_description">确认这一步，继续</string>
     <string name="lily_overlay_deny">算了</string>
     <string name="lily_overlay_deny_description">这一步不做</string>
     <string name="lily_overlay_expand_description">展开查看完整步骤</string>

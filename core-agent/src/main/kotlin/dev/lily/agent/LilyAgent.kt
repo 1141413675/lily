@@ -8,7 +8,9 @@ import dev.lily.api.AgentEvent
 import dev.lily.api.AgentListener
 import dev.lily.api.ChatMessage
 import dev.lily.api.ChatRequest
+import dev.lily.api.ChatResponse
 import dev.lily.api.ChatRole
+import dev.lily.api.ChatStreamEvent
 import dev.lily.api.ContentPart
 import dev.lily.api.Device
 import dev.lily.api.LlmClient
@@ -54,7 +56,7 @@ class LilyAgent(
     /** Refusal ledger and the hourly retry cap; the agent only asks whether a retry is allowed. */
     private val refusal: RefusalSink = RefusalSink.NONE,
     private val clock: () -> Long = System::currentTimeMillis,
-    /** 她的时区：聊天里的时间按她的所在地算，不跟设备时区。 */
+    /** 角色的时区：聊天里的时间按角色的所在地算，不跟设备时区。 */
     private val zone: () -> java.time.ZoneId = { java.time.ZoneId.systemDefault() },
     /** 上一次用户开口的时间（本机本地时钟）；用于每轮注入「距上次互动多久」。 */
     private val lastInteraction: () -> Long? = { null },
@@ -86,12 +88,12 @@ class LilyAgent(
     /**
      * 每轮注入的健康小节。
      *
-     * 她要能「主动关心」，光有工具不够——她得先看见今天的数据。
+     * 角色要能「主动关心」，光有工具不够——角色得先看见今天的数据。
      * 没有数据时返回空串，这一轮就当没这回事。
      */
     private val healthContext: suspend () -> String = { "" },
     /**
-     * 少样本示例：她自己说过的话。
+     * 少样本示例：角色自己说过的话。
      *
      * 放在**会话开始时选定**，不每轮变——一变前缀缓存就废，语气也跟着漂。
      */
@@ -99,7 +101,7 @@ class LilyAgent(
     /**
      * 每轮注入的日程小节。
      *
-     * 她得先看见日程才能主动关心（「你待会儿有会，别忘了」），
+     * 角色得先看见日程才能主动关心（「你待会儿有会，别忘了」），
      * 所以这跟健康数据一样是每轮注入，不是等被问才查。
      */
     private val scheduleContext: suspend () -> String = { "" },
@@ -112,9 +114,16 @@ class LilyAgent(
     /**
      * 每轮注入的「现在在放什么歌」。
      *
-     * 只在真的在放的时候才有内容；她该不该提由提示词里的规矩管。
+     * 只在真的在放的时候才有内容；角色该不该提由提示词里的规矩管。
      */
     private val nowPlayingContext: suspend () -> String = { "" },
+    /**
+     * 同一会话固定的缓存路由键。
+     *
+     * 长人设、长记忆都在前缀里，键稳定才能反复命中同一台缓存；
+     * 不支持缓存键的厂商会由能力表忽略它。
+     */
+    private val cacheKey: String = "",
 ) : Agent {
     private val loop = OperatorLoop(operator, device, sentinel, users, config, safetyAudit)
     private val flows = FlowRunner(loop, users)
@@ -173,7 +182,7 @@ class LilyAgent(
                     care = care,
                 ),
             )
-            // 少样本在最前面：它们就是「她平时怎么说话」的示范，
+            // 少样本在最前面：它们就是「角色平时怎么说话」的示范，
             // 放在真实历史之前，模型才会先照着示例的语气起头。
             val examples = if (styleSamples.isEmpty()) {
                 emptyList()
@@ -188,11 +197,20 @@ class LilyAgent(
             var finalText: String? = null
             for (round in 0..MAX_TOOL_ROUNDS) {
                 val offerTools = round < MAX_TOOL_ROUNDS
-                val response = chat.complete(
+                // 用目录里的真实上下文窗口裁剪历史，而不是只靠固定条数。
+                // 没拿到真实窗口（离线/未配置 Key）时保持原样，不猜一个数字。
+                val fixed = listOf(system) + examples + turn
+                val visiblePast = fitToContext(past, fixed)
+                val response = streamRound(
                     ChatRequest(
-                        listOf(system) + examples + past + turn,
+                        listOf(system) + examples + visiblePast + turn,
                         tools = if (offerTools) toolSpecs else emptyList(),
+                        thinking = config.chatThinking,
+                        imageDetail = config.chatImageDetail,
+                        cacheKey = cacheKey,
                     ),
+                    taskId,
+                    listener,
                 )
                 val text = response.text.trim()
                 if (response.toolCalls.isEmpty() || !offerTools) {
@@ -267,16 +285,16 @@ class LilyAgent(
     private fun builtInSpecs(): List<ToolSpec> = AgentTools.specs.filter { spec ->
         when (spec.name) {
             AgentTools.PHONE_TASK -> config.phoneTasks
-            // 这两项是「她的身体」：设备给不了就不出现在清单里，她也就不会假装能做。
+            // 这两项是「角色的身体」：设备给不了就不出现在清单里，角色也就不会假装能做。
             AgentTools.SEND_IMAGE -> sendImage != null
             AgentTools.POST_DYNAMIC -> postDynamic != null
-            // 没有登记簿就不提这个工具，她也就不会假装能记住事。
+            // 没有登记簿就不提这个工具，角色也就不会假装能记住事。
             AgentTools.NOTE_FOLLOWUP -> noteFollowUp != null
-            // 没接健康数据就不出现在清单里，她也就不会假装读得到。
+            // 没接健康数据就不出现在清单里，角色也就不会假装读得到。
             AgentTools.HEALTH_QUERY -> healthQuery != null
             AgentTools.CALENDAR_QUERY -> calendarQuery != null
             AgentTools.MEDIA_CONTROL -> mediaControl != null || playSong != null
-            // 厂商包没接这一项就不出现，别让她假装查得到网上的事。
+            // 厂商包没接这一项就不出现，别让角色假装查得到网上的事。
             AgentTools.WEB_SEARCH -> webSearch != null
             AgentTools.READ_URL -> readUrl != null
             else -> true
@@ -377,11 +395,11 @@ class LilyAgent(
         // 在听什么歌：只在真放着的时候才有内容。
         val nowPlaying = quietly("") { nowPlayingContext() }.trim()
         if (nowPlaying.isNotEmpty()) append("\n\n").append(nowPlaying)
-        // 点歌的规矩跟着音乐能力一起给——她得知道播的是试听片段。
+        // 点歌的规矩跟着音乐能力一起给——角色得知道播的是试听片段。
         if (playSong != null || searchSong != null) {
             append("\n\n").append(Prompts.SONG_RULES)
         }
-        // 健康小节紧跟时间：她先知道「现在是几号」，再看「今天走了多少步」。
+        // 健康小节紧跟时间：角色先知道「现在是几号」，再看「今天走了多少步」。
         val health = quietly("") { healthContext() }.trim()
         if (health.isNotEmpty()) {
             append("\n\n").append(health)
@@ -399,13 +417,67 @@ class LilyAgent(
             }
         }
         // 时间放最末尾：位置比字段更关键，长上下文里才不会被日程、健康、摘要和记忆挤淡。
-        // 用她的时区：设定在上海就按上海报时，即使手机在别的时区。
+        // 用角色的时区：设定在上海就按上海报时，即使手机在别的时区。
         append("\n\n").append(
             Prompts.nowSection(
                 LocalTimeContext.describe(clock(), zone(), lastInteractionMillis = lastInteraction()),
             ),
         )
     }.trimEnd()
+
+    /**
+     * 按真实上下文窗口裁剪历史，保留最近的消息。
+     *
+     * [fixed] 是这一轮一定会发的内容（系统提示词、少样本、当前用户话），
+     * 先扣掉它们和回答预留，再决定还能带多少历史。没有真实窗口就不裁。
+     */
+    private fun fitToContext(past: List<ChatMessage>, fixed: List<ChatMessage>): List<ChatMessage> {
+        val window = chat.config.capabilities?.contextWindow ?: return past
+        val reserve = (chat.config.maxTokens ?: 800) + CONTEXT_SAFETY_TOKENS
+        var budget = window - reserve - fixed.sumOf(::estimateTokens)
+        if (budget <= 0) return emptyList()
+        val kept = ArrayDeque<ChatMessage>()
+        for (message in past.asReversed()) {
+            val cost = estimateTokens(message)
+            if (cost > budget) break
+            kept.addFirst(message)
+            budget -= cost
+        }
+        // 和历史窗口的规则一致：不要以角色的回复开头，模型会以为该继续自说自话。
+        while (kept.firstOrNull()?.role == ChatRole.ASSISTANT) kept.removeFirst()
+        return kept
+    }
+
+    /** 粗略 token 估算：中文约 1 字 1 token，英文约 4 字符 1 token，取中间值。 */
+    private fun estimateTokens(message: ChatMessage): Int {
+        val images = message.parts.count { it is ContentPart.ImagePng || it is ContentPart.ImageJpeg }
+        return message.text.length / 2 + images * IMAGE_TOKEN_ESTIMATE + 8
+    }
+
+    /**
+     * 跑一轮模型，边收边把累计文本交给界面。
+     *
+     * 不支持流式的客户端（默认 [LlmClient.stream]）只回一个 Completed，
+     * 这里自然退化成原来的一次性回复，界面不会看到半句话。
+     */
+    private suspend fun streamRound(
+        request: ChatRequest,
+        taskId: String,
+        listener: AgentListener,
+    ): ChatResponse {
+        val partial = StringBuilder()
+        var completed: ChatResponse? = null
+        chat.stream(request).collect { event ->
+            when (event) {
+                is ChatStreamEvent.Delta -> {
+                    partial.append(event.text)
+                    listener.onDelta(taskId, partial.toString())
+                }
+                is ChatStreamEvent.Completed -> completed = event.response
+            }
+        }
+        return completed ?: ChatResponse(partial.toString())
+    }
 
     /**
      * 拒答兜底：命中客服式拒答时同轮重试 1 次（不写入历史）；仍失败或超出每小时上限则换含蓄表达。
@@ -432,8 +504,14 @@ class LilyAgent(
             return RefusalGuard.SOFT_FALLBACK
         }
         return try {
+            val retryTurn = turn + ChatMessage.user(RefusalGuard.RETRY_PROMPT)
             val retried = chat.complete(
-                ChatRequest(listOf(system) + past + turn + ChatMessage.user(RefusalGuard.RETRY_PROMPT)),
+                ChatRequest(
+                    listOf(system) + fitToContext(past, listOf(system) + retryTurn) + retryTurn,
+                    thinking = config.chatThinking,
+                    imageDetail = config.chatImageDetail,
+                    cacheKey = cacheKey,
+                ),
             )
             val text = retried.text.trim()
             val ok = text.isNotEmpty() && !RefusalGuard.check(text).refused && ContentSafety.classify(text) == null
@@ -452,9 +530,9 @@ class LilyAgent(
     }
 
     /**
-     * 记下这一轮，顺带把她的回复收进少样本候选池。
+     * 记下这一轮，顺带把角色的回复收进少样本候选池。
      *
-     * 收的是**她刚说出口的话**——比从别处抄模板更准，示范出来的语气就是她的语气。
+     * 收的是**角色刚说出口的话**——比从别处抄模板更准，示范出来的语气就是角色的语气。
      */
     private suspend fun remember(userMessage: String, reply: String?) = historyLock.withLock {
         history.addLast(ChatMessage.user(userMessage))
@@ -480,9 +558,9 @@ class LilyAgent(
     }
 
     /**
-     * 重新生成：把上一轮（用户那句话 + 她紧接着的回复）一起从历史里删掉。
+     * 重新生成：把上一轮（用户那句话 + 角色紧接着的回复）一起从历史里删掉。
      *
-     * 只删用户那句不够——她那句还在，模型重答时就会看见两版答案，
+     * 只删用户那句不够——角色那句还在，模型重答时就会看见两版答案，
      * 很容易沿着旧答案往下写。
      */
     override suspend fun forgetTurn(userMessage: String) {
@@ -504,7 +582,7 @@ class LilyAgent(
         }
     }
 
-    /** 用户给她贴了表情：记一行备注，下一轮模型看得见；不触发回复。 */
+    /** 用户给角色贴了表情：记一行备注，下一轮模型看得见；不触发回复。 */
     override suspend fun noteReaction(note: String) {
         val line = note.trim()
         if (line.isEmpty()) return
@@ -615,6 +693,9 @@ class LilyAgent(
         private const val MAX_HOWTO_NOTES = 3
         const val MAX_CHAT_SKILL_CHARS = 2000
         const val MAX_CHAT_SKILLS_CHARS = 8000
+        /** 留给 tokenizer 估算误差与协议开销。 */
+        private const val CONTEXT_SAFETY_TOKENS = 512
+        private const val IMAGE_TOKEN_ESTIMATE = 400
 
         fun howtoPermalink(key: String) = "howto/$key"
     }
