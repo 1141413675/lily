@@ -1,4 +1,8 @@
-# Lily（Lily）UI/UX 设计规范 v1.0
+# Lily（Lily）UI/UX 设计规范 v1.0（已归档）
+
+> **本文件已归档，不再作为实现依据。**
+> 现行基线是根目录 `DESIGN.md`（从 `DesignTokens.kt` 导出）与 `docs/ui-design-audit.md`。
+> 两份文档在色值（如 bg / online / danger）、圆角（20 vs 16）、`ink3` 用途上有冲突，一律以 DESIGN.md 为准。
 
 > 本文是 Lily 全量界面的设计基线。开发按本文实现，评审按本文验收。
 > 所有数值都可直接落到 `DesignTokens.kt`，不出现「看着调」的表述。
