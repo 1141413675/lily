@@ -42,7 +42,7 @@ class FeedTest {
 
     private fun engine(
         dir: java.io.File = createTempDirectory("feed").toFile(),
-        settings: () -> AppSettings = { AppSettings(life = life) },
+        settings: () -> dev.lily.app.settings.RoleSettings = { dev.lily.app.settings.roleSettings(life = life) },
         now: Long = at(10),
         llm: LlmClientFactory = LlmClientFactory { cfg -> client(cfg) { throw LlmException("not used") } },
     ): Pair<FeedEngine, FeedStore> {
@@ -112,9 +112,11 @@ class FeedTest {
 
     @Test
     fun modelFailureFallsBackToTemplate() = runBlocking {
-        val configured = AppSettings(
-            chat = dev.lily.app.settings.ModelSettings(model = "m", apiKey = "k"),
+        val configured = dev.lily.app.settings.roleSettings(
             life = life,
+            base = AppSettings(
+                chat = dev.lily.app.settings.ModelSettings(model = "m", apiKey = "k"),
+            ),
         )
         val (engine, _) = engine(settings = { configured })
         val post = engine.refreshNow()
@@ -210,10 +212,11 @@ class FeedTest {
     }
 
     @Test
-    fun lifeSettingsSurviveSettingsForm() {
-        val saved = SettingsForm.of(AppSettings(life = life)).toSettings()
+    fun `life settings are not part of the global settings form`() {
+        // 生活设定跟着角色走，不再经由全局表单保存。
+        val saved = SettingsForm.of(AppSettings()).toSettings()
         assertNotNull(saved)
-        assertEquals(life, saved!!.life)
+        assertEquals(AppSettings().chat, saved!!.chat)
     }
 
     @Test

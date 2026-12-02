@@ -6,9 +6,12 @@ import dev.lily.api.MemoryStore
 import dev.lily.api.ModelRole
 import dev.lily.api.Note
 import dev.lily.api.Observation
-import dev.lily.app.settings.AppSettings
+import dev.lily.app.settings.RoleSettings
 import dev.lily.app.settings.ModelTuning
+import dev.lily.app.settings.runtime
+import dev.lily.app.storage.Persistence
 import dev.lily.llm.LlmClientFactory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -26,7 +29,7 @@ import org.json.JSONArray
 class FeedMemory(
     private val store: FeedStore,
     private val memory: MemoryStore,
-    private val settings: () -> AppSettings,
+    private val settings: () -> RoleSettings,
     private val llm: LlmClientFactory,
     private val scope: CoroutineScope,
     private val onMood: suspend (String, String) -> Unit = { _, _ -> },
@@ -82,14 +85,14 @@ class FeedMemory(
 
     private suspend fun factsFor(post: FeedStore.Post): List<Fact> {
         val current = settings()
-        if (current.chat.configured) {
+        if (current.runtime.chat().available) {
             val fromModel = runCatching { fromModel(current, post) }.getOrNull()
             if (fromModel != null) return fromModel
         }
         return heuristic(post.text)
     }
 
-    private suspend fun fromModel(settings: AppSettings, post: FeedStore.Post): List<Fact>? {
+    private suspend fun fromModel(settings: RoleSettings, post: FeedStore.Post): List<Fact>? {
         val body = buildString {
             append(post.text)
             if (post.images.isNotEmpty()) append(if (post.text.isBlank()) "（只发了一张图）" else "（配了图）")
@@ -107,7 +110,7 @@ class FeedMemory(
                 ChatMessage.user("用户的动态：$body"),
             ),
         )
-        val raw = llm.create(settings.chat.toModelConfig(ModelRole.CHAT).copy(temperature = ModelTuning.MEMORY)).complete(request).text
+        val raw = llm.create(settings.runtime.chatModel(ModelRole.CHAT).copy(temperature = ModelTuning.MEMORY)).complete(request).text
         return parseFacts(raw)
     }
 
@@ -186,7 +189,7 @@ class FeedMemory(
                 observations = existing.observations + observation,
                 extraFrontmatter = existing.extraFrontmatter + (SOURCE_KEY to post.id),
             )
-            return runCatching { memory.write(updated) }.getOrNull()?.permalink
+            return writeNote(updated)
         }
         val note = Note(
             title = title,
@@ -196,7 +199,22 @@ class FeedMemory(
             observations = listOf(observation),
             extraFrontmatter = mapOf(SOURCE_KEY to post.id),
         )
-        return runCatching { memory.write(note) }.getOrNull()?.permalink
+        return writeNote(note)
+    }
+
+    /** 写记忆；失败不再悄悄丢掉——报到全局提示，用户可重试。 */
+    private suspend fun writeNote(note: Note): String? = try {
+        memory.write(note).permalink
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        val key = "memory:${note.permalink}"
+        Persistence.failed(key, "记忆保存", e, retry = {
+            scope.launch(Dispatchers.IO) {
+                runCatching { memory.write(note) }.onSuccess { Persistence.resolved(key) }
+            }
+        })
+        null
     }
 
     /** 把心情原文归到关系档案使用的四种取值；没有明确情绪就返回 null。 */

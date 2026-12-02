@@ -142,13 +142,15 @@ class FeedEngineTest {
         store: FeedStore,
         now: Long = at(12),
         model: (suspend () -> ChatResponse)? = null,
-        generate: (suspend (prompt: String, reference: java.io.File?, size: String) -> ByteArray?)? = null,
+        generate: (suspend (prompt: String, references: List<java.io.File>, size: String) -> ByteArray?)? = null,
     ): FeedEngine = FeedEngine(
         store = store,
         settings = {
-            AppSettings(
+            dev.lily.app.settings.roleSettings(
                 life = LifeSettings(city = "杭州", doing = "在书店看书"),
-                chat = if (model == null) ModelSettings() else ModelSettings(model = "test", apiKey = "test"),
+                base = AppSettings(
+                    chat = if (model == null) ModelSettings() else ModelSettings(model = "test", apiKey = "test"),
+                ),
             )
         },
         llm = LlmClientFactory { config ->

@@ -2,6 +2,8 @@ package dev.lily.app.feed
 
 import dev.lily.app.settings.AppSettings
 import dev.lily.app.settings.ModelSettings
+import dev.lily.app.settings.RoleSettings
+import dev.lily.app.settings.roleSettings
 import dev.lily.api.ChatRequest
 import dev.lily.api.ChatResponse
 import dev.lily.api.LlmClient
@@ -25,8 +27,8 @@ class FeedMemoryTest {
     private val scope = CoroutineScope(Dispatchers.Unconfined)
     private val unconfigured = LlmClientFactory { error("模型未配置时不应该被调用") }
 
-    private fun configured(): AppSettings = AppSettings(
-        chat = ModelSettings(model = "test-chat", apiKey = "test-key"),
+    private fun configured(): RoleSettings = roleSettings(
+        base = AppSettings(chat = ModelSettings(model = "test-chat", apiKey = "test-key")),
     )
 
     private fun fakeClient(text: String): LlmClientFactory = LlmClientFactory { config ->
@@ -40,7 +42,7 @@ class FeedMemoryTest {
         store: FeedStore,
         memory: FileMemoryStore,
         onMood: suspend (String, String) -> Unit = { _, _ -> },
-    ) = FeedMemory(store, memory, { AppSettings() }, unconfigured, scope, onMood)
+    ) = FeedMemory(store, memory, { roleSettings() }, unconfigured, scope, onMood)
 
     @Test
     fun heuristicWritesFactsAndMoodWithoutDuplicates() = runBlocking {
@@ -102,7 +104,7 @@ class FeedMemoryTest {
     @Test
     fun reactionHappensOnceAndUsesHerName() = runBlocking {
         val store = FeedStore(createTempDirectory("feed").toFile())
-        val settings = AppSettings()
+        val settings = roleSettings()
         val reactions = FeedReactions(store, { settings }, unconfigured, scope)
         val post = store.addMine("今天加班到现在。", emptyList(), 1_000L)!!
 
@@ -118,7 +120,7 @@ class FeedMemoryTest {
     @Test
     fun reactionSanitizeRejectsGreetings() {
         val store = FeedStore(createTempDirectory("feed").toFile())
-        val reactions = FeedReactions(store, { AppSettings() }, unconfigured, scope)
+        val reactions = FeedReactions(store, { roleSettings() }, unconfigured, scope)
         assertNull(reactions.sanitize("晚安，早点睡"))
         assertNull(reactions.sanitize("  "))
         assertEquals("这张拍得好看。", reactions.sanitize("「这张拍得好看。」"))

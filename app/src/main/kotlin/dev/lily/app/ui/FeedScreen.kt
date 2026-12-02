@@ -129,12 +129,13 @@ import dev.lily.app.R
 import dev.lily.app.feed.FeedStore
 import dev.lily.app.session.AgentSession
 import dev.lily.app.session.ChatItem
+import dev.lily.app.feed.FeedPublisher
+import dev.lily.app.feed.UriAttachmentSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileOutputStream
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -142,11 +143,11 @@ import java.time.format.DateTimeFormatter
 
 /**
  * 动态页：两个人各自发，按时间倒序。
- * 用户动态发布后自动抽记忆、她自动点赞评论；卡片上显示「已记入记忆 · N 条」，可跳去记忆。
+ * 用户动态发布后自动抽记忆、角色自动点赞评论；卡片上显示「已记入记忆 · N 条」，可跳去记忆。
  */
 class FeedViewModel(private val graph: AppGraph, private val context: Context) : ViewModel() {
 
-    enum class PublishResult { SAVED, ATTACHMENT_FAILED, STORE_FAILED }
+    enum class PublishResult { SAVED, ATTACHMENT_FAILED, STORE_FAILED, EMPTY }
 
     fun ensureHerPost() {
         graph.feed.refresh()
@@ -174,34 +175,25 @@ class FeedViewModel(private val graph: AppGraph, private val context: Context) :
         }
     }
 
-    /** 图片先复制进 `feed/images`，再落动态；随后异步抽取记忆、让她来点赞回应。 */
+    /** 发布事务交给 [FeedPublisher]：复制附件、落库、失败清理都在那里，这里只映射结果。 */
     fun publish(text: String, uris: List<Uri>, onComplete: (PublishResult) -> Unit) {
         viewModelScope.launch {
-            onComplete(withContext(Dispatchers.IO) { savePost(text, uris) })
-        }
-    }
-
-    private fun savePost(text: String, uris: List<Uri>): PublishResult {
-        val images = mutableListOf<String>()
-        var committed = false
-        try {
-            for (uri in uris.take(FeedStore.MAX_IMAGES)) {
-                val image = copyAttachment(uri) ?: return PublishResult.ATTACHMENT_FAILED
-                images.add(image.absolutePath)
+            val publisher = graph.feedPublisher
+            val result = withContext(Dispatchers.IO) {
+                publisher.publishMine(text, uris.map { UriAttachmentSource(context, it) })
             }
-            val post = graph.feedStore.addMine(text, images, System.currentTimeMillis())
-                ?: return PublishResult.STORE_FAILED
-            committed = true
-            // 不立刻回应：先记下「过一会儿再来看看」。
-            graph.feedReactions.schedule(post.id)
-            graph.feedMemory.extract(post.id)
-            return PublishResult.SAVED
-        } finally {
-            if (!committed) images.forEach { path -> runCatching { graph.feedPhotos.delete(path) } }
+            onComplete(
+                when (result) {
+                    is FeedPublisher.Result.Saved -> PublishResult.SAVED
+                    FeedPublisher.Result.AttachmentFailed -> PublishResult.ATTACHMENT_FAILED
+                    FeedPublisher.Result.StoreFailed -> PublishResult.STORE_FAILED
+                    FeedPublisher.Result.Empty -> PublishResult.EMPTY
+                },
+            )
         }
     }
 
-    /** 评论落库；[parentId] 是回复的父评论，评论她的动态时由她决定回评论还是私聊。 */
+    /** 评论落库；[parentId] 是回复的父评论，评论角色的动态时由角色决定回评论还是私聊。 */
     fun comment(post: FeedStore.Post, text: String, parentId: String?, onComplete: (Boolean) -> Unit) {
         viewModelScope.launch {
             val updated = withContext(Dispatchers.IO) {
@@ -209,7 +201,7 @@ class FeedViewModel(private val graph: AppGraph, private val context: Context) :
             }
             onComplete(updated != null)
             if (updated != null && post.author == FeedStore.AUTHOR_HER) {
-                // 她怎么接由她自己选（评论区回复 / 私聊 / 不回），这里只把话头递过去。
+                // 怎么接由角色自己选（评论区回复 / 私聊 / 不回），这里只把话头递过去。
                 val saved = updated.comments.lastOrNull {
                     it.who == "你" && it.text == text.trim().take(120)
                 }
@@ -241,29 +233,8 @@ class FeedViewModel(private val graph: AppGraph, private val context: Context) :
         )
     }
 
-    /** 「收藏」：只落本机收藏文件，不通知她、不进记忆。 */
+    /** 「收藏」：只落本机收藏文件，不通知角色、不进记忆。 */
     fun toggleSaved(post: FeedStore.Post, herName: String) = graph.savedPosts.toggle(post, herName)
-
-    private fun copyAttachment(uri: Uri): File? {
-        val dir = graph.feedStore.imagesDir()
-        val file = runCatching {
-            if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) return@runCatching null
-            File.createTempFile("img-", ".jpg", dir)
-        }.getOrNull() ?: return null
-        val copied = runCatching {
-            val input = context.contentResolver.openInputStream(uri) ?: return@runCatching false
-            input.use { source ->
-                FileOutputStream(file).use { output ->
-                    val bytes = source.copyTo(output)
-                    output.fd.sync()
-                    bytes > 0
-                }
-            }
-        }.getOrDefault(false)
-        if (copied) return file
-        runCatching { graph.feedPhotos.delete(file.absolutePath) }
-        return null
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -282,12 +253,12 @@ fun FeedScreen(
     val vm = viewModel { FeedViewModel(graph, context.applicationContext) }
     val posts by graph.feedStore.posts.collectAsStateWithLifecycle()
     val loadFailed by graph.feedStore.loadFailed.collectAsStateWithLifecycle()
-    val settings by graph.settings.settings.collectAsStateWithLifecycle()
+    val herProfile by graph.agentDirectory.primary.collectAsStateWithLifecycle()
     val profile by graph.myProfile.state.collectAsStateWithLifecycle()
     val writing by graph.feed.writing.collectAsStateWithLifecycle()
     val saved by graph.savedPosts.items.collectAsStateWithLifecycle()
     val palette = LocalLilyPalette.current
-    val herName = settings.persona.nameOr(stringResource(R.string.app_name))
+    val herName = herProfile.persona.nameOr(stringResource(R.string.app_name))
     val myName = profile.nickname.trim().ifBlank { "你" }
     var composing by remember { mutableStateOf(false) }
     var savedOpen by remember { mutableStateOf(false) }
@@ -307,7 +278,7 @@ fun FeedScreen(
     val refreshState = rememberPullToRefreshState()
     val refreshScope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
-    // 动态都是本机的，没有远端可拉。下拉做的是真实的事：重新检查她今天要不要发、
+    // 动态都是本机的，没有远端可拉。下拉做的是真实的事：重新检查角色今天要不要发、
     // 补做还没跑完的回应；320ms 只是让手势有落点，避免指示器一闪而过。
     val refresh: () -> Unit = {
         if (!refreshing) {
@@ -357,8 +328,8 @@ fun FeedScreen(
             },
     ) {
         Column(Modifier.fillMaxSize()) {
-            // 和设置、群聊、通话共用同一条顶栏：标题 22 左对齐，动作统一 48dp 热区。
-            LilyTopBar(
+            // 一级页用大标题（display 28）：和二级页的 22 拉开层级。
+            LilyPageHeader(
                 title = "动态",
                 action = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -377,7 +348,7 @@ fun FeedScreen(
                         Row(
                             Modifier.heightIn(min = SizeTokens.touchTarget)
                                 .clip(RoundedCornerShape(Radius.sm))
-                                .clickable { savedOpen = true }
+                                .pressClick(pressedScale = 0.96f) { savedOpen = true }
                                 .padding(horizontal = Space.sm),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -400,53 +371,39 @@ fun FeedScreen(
             )
             feedError?.let { InlineError(it, Modifier.padding(horizontal = Space.page, vertical = Space.sm)) }
             if (loadFailed) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = Space.page)) {
-                    EmptyBox {
-                        InlineError("暂时读不到动态记录。")
-                        TextButton(
-                            onClick = {
-                                retryingLoad = true
-                                vm.retryLoad { retryingLoad = false }
-                            },
-                            enabled = !retryingLoad,
-                        ) {
-                            // 重试中：转圈说，别让按钮文字一会儿一变。
-                            if (retryingLoad) {
-                                SpinningArc(
-                                    color = palette.ink2,
-                                    size = 14.dp,
-                                    strokeWidth = 2.dp,
-                                    description = "正在读取动态",
-                                )
-                            } else {
-                                Text("重试")
-                            }
+                LilyErrorState(
+                    text = "暂时读不到动态记录。",
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = Space.block),
+                    onRetry = {
+                        if (!retryingLoad) {
+                            retryingLoad = true
+                            vm.retryLoad { retryingLoad = false }
                         }
-                    }
-                }
+                    },
+                )
             } else if (posts.isEmpty()) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = Space.page)) {
-                    EmptyBox {
-                        if (writing) {
-                            // 她正在写：三个点就够了，不必写成一句话。
-                            PulsingDots(
-                                color = palette.ink2,
-                                dotSize = 7.dp,
-                                description = "${settings.persona.nameOr(stringResource(R.string.app_name))}正在写今天的事",
-                            )
-                        } else {
-                            Text(
-                                "${settings.persona.nameOr(stringResource(R.string.app_name))}还没发过。等${settings.persona.nameOr(stringResource(R.string.app_name))}想说的时候，会在这里。",
-                                style = MaterialTheme.typography.titleSmall,
-                            )
-                            Text(
-                                "发第一条，或者等${settings.persona.nameOr(stringResource(R.string.app_name))}先开口。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = palette.ink2,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
+                if (writing) {
+                    // 角色正在写：三个点就够了，不必写成一句话。
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = Space.block),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        PulsingDots(
+                            color = palette.ink2,
+                            dotSize = 7.dp,
+                            description = "${herName}正在写今天的事",
+                        )
                     }
+                } else {
+                    LilyEmptyState(
+                        text = "${herName}还没发过。",
+                        detail = "发第一条，或者等${herName}先开口。",
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = Space.page, vertical = Space.block),
+                        icon = Icons.Outlined.AutoStories,
+                        actionLabel = "发第一条",
+                        onAction = { composing = true },
+                    )
                 }
             } else {
                 PullToRefreshBox(
@@ -577,7 +534,7 @@ fun FeedScreen(
     }
 }
 
-/** 分享前先选收件人；目前只有她，选中后才允许发送。 */
+/** 分享前先选收件人；目前只有角色，选中后才允许发送。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FeedShareSheet(
@@ -626,8 +583,8 @@ private fun FeedShareSheet(
                             store = if (post.author == FeedStore.AUTHOR_ME) graph.myAvatar else graph.portrait,
                         )
                         Column(Modifier.padding(start = Space.sm)) {
-                            Text(authorName, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                            Text("动态", style = MaterialTheme.typography.labelSmall, color = palette.ink2)
+                            Text(authorName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                            Text("动态", style = CaptionTextStyle, color = palette.ink2)
                         }
                     }
                     if (previewPath != null) {
@@ -676,13 +633,12 @@ private fun FeedShareSheet(
                 )
             }
             error?.let { InlineError(it, Modifier.padding(top = Space.sm)) }
-            Button(
+            LilyButton(
                 onClick = onSend,
                 enabled = selected,
-                modifier = Modifier.fillMaxWidth().padding(top = Space.md).heightIn(min = SizeTokens.touchTarget),
-            ) {
-                Text(if (selected) "发送给 $herName" else "先选择好友")
-            }
+                modifier = Modifier.fillMaxWidth().padding(top = Space.md),
+                text = if (selected) "发送给 $herName" else "先选择好友",
+            )
         }
     }
 }
@@ -740,10 +696,10 @@ private fun FeedPostCard(
     Column(Modifier.fillMaxWidth()) {
         // 账号头：头像、名字、时间小字，自己的帖子右侧留更多操作。
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = Space.md),
+            Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.md),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // 谁发的就用谁的头像和昵称：我用自己的（「我的」页设置），她用她的。
+            // 谁发的就用谁的头像和昵称：我用自己的（「我的」页设置），角色用角色自己的。
             PortraitAvatar(graph, SizeTokens.avatarHeader, store = if (mine) graph.myAvatar else graph.portrait)
             Column(Modifier.weight(1f).padding(start = Space.sm)) {
                 Text(
@@ -776,7 +732,7 @@ private fun FeedPostCard(
         if (post.text.isNotBlank()) {
             Column(
                 Modifier.fillMaxWidth()
-                    .padding(start = 14.dp, end = 14.dp, top = Space.md, bottom = Space.sm),
+                    .padding(start = Space.lg, end = Space.lg, top = Space.md, bottom = Space.sm),
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Text(
@@ -793,7 +749,9 @@ private fun FeedPostCard(
                         "更多",
                         style = MaterialTheme.typography.labelMedium,
                         color = palette.ink2,
-                        modifier = Modifier.clickable { textExpanded = true }.padding(top = 2.dp),
+                        modifier = Modifier
+                            .pressClick(pressedScale = 0.96f) { textExpanded = true }
+                            .padding(top = Space.xs),
                     )
                 }
             }
@@ -803,7 +761,7 @@ private fun FeedPostCard(
             PostImages(post.images, onViewImage)
         }
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = Space.md),
+            Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.md),
             verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             // 正文已移到图片上方；这里只剩操作行 → 评论区。
@@ -816,7 +774,7 @@ private fun FeedPostCard(
                     horizontalArrangement = Arrangement.spacedBy(Space.xs),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    // 自己的动态和她的动态都可以点赞，再点一次取消；她的点赞单独保留提示。
+                    // 自己的动态和角色的动态都可以点赞，再点一次取消；角色的点赞单独保留提示。
                     FeedIconAction(
                         if (post.liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                         if (post.liked) "取消点赞" else "点赞",
@@ -1171,6 +1129,9 @@ private fun FeedEditor(
                                 FeedViewModel.PublishResult.STORE_FAILED -> {
                                     error = "没能保存动态，内容仍在编辑器里。请重试。"
                                 }
+                                FeedViewModel.PublishResult.EMPTY -> {
+                                    error = "写点什么或选张照片再发。"
+                                }
                             }
                         }
                     },
@@ -1255,7 +1216,7 @@ private fun FeedEditor(
     }
 }
 
-/** 本机收藏页：只读快照，可逐条取消；不向她发消息、不进记忆。 */
+/** 本机收藏页：只读快照，可逐条取消；不向角色发消息、不进记忆。 */
 @Composable
 private fun SavedPostsScreen(
     items: List<dev.lily.app.feed.SavedPostsStore.Saved>,

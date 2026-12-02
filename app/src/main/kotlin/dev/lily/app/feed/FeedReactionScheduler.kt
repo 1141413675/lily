@@ -8,7 +8,7 @@ import android.content.Intent
 import dev.lily.app.LilyApp
 
 /**
- * 到点提醒她去看用户刚发的动态。
+ * 到点提醒角色去看用户刚发的动态。
  *
  * 进程被杀掉时，靠这只闹钟把「过一会儿再回应」这件事接上；没有待回应的动态就取消。
  */

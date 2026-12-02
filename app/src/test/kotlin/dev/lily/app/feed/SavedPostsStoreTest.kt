@@ -1,5 +1,6 @@
 package dev.lily.app.feed
 
+import dev.lily.app.storage.Persistence
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -52,6 +53,20 @@ class SavedPostsStoreTest {
         store.toggle(post("p2"), "小鱼")
         assertTrue(dir.listFiles()!!.any { it.name.startsWith("saved.json.corrupt-") })
         assertTrue(SavedPostsStore(file).isSaved("p2"))
+    }
+
+    @Test
+    fun `failed write returns false and keeps the save visible in memory`() {
+        Persistence.clearForTest()
+        val dir = tempDir()
+        // 目标路径先被目录占住，写文件必然失败。
+        val file = File(dir, "saved.json").apply { mkdirs() }
+        val store = SavedPostsStore(file)
+
+        assertFalse(store.toggle(post("p3"), "小鱼"))
+        assertTrue(store.isSaved("p3"), "界面上仍保留这次收藏")
+        assertEquals("收藏保存", Persistence.current?.label)
+        Persistence.clearForTest()
     }
 
     @Test

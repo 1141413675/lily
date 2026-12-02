@@ -1,15 +1,22 @@
 package dev.lily.app.feed
 
+import dev.lily.app.storage.Persistence
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import java.io.File
 import kotlin.io.path.createTempDirectory
 
 class FeedPersistenceTest {
+    @Before
+    fun resetPersistence() {
+        Persistence.clearForTest()
+    }
+
     @Test
     fun failedReplacementKeepsTimelineAndImageUntilRetrySucceeds() {
         val dir = createTempDirectory("feed-rollback").toFile()
@@ -24,6 +31,7 @@ class FeedPersistenceTest {
             assertTrue(disk.mkdir())
 
             assertFalse(store.toggleLike(post.id))
+            assertEquals("动态保存", Persistence.current?.label)
             assertNull(store.addComment(post.id, "你", "回复", 2L))
             assertNull(store.addMine("新动态", emptyList(), 3L))
             assertFalse(store.delete(post.id))
@@ -35,6 +43,7 @@ class FeedPersistenceTest {
             assertTrue(disk.delete())
             assertTrue(backup.renameTo(disk))
             assertTrue(store.delete(post.id))
+            assertNull("写盘恢复后失败提示应清掉", Persistence.current)
             assertTrue(FeedStore(dir).posts.value.isEmpty())
             assertFalse(image.exists())
         } finally {

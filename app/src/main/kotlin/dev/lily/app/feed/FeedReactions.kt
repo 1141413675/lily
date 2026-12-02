@@ -6,8 +6,9 @@ import dev.lily.api.ModelRole
 import dev.lily.app.MessageSource
 import dev.lily.app.life.FeedTexts
 import dev.lily.app.session.AgentSession
-import dev.lily.app.settings.AppSettings
+import dev.lily.app.settings.RoleSettings
 import dev.lily.app.settings.ModelTuning
+import dev.lily.app.settings.runtime
 import dev.lily.llm.LlmClientFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -19,16 +20,16 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 
 /**
- * 你发动态后，她过一会儿再来看：点赞、留一句短评论，或者什么都不做。
+ * 你发动态后，角色过一会儿再来看：点赞、留一句短评论，或者什么都不做。
  *
  * 不是立刻回——隔一段时间才像真的刷到了；到点的时间落进动态本身，
  * 进程被杀掉也不会忘，下次打开 App、开动态页或主动检查时补上。
  *
- * 你评论她的动态时，她可以选择在评论区接话，也可以直接私聊找你。
+ * 你评论角色的动态时，角色可以选择在评论区接话，也可以直接私聊找你。
  */
 class FeedReactions(
     private val store: FeedStore,
-    private val settings: () -> AppSettings,
+    private val settings: () -> RoleSettings,
     private val llm: LlmClientFactory,
     private val scope: CoroutineScope,
     /** 私聊走它；null 表示这台设备发不出聊天消息。 */
@@ -108,7 +109,7 @@ class FeedReactions(
     suspend fun reactNow(postId: String): FeedStore.Comment? = mutex.withLock {
         val post = store.posts.value.firstOrNull { it.id == postId } ?: return@withLock null
         if (post.author != FeedStore.AUTHOR_ME) return@withLock null
-        // 她留过言就不再重复；到点标记一并清掉。
+        // 角色留过言就不再重复；到点标记一并清掉。
         if (post.comments.any { it.who != USER }) {
             store.setReactionDue(postId, 0L)
             return@withLock null
@@ -142,7 +143,7 @@ class FeedReactions(
 
     private suspend fun planReaction(post: FeedStore.Post, name: String): Plan? {
         val current = settings()
-        if (!current.chat.configured) return null
+        if (!current.runtime.chat().available) return null
         val body = buildString {
             append(post.text)
             if (post.images.isNotEmpty()) append(if (post.text.isBlank()) "（只发了一张图）" else "（还配了图）")
@@ -158,7 +159,7 @@ class FeedReactions(
                 ChatMessage.user("对方的动态：$body"),
             ),
         )
-        val raw = llm.create(current.chat.toModelConfig(ModelRole.CHAT).copy(temperature = ModelTuning.FEED)).complete(request).text
+        val raw = llm.create(current.runtime.chatModel(ModelRole.CHAT).copy(temperature = ModelTuning.FEED)).complete(request).text
         return parsePlan(raw)
     }
 
@@ -176,7 +177,7 @@ class FeedReactions(
         return sanitize(raw)?.let { Plan(like = true, comment = it.take(MAX_LENGTH)) }
     }
 
-    /** 你评论了她的动态：她在评论区回，或者直接私聊找你；失败时退回评论区接一句。 */
+    /** 你评论了角色的动态：角色在评论区回，或者直接私聊找你；失败时退回评论区接一句。 */
     fun respondToComment(postId: String, commentId: String?, commentText: String) {
         scope.launch(Dispatchers.IO) { runCatching { respondNow(postId, commentId, commentText) } }
     }
@@ -201,7 +202,7 @@ class FeedReactions(
 
     private suspend fun decideReply(post: FeedStore.Post, commentText: String, name: String): Reply? {
         val current = settings()
-        if (!current.chat.configured) return null
+        if (!current.runtime.chat().available) return null
         val body = buildString {
             append("我发的动态：")
             append(post.text.ifBlank { "一张照片" })
@@ -220,7 +221,7 @@ class FeedReactions(
                 ChatMessage.user(body),
             ),
         )
-        val raw = llm.create(current.chat.toModelConfig(ModelRole.CHAT).copy(temperature = ModelTuning.FEED)).complete(request).text
+        val raw = llm.create(current.runtime.chatModel(ModelRole.CHAT).copy(temperature = ModelTuning.FEED)).complete(request).text
         return parseReply(raw)
     }
 

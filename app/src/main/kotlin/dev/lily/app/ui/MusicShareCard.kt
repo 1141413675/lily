@@ -137,7 +137,7 @@ internal fun MusicShareBubble(
                     Text(
                         share.platform.label,
                         style = CaptionTextStyle,
-                        color = palette.ink3,
+                        color = palette.ink2,
                         modifier = Modifier.padding(top = 2.dp),
                     )
                 }

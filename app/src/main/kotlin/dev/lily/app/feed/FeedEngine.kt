@@ -9,8 +9,9 @@ import dev.lily.app.image.FeedImagePrompt
 import dev.lily.app.image.FeedPhotoKind
 import dev.lily.app.life.FeedTexts
 import dev.lily.app.life.LifeSettings
-import dev.lily.app.settings.AppSettings
+import dev.lily.app.settings.RoleSettings
 import dev.lily.app.settings.ModelTuning
+import dev.lily.app.settings.runtime
 import dev.lily.llm.LlmClientFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -29,7 +30,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 /**
- * 她的文字动态：按自己的生活设定 + 设备本地时间生一条（模型可用就用模型），
+ * 角色的文字动态：按自己的生活设定 + 设备本地时间生一条（模型可用就用模型），
  * 模型没配 / 调用失败 / 返回不合规时退回模板，永远不空着、不报错。
  *
  * 模型能同时给出配图规格（自拍 / 他拍 / 景物），按规格生成一张真实照片随动态发出；
@@ -39,17 +40,19 @@ import java.time.ZoneId
  */
 class FeedEngine(
     private val store: FeedStore,
-    private val settings: () -> AppSettings,
+    private val settings: () -> RoleSettings,
     private val llm: LlmClientFactory,
     private val scope: CoroutineScope,
     private val clock: () -> Long = System::currentTimeMillis,
     private val zone: ZoneId = ZoneId.systemDefault(),
     /** 昵称为空时的回退名（当前应用名）。 */
     private val appName: String = "",
-    /** 她的头像：自拍与他拍都拿它当参考图，只锁长相与体型。 */
+    /** 角色的头像：没有外貌参考图时拿它当身份锚点。 */
     private val portraitFile: () -> File? = { null },
+    /** 角色的外貌参考图：有就优先用它们锁脸。 */
+    private val appearanceRefs: () -> List<File> = { emptyList() },
     /** 生图链路：返回图片字节；null 表示未配置或失败，调用方退回纯文字。 */
-    private val generate: (suspend (prompt: String, reference: File?, size: String) -> ByteArray?)? = null,
+    private val generate: (suspend (prompt: String, references: List<File>, size: String) -> ByteArray?)? = null,
 ) {
     /** 一条待发布的动态：正文 + 可选的画面规格；[planned] 表示模型确实按 JSON 给过画面决定。 */
     internal data class Draft(val text: String, val photo: PhotoSpec? = null, val planned: Boolean = true)
@@ -95,7 +98,7 @@ class FeedEngine(
             if (!shouldPost(now, store.posts.value)) return null
             _writing.value = true
             val part = partAt(now)
-            val fromModel = if (current.chat.configured) {
+            val fromModel = if (current.runtime.chat().available) {
                 try {
                     modelDraft(current, life, part, now)
                 } catch (e: CancellationException) {
@@ -124,9 +127,8 @@ class FeedEngine(
             ) ?: return null
             if (spec != null) {
                 val path = photoFor(spec, life, now).firstOrNull()
-                if (path != null && !store.setImages(post.id, listOf(path))) {
-                    runCatching { File(path).delete() }
-                }
+                // 补图失败时由 store 负责删掉这张没人引用的文件，这里不用再记清理顺序。
+                if (path != null) store.attachImage(post.id, path)
             }
             return store.posts.value.firstOrNull { it.id == post.id } ?: post
         } finally {
@@ -146,9 +148,9 @@ class FeedEngine(
     }
 
     /**
-     * 用户明确让她发一条时用：只守每天上限，不再被「刚自动发过一条」的 4 小时间隔挡住。
+     * 用户明确让角色发一条时用：只守每天上限，不再被「刚自动发过一条」的 4 小时间隔挡住。
      *
-     * 自动发动态仍走 [shouldPost]；否则她会在用户开口前刚发完一条，然后拒绝用户的要求，
+     * 自动发动态仍走 [shouldPost]；否则角色会在用户开口前刚发完一条，然后拒绝用户的要求，
      * 表面看就像照片发不出去。
      */
     fun shouldPostExplicit(now: Long, posts: List<FeedStore.Post>): Boolean {
@@ -161,7 +163,7 @@ class FeedEngine(
 
     private fun localDate(millis: Long): LocalDate = Instant.ofEpochMilli(millis).atZone(zone).toLocalDate()
 
-    private suspend fun modelDraft(settings: AppSettings, life: LifeSettings, part: DayPart, now: Long): Draft? {
+    private suspend fun modelDraft(settings: RoleSettings, life: LifeSettings, part: DayPart, now: Long): Draft? {
         val request = ChatRequest(
             listOf(
                 ChatMessage.system(
@@ -182,7 +184,7 @@ class FeedEngine(
                 ChatMessage.user(userPrompt(life, part, now)),
             ),
         )
-        val text = llm.create(settings.chat.toModelConfig(ModelRole.CHAT).copy(temperature = ModelTuning.FEED)).complete(request).text
+        val text = llm.create(settings.runtime.chatModel(ModelRole.CHAT).copy(temperature = ModelTuning.FEED)).complete(request).text
         return parseDraft(text)
     }
 
@@ -215,27 +217,32 @@ class FeedEngine(
         val image = current.image
         val generator = generate ?: return emptyList()
         if (!image.enabled) return emptyList()
-        val portrait = portraitFile()
-        // 自拍/他拍要参考图锁长相；没有头像或不许露脸时改拍景物，别硬塞一张没有脸的自拍。
+        // 和 referenceImages 同一口径：只看真实存在的图，索引里残留的失效路径不算。
+        val hasReference = dev.lily.app.image.ImageReferences.usable(appearanceRefs()).isNotEmpty() ||
+            dev.lily.app.image.ImageReferences.usable(listOfNotNull(portraitFile())).isNotEmpty()
+        // 自拍/他拍要参考图锁长相；没有参考图或不许露脸时改拍景物，别硬塞一张没有脸的自拍。
         val kind = when {
-            spec.kind != FeedPhotoKind.SCENE && (portrait == null || !image.includeSelfie) ->
+            spec.kind != FeedPhotoKind.SCENE && (!hasReference || !image.includeSelfie) ->
                 FeedPhotoKind.SCENE
             // 他拍必须有第二个人在场：设定和画面描述里都找不到同伴，就按自拍处理。
             spec.kind == FeedPhotoKind.CANDID && !hasCompanion(life, spec.description) ->
                 FeedPhotoKind.SELFIE
             else -> spec.kind
         }
+        // 参考图：有外貌参考图就以它们为准，没有才用头像。
+        val references = referenceImages(kind)
         val prompt = FeedImagePrompt.build(
             kind = kind,
             description = spec.description,
             name = current.persona.nameOr(appName),
             life = life,
             at = Instant.ofEpochMilli(now).atZone(zone).toLocalDateTime(),
+            referenceCount = references.size,
         )
         val bytes = try {
             generator.invoke(
                 prompt,
-                if (kind == FeedPhotoKind.SCENE) null else portrait,
+                references,
                 // 人像竖图 4:5（1536×1920）；景物横图 4:3（2048×1536）。
                 if (kind == FeedPhotoKind.SCENE) "2048x1536" else "1536x1920",
             )
@@ -246,6 +253,17 @@ class FeedEngine(
         }
         val path = bytes?.let { store.saveImage(it) } ?: return emptyList()
         return listOf(path)
+    }
+
+    /**
+     * 景物照不需要人像参考图；其余有角色外貌参考图就以它们为准（可多张），
+     * 没有才用头像。用户自己发的动态照片不参与，免得把角色锁成另一个人的长相。
+     */
+    private fun referenceImages(kind: FeedPhotoKind): List<File> {
+        if (kind == FeedPhotoKind.SCENE) return emptyList()
+        val appearance = dev.lily.app.image.ImageReferences.usable(appearanceRefs())
+        if (appearance.isNotEmpty()) return appearance
+        return dev.lily.app.image.ImageReferences.usable(listOfNotNull(portraitFile()))
     }
 
     /**
@@ -264,34 +282,31 @@ class FeedEngine(
         } ?: return null
         val body = post.text.trim()
         if (body.isEmpty()) return null
-        val spec = if (current.chat.configured) {
+        val spec = if (current.runtime.chat().available) {
             runCatching { photoSpecFromModel(current, body) }.getOrNull()
         } else {
             null
         } ?: PhotoSpec(FeedPhotoKind.SCENE, body)
         val path = photoFor(spec, current.life.trimmed(), post.at).firstOrNull() ?: return null
-        // 动态已经不在了或已经有图：这张刚生成的文件没人引用，删掉，别留孤儿图。
-        if (!store.setImages(postId, listOf(path))) {
-            runCatching { File(path).delete() }
-            return null
-        }
+        // 动态已经不在了或已经有图：store 会顺手删掉这张，不留孤儿图。
+        if (!store.attachImage(postId, path)) return null
         return path
     }
 
-    private suspend fun photoSpecFromModel(settings: AppSettings, body: String): PhotoSpec? {
+    private suspend fun photoSpecFromModel(settings: RoleSettings, body: String): PhotoSpec? {
         val request = ChatRequest(
             listOf(
                 ChatMessage.system(
                     "为一条生活动态配一张照片。只输出 JSON：{\"kind\":\"selfie|candid|scene\",\"description\":\"画面内容\"}。" +
                         "selfie 是手机前置自拍（手持近景、轻微广角），不是对镜自拍；" +
-                        "candid 是别人替她拍，只有现场确实有另一个人时才用，独自一人不要用；" +
-                        "拍景物、小动物、宠物、日常物件时用 scene，正常拍摄视角，画面里不要有她的正脸。" +
+                        "candid 是别人替你拍，只有现场确实有另一个人时才用，独自一人不要用；" +
+                        "拍景物、小动物、宠物、日常物件时用 scene，正常拍摄视角，画面里不要有你的正脸。" +
                         "description 用一句中文说清镜头里有什么，不超过 40 字。",
                 ),
                 ChatMessage.user("动态正文：$body"),
             ),
         )
-        val raw = llm.create(settings.chat.toModelConfig(ModelRole.CHAT).copy(temperature = ModelTuning.FEED)).complete(request).text
+        val raw = llm.create(settings.runtime.chatModel(ModelRole.CHAT).copy(temperature = ModelTuning.FEED)).complete(request).text
         val start = raw.indexOf('{')
         val end = raw.lastIndexOf('}')
         if (start < 0 || end <= start) return null

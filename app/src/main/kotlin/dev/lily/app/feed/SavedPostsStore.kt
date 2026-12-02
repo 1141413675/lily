@@ -1,5 +1,7 @@
 package dev.lily.app.feed
 
+import dev.lily.app.storage.AtomicFile
+import dev.lily.app.storage.Persistence
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -8,10 +10,12 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * 动态收藏：本机单独一个 JSON 文件，不写动态库、不进记忆、不通知她。
+ * 动态收藏：本机单独一个 JSON 文件，不写动态库、不进记忆、不通知角色。
  * 存的是发布时的快照，原帖被删掉后收藏仍然能看。
  */
 class SavedPostsStore(private val file: File) {
+
+    private val issueKey = "saved-posts:${file.absolutePath}"
 
     data class Saved(
         val id: String,
@@ -31,10 +35,11 @@ class SavedPostsStore(private val file: File) {
     /** 默认角色被彻底删除后清空内存收藏；文件由调用方删除。 */
     fun reset() {
         _items.value = emptyList()
+        Persistence.resolved(issueKey)
     }
 
-    /** 收藏 / 取消收藏；收藏只在本机，不触发任何模型或记忆动作。 */
-    fun toggle(post: FeedStore.Post, authorName: String) {
+    /** 收藏 / 取消收藏；收藏只在本机，不触发任何模型或记忆动作。返回是否真正落盘。 */
+    fun toggle(post: FeedStore.Post, authorName: String): Boolean {
         val current = _items.value
         val next = if (current.any { it.id == post.id }) {
             current.filterNot { it.id == post.id }
@@ -52,13 +57,13 @@ class SavedPostsStore(private val file: File) {
             ) + current
         }
         _items.value = next
-        persist(next)
+        return persist(next)
     }
 
-    fun remove(id: String) {
+    fun remove(id: String): Boolean {
         val next = _items.value.filterNot { it.id == id }
         _items.value = next
-        persist(next)
+        return persist(next)
     }
 
     private fun load(): List<Saved> {
@@ -90,10 +95,8 @@ class SavedPostsStore(private val file: File) {
         }
     }
 
-    private fun persist(items: List<Saved>) {
-        runCatching {
-            val parent = file.parentFile ?: return
-            parent.mkdirs()
+    private fun persist(items: List<Saved>): Boolean {
+        val payload = runCatching {
             val arr = JSONArray()
             items.forEach { item ->
                 arr.put(
@@ -108,13 +111,13 @@ class SavedPostsStore(private val file: File) {
                     },
                 )
             }
-            // 先写临时文件再改名：收藏写一半被杀，也不会留下读不回来的半截 JSON。
-            val temp = File(parent, "${file.name}.tmp")
-            temp.writeText(arr.toString())
-            if (!temp.renameTo(file)) {
-                file.writeText(arr.toString())
-                temp.delete()
-            }
+            arr.toString()
+        }.getOrNull()
+        if (payload == null || !AtomicFile.write(file, payload)) {
+            Persistence.failed(issueKey, "收藏保存", retry = { persist(items) })
+            return false
         }
+        Persistence.resolved(issueKey)
+        return true
     }
 }

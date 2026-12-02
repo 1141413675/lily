@@ -1,5 +1,7 @@
 package dev.lily.app.feed
 
+import dev.lily.app.storage.AtomicFile
+import dev.lily.app.storage.Persistence
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -8,13 +10,11 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
-import java.nio.file.StandardCopyOption.ATOMIC_MOVE
-import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.UUID
 
 /**
  * 两个人的动态：`<files>/feed/posts.json`，只存本机。
- * `me` 是用户发的，`her` 是她的日常；点赞与评论都落在本机。
+ * `me` 是用户发的，`her` 是角色的日常；点赞与评论都落在本机。
  * 用户动态会被 [FeedMemory] 自动抽成记忆，[Post.memoryIds] 只存 permalink，不复制正文。
  */
 class FeedStore(private val dir: File) {
@@ -39,9 +39,9 @@ class FeedStore(private val dir: File) {
         /** 动态图片的本地绝对路径；复制进 `feed/images`，原图不动。 */
         val images: List<String> = emptyList(),
         val likes: Int = 0,
-        /** 你赞了她的动态。 */
+        /** 你赞了角色的动态。 */
         val liked: Boolean = false,
-        /** 她赞了你的动态。 */
+        /** 角色赞了你的动态。 */
         val likedByHer: Boolean = false,
         val comments: List<Comment> = emptyList(),
         /** `model` 表示模型生成，`template` 表示模板兜底；只用于排查，不展示。 */
@@ -50,7 +50,7 @@ class FeedStore(private val dir: File) {
         val memoryIds: List<String> = emptyList(),
         /** 是否已做过记忆抽取；用户新帖为 false，抽取后置 true。 */
         val memoryChecked: Boolean = true,
-        /** 她该在什么时候回应这条（用户动态）；0 表示不需要或已回应完。 */
+        /** 角色该在什么时候回应这条（用户动态）；0 表示不需要或已回应完。 */
         val reactionDueAt: Long = 0L,
     )
 
@@ -65,6 +65,7 @@ class FeedStore(private val dir: File) {
     }
 
     private val file = File(dir, "posts.json")
+    private val issueKey = "feed:${file.absolutePath}"
     private val imageDir = File(dir, IMAGE_DIR)
     private val _posts = MutableStateFlow<List<Post>>(emptyList())
     val posts: StateFlow<List<Post>> = _posts.asStateFlow()
@@ -97,7 +98,7 @@ class FeedStore(private val dir: File) {
 
     fun imagesDir(): File = imageDir
 
-    /** 她的动态（模型或模板）。保留旧签名，现有生成逻辑不用改。 */
+    /** 角色的动态（模型或模板）。保留旧签名，现有生成逻辑不用改。 */
     @Synchronized
     fun add(text: String, at: Long, source: String): Post? = addHer(text, at, source)
 
@@ -134,7 +135,7 @@ class FeedStore(private val dir: File) {
         return post.takeIf { commit((listOf(post) + _posts.value).take(MAX_POSTS)) }
     }
 
-    /** 点赞可来回切；计数不会掉到负数。自己和她发的动态都适用。 */
+    /** 点赞可来回切；计数不会掉到负数。自己和角色发的动态都适用。 */
     @Synchronized
     fun toggleLike(id: String): Boolean {
         val current = _posts.value
@@ -148,7 +149,7 @@ class FeedStore(private val dir: File) {
         })
     }
 
-    /** 她赞了你的动态；已经赞过就不再重复。 */
+    /** 角色赞了你的动态；已经赞过就不再重复。 */
     @Synchronized
     fun likeByHer(id: String): Boolean {
         val current = _posts.value
@@ -211,16 +212,24 @@ class FeedStore(private val dir: File) {
 
     /** 补上动态的图片（工具发完动态后再异步生成）；只对还没有图的动态生效。 */
     @Synchronized
-    fun setImages(id: String, images: List<String>): Boolean {
-        if (images.isEmpty()) return false
+    fun attachImage(id: String, path: String): Boolean {
+        if (path.isBlank()) return false
         val current = _posts.value
-        if (current.none { it.id == id }) return false
-        return commit(current.map {
-            if (it.id == id && it.images.isEmpty()) it.copy(images = images.take(MAX_IMAGES)) else it
-        })
+        val post = current.firstOrNull { it.id == id }
+        // 动态不在了、或者已经有图：这张文件没人引用，删掉，不留孤儿图。
+        if (post == null || post.images.isNotEmpty()) return discardImage(path)
+        if (!commit(current.map { if (it.id == id) it.copy(images = listOf(path)) else it })) {
+            return discardImage(path)
+        }
+        return true
     }
 
-    /** 记下她该在什么时候回应这条用户动态；0 表示取消。 */
+    private fun discardImage(path: String): Boolean {
+        runCatching { File(path).delete() }
+        return false
+    }
+
+    /** 记下角色该在什么时候回应这条用户动态；0 表示取消。 */
     @Synchronized
     fun setReactionDue(id: String, dueAt: Long): Boolean {
         val current = _posts.value
@@ -306,7 +315,7 @@ class FeedStore(private val dir: File) {
                     memoryIds = o.optJSONArray("memoryIds")?.let { a ->
                         (0 until a.length()).mapNotNull { j -> a.optString(j).takeIf { it.isNotBlank() } }
                     }.orEmpty(),
-                    // 旧数据没有这个字段：她的动态不抽取，用户动态留待补抽取。
+                    // 旧数据没有这个字段：角色的动态不抽取，用户动态留待补抽取。
                     memoryChecked = o.optBoolean("memoryChecked", author != AUTHOR_ME),
                     reactionDueAt = o.optLong("reactionDueAt"),
                 )
@@ -318,10 +327,11 @@ class FeedStore(private val dir: File) {
 
     /** Publishes the next timeline only after replacing the old on-disk snapshot. */
     private fun commit(posts: List<Post>): Boolean {
-        if (_loadFailed.value) return false
-        var temp: File? = null
-        try {
-            if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) return false
+        if (_loadFailed.value) {
+            Persistence.failed(issueKey, "动态保存")
+            return false
+        }
+        val snapshot = runCatching {
             val array = JSONArray()
             posts.forEach { p ->
                 val comments = JSONArray()
@@ -352,20 +362,15 @@ class FeedStore(private val dir: File) {
                         .put("reactionDueAt", p.reactionDueAt),
                 )
             }
-            val snapshot = JSONObject().put("posts", array).toString().toByteArray(Charsets.UTF_8)
-            val staging = File.createTempFile("feed-posts-", ".tmp", dir)
-            temp = staging
-            FileOutputStream(staging).use { stream ->
-                stream.write(snapshot)
-                stream.fd.sync()
-            }
-            Files.move(staging.toPath(), file.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
-        } catch (e: Exception) {
+            JSONObject().put("posts", array).toString().toByteArray(Charsets.UTF_8)
+        }.getOrNull()
+        if (snapshot == null || !AtomicFile.write(file, snapshot)) {
+            // 内存时间线不动，界面上的新动态不会假装已经存好；重试时再写同一份快照。
+            Persistence.failed(issueKey, "动态保存", retry = { commit(posts) })
             return false
-        } finally {
-            temp?.let { staging -> runCatching { staging.delete() } }
         }
         _posts.value = posts
+        Persistence.resolved(issueKey)
         return true
     }
 }
