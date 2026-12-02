@@ -20,7 +20,7 @@ object MoodRules {
     /** 冷战十二个小时，气就消了。 */
     const val COLD_DECAY_MS = 12 * 3_600_000L
 
-    /** 冷战超过三个小时，她会先开口。 */
+    /** 冷战超过三个小时，角色会先开口。 */
     const val MAKE_UP_AFTER_MS = 3 * 3_600_000L
 
     private val apology = listOf("对不起", "抱歉", "我错了", "别生气", "别气", "原谅我", "是我不好", "不该说")

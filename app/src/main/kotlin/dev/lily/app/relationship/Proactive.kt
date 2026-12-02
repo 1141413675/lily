@@ -30,7 +30,7 @@ sealed class ProactiveTrigger {
         override val reason = "用户已经 $silentHours 小时没说话"
     }
 
-    /** 一年一次的节点：她生日、你生日、相识纪念日。 */
+    /** 一年一次的节点：角色生日、你生日、相识纪念日。 */
     data class Occasion(
         val kind: Kind,
         val years: Int = 0,
@@ -44,13 +44,13 @@ sealed class ProactiveTrigger {
         }
     }
 
-    /** 冷战几个小时之后，她先开口。 */
+    /** 冷战几个小时之后，角色先开口。 */
     data object MakeUp : ProactiveTrigger() {
         override val reason = "冷战了几个小时，角色想先开口"
     }
 
     /**
-     * 她自己记下的那件事：到时间要回来问。
+     * 角色自己记下的那件事：到时间要回来问。
      *
      * 跟未完成的话题不同——这条带着用户的原话和它前后那几句对话，
      * 兑现时照着原话问，而不是凭印象重编一句。
@@ -143,15 +143,15 @@ object ProactiveDecision {
         val hoursSince = if (relationship.lastContactAt > 0) (now - relationship.lastContactAt) / 3_600_000L else null
         val greetingReady = relationship.pendingGreetingAt > 0 && now >= relationship.pendingGreetingAt
         val dueHooks = hooks.filter { it.dueAt <= now }
-        // 冷战不主动搭话；但冷过一阵，她可以自己先递台阶。
+        // 冷战不主动搭话；但冷过一阵，角色可以自己先递台阶。
         val mood = relationship.effectiveMood(now)
         val cold = mood == MoodRules.COLD
         val makeUpReady = cold && relationship.moodAt > 0 && now - relationship.moodAt >= MoodRules.MAKE_UP_AFTER_MS
         val occasion = occasions.firstOrNull { relationship.lastOccasionOn != today.toString() }
 
-        // 她答应过要问的事，不受「每天几条」「隔多久」约束：那是承诺，不是闲聊。
+        // 角色答应过要问的事，不受「每天几条」「隔多久」约束：那是承诺，不是闲聊。
         // 免打扰和「正忙着」照样管——夜里不吵人，忙时不插嘴。
-        // 问候排在她前面：问候要走平常那条路，所以那一轮不豁免。
+        // 问候排在角色前面：问候要走平常那条路，所以那一轮不豁免。
         val promise = dueHooks.isNotEmpty() && (hooksOnly || !greetingReady)
 
         val blocker = when {
@@ -177,10 +177,10 @@ object ProactiveDecision {
                 occasion != null && !hooksOnly -> occasion
                 // 再问候：它写的是「昨晚」，拖过一夜就不对了。
                 !hooksOnly && greeting -> ProactiveTrigger.Greeting(relationship.pendingGreetingAt)
-                // 兑现钩子：那是她答应过的事，还带着用户当时说的原话。
+                // 兑现钩子：那是角色答应过的事，还带着用户当时说的原话。
                 dueHooks.isNotEmpty() -> ProactiveTrigger.Hook(dueHooks.minByOrNull { it.dueAt }!!)
                 hooksOnly -> null
-                // 冷战够久了，她先递一句台阶；比翻旧话题更该开口。
+                // 冷战够久了，角色先递一句台阶；比翻旧话题更该开口。
                 makeUpReady -> ProactiveTrigger.MakeUp
                 topics.isNotEmpty() -> ProactiveTrigger.FollowUp(topics.minByOrNull { Dates.parse(it.notedOn) ?: today }!!)
                 habits.isNotEmpty() -> {
@@ -229,7 +229,7 @@ object ProactiveDecision {
      * 钩子到期了、现在却发不出去时（免打扰、每天上限、最小间隔），要等这一刻再问。
      * 不等的话闹钟会一直醒、一直问不出去：既费电，又像在盯着用户。
      *
-     * [promise] 是她答应过要问的事：不受每日上限和最小间隔约束，只等免打扰。
+     * [promise] 是角色答应过要问的事：不受每日上限和最小间隔约束，只等免打扰。
      */
     fun nextAllowedAt(
         now: Long,
@@ -363,8 +363,8 @@ object ProactiveGuard {
     /**
      * 钩子兑现时的话另判一次：引号里可能是用户的原话。
      *
-     * 用户自己说过「我昨天去」，她照着原话问回来不算编造；但引号里要是
-     * 冒出钩子里根本没有的话，那就是她在编。所以引号里的「不许编造共同经历」
+     * 用户自己说过「我昨天去」，角色照着原话问回来不算编造；但引号里要是
+     * 冒出钩子里根本没有的话，那就是角色在编。所以引号里的「不许编造共同经历」
      * 那条，只有在它确实出自 [allowed] 里的原话时才放行。
      */
     fun checkHookText(text: String, allowed: List<String> = emptyList()): String? {
@@ -442,7 +442,7 @@ object RelationshipPrompt {
             append("（只影响语气，不要复述推断过程）\n")
             MoodRules.instruction(mood).takeIf { it.isNotEmpty() }?.let { append("- ").append(it).append('\n') }
         }
-        // 此刻她在做什么：按她所在地的作息展开到具体时段（通勤/上班/午休/下班/在家）。
+        // 此刻角色在做什么：按角色所在地的作息展开到具体时段（通勤/上班/午休/下班/在家）。
         LifeDay.promptLine(now, life, CharacterTime.zone(life)).takeIf { it.isNotEmpty() }?.let {
             append("- 你此刻：").append(it).append('\n')
         }
@@ -475,11 +475,11 @@ object RelationshipPrompt {
             append("想做就做，不想做就只说话；不要为了用工具而硬凑。\n")
             append("\n")
             append(dev.lily.agent.Prompts.NOW_HEADER).append("\n")
-            // 她在别人眼里也是「她所在城市的时间」，不是用户手机的时间。
+            // 在别人眼里也是「角色所在城市的时间」，不是用户手机的时间。
             append(dev.lily.agent.LocalTimeContext.describe(now, CharacterTime.zone(life)))
             append("\n").append(dev.lily.agent.LocalTimeContext.RULES)
             append("\n\n")
-            // 她此刻在做什么：section 里会带上，这里不重复。
+            // 角色此刻在做什么：section 里会带上，这里不重复。
             append(section(relationship, config, today, now = now, life = life))
         }
 

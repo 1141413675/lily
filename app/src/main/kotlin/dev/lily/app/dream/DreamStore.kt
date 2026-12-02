@@ -133,7 +133,7 @@ class DreamStore(
      * 最近一条正文包含 [quote] 的用户原话。
      *
      * 那是「用户确实这么说过」的证据：找得到才敢把这句话当作原话记下来。
-     * 只翻最近几天——她记的事多半是刚聊完的，翻太远是白费力气。
+     * 只翻最近几天——角色记的事多半是刚聊完的，翻太远是白费力气。
      */
     @Synchronized
     fun findUserLine(quote: String, before: Long = Long.MAX_VALUE): LoggedLine? {
@@ -181,7 +181,7 @@ class DreamStore(
         return entries.subList(maxOf(0, index - before), minOf(entries.size, index + after + 1)).map { it.toLogged() }
     }
 
-    /** 那一行前后几句对话，读成一段可以直接读给她听的文字。 */
+    /** 那一行前后几句对话，读成一段可以直接读给角色听的文字。 */
     @Synchronized
     fun contextText(id: String, before: Int = 3, after: Int = 3): String =
         contextAround(id, before, after).joinToString("\n") { line ->
@@ -423,7 +423,7 @@ class DreamStore(
         /** 撤回时从新到旧翻几个文件；聊天记录只在内存里，翻太多天是白费力气。 */
         private const val FORGET_SCAN_DAYS = 3
 
-        /** 找用户原话时翻几个文件；她记的事多半是刚聊完的。 */
+        /** 找用户原话时翻几个文件；角色记的事多半是刚聊完的。 */
         private const val RECENT_LOG_FILES = 3
     }
 }

@@ -8,8 +8,9 @@ import dev.lily.api.ModelRole
 import dev.lily.api.Note
 import dev.lily.api.Observation
 import dev.lily.app.MessageSource
-import dev.lily.app.settings.AppSettings
+import dev.lily.app.settings.RoleSettings
 import dev.lily.app.settings.ModelTuning
+import dev.lily.app.settings.runtime
 import dev.lily.llm.LlmClientFactory
 import dev.lily.memory.BasicMemoryFormat
 import dev.lily.memory.Permalinks
@@ -39,7 +40,7 @@ import java.time.LocalDate
  */
 class DreamEngine(
     private val memory: MemoryStore,
-    private val settings: () -> AppSettings,
+    private val settings: () -> RoleSettings,
     private val llm: LlmClientFactory,
     private val store: DreamStore,
     private val rules: RuleStore,
@@ -82,7 +83,7 @@ class DreamEngine(
             if (!config.enabled) return null
             if (config.lastDreamDate == store.today()) return null
         }
-        if (!settings().chat.configured) {
+        if (!settings().runtime.chat().available) {
             _status.value = "还没接上聊天模型，做梦得先有这个。"
             return null
         }
@@ -121,7 +122,7 @@ class DreamEngine(
         scope.launch { undoAutoInternal(date) }
     }
 
-    /** 夜里页：这一条不对。只撤回她真正写下的内容，之后不再出现在这一页。 */
+    /** 夜里页：这一条不对。只撤回角色真正写下的内容，之后不再出现在这一页。 */
     fun rejectItem(date: String, id: String) {
         scope.launch {
             changes.withLock {
@@ -133,6 +134,20 @@ class DreamEngine(
                     } else {
                         item
                     }
+                }
+                saveChanges(day, day.copy(items = updated))
+                _revision.value += 1
+            }
+        }
+    }
+
+    /** 待确认的提案：不想留这条，直接划掉，不写进记忆或规则。 */
+    fun dismissItem(date: String, id: String) {
+        scope.launch {
+            changes.withLock {
+                val day = store.day(date) ?: return@withLock
+                val updated = day.items.map { item ->
+                    if (item.id == id && !item.applied && item.selected) item.copy(selected = false) else item
                 }
                 saveChanges(day, day.copy(items = updated))
                 _revision.value += 1
@@ -189,7 +204,7 @@ class DreamEngine(
             jsonMode = true,
         )
         _status.value = "正在整理记忆…"
-        val client = llm.create(settings().chat.toModelConfig(ModelRole.CHAT).copy(temperature = ModelTuning.MEMORY))
+        val client = llm.create(settings().runtime.chatModel(ModelRole.CHAT).copy(temperature = ModelTuning.MEMORY))
         val response = try {
             client.complete(request)
         } catch (e: LlmException) {

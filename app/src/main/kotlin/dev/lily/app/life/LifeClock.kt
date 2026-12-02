@@ -4,7 +4,7 @@ import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneId
 
-/** 此刻她生活里的状态。 */
+/** 此刻角色生活里的状态。 */
 enum class LifeMoment {
     /** 已经睡了，不该被消息吵醒。 */
     ASLEEP,
@@ -61,7 +61,7 @@ object LifeClock {
         return start to end
     }
 
-    /** 起床、睡觉、工作时段全都没填才返回 null：没设定就不假装知道她在干什么。 */
+    /** 起床、睡觉、工作时段全都没填才返回 null：没设定就不假装知道角色在干什么。 */
     fun at(
         nowMillis: Long,
         life: LifeSettings,
@@ -82,7 +82,7 @@ object LifeClock {
 
             sleep != null -> time >= sleep
             wake != null -> time < wake
-            // 只填了工作时段：不知道她几点睡，就不猜「睡了」。
+            // 只填了工作时段：不知道角色几点睡，就不猜「睡了」。
             else -> false
         }
         val moment = when {

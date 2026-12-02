@@ -4,7 +4,7 @@ import java.time.Instant
 import java.time.ZoneId
 
 /**
- * 她的时间按她所在的地方算，不跟设备时区。
+ * 角色的时间按角色所在的地方算，不跟设备时区。
  *
  * 优先级：临时所在地（此刻在哪）→ 常驻城市 → 设备时区（认不出就老实退回，不猜）。
  * 境外城市可以用常见中文/英文名，也可以直接填 IANA 时区（如 `Europe/Berlin`），
@@ -13,7 +13,7 @@ import java.time.ZoneId
 object CharacterTime {
 
     /** 主页/关系页那行小字；只有双方当前时差不为 0 时才显示。 */
-    const val AWAY_LABEL = "她那边"
+    const val AWAY_LABEL = "当地"
 
     private val CHINA = setOf(
         "beijing", "shanghai", "guangzhou", "shenzhen", "hangzhou", "chengdu", "chongqing",
@@ -119,12 +119,12 @@ object CharacterTime {
         return CITY_ZONES[normalize(raw)]?.let { runCatching { ZoneId.of(it) }.getOrNull() }
     }
 
-    /** 她此刻所在的时区：临时所在地优先，其次常驻城市，最后设备时区。 */
+    /** 此刻所在的时区：临时所在地优先，其次常驻城市，最后设备时区。 */
     fun zone(life: LifeSettings, device: ZoneId = ZoneId.systemDefault()): ZoneId =
         zoneOf(life.currentCity) ?: zoneOf(life.city) ?: device
 
     /**
-     * 主页/关系页那句「她那边 21:40」；双方当前时差为 0 时返回 null（不显示）。
+     * 主页/关系页那句「当地 21:40」；双方当前时差为 0 时返回 null（不显示）。
      *
      * 用「此刻的 UTC 偏移」比较，而不是 ZoneId 名字：Asia/Shanghai 和 Asia/Taipei 时间一样，就不该多一行。
      */

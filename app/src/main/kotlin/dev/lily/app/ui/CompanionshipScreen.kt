@@ -56,11 +56,7 @@ internal fun CompanionshipScreen(
                 modifier = Modifier.weight(1f),
             )
         }
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(Radius.lg),
-            color = palette.surface,
-        ) {
+        LilyCard(modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(horizontal = Space.md, vertical = Space.xs)) {
                 SettingsHomeRow("关系", Icons.Outlined.FavoriteBorder, onClick = onOpenRelationship)
                 SettingsHomeRow(

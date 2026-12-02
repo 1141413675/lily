@@ -5,9 +5,10 @@ import dev.lily.api.ChatMessage
 import dev.lily.api.ChatRequest
 import dev.lily.api.ModelRole
 import dev.lily.app.MessageSource
-import dev.lily.app.settings.AppSettings
+import dev.lily.app.settings.RoleSettings
 import dev.lily.app.session.AgentSession
 import dev.lily.app.settings.RelationSettings
+import dev.lily.app.settings.runtime
 import dev.lily.llm.LlmClientFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -26,7 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class ProactiveEngine(
     private val store: RelationshipStore,
-    private val settings: () -> AppSettings,
+    private val settings: () -> RoleSettings,
     private val session: AgentSession,
     private val notify: (String) -> Unit,
     private val llm: LlmClientFactory,
@@ -101,7 +102,7 @@ class ProactiveEngine(
             registry.expire(now - HookStore.KEEP_MILLIS)
             registry.due(now)
         }.orEmpty()
-        // 生日/纪念日：她生日来自人设，你的生日来自你的档案，相识纪念日来自关系起始日。
+        // 生日/纪念日：角色生日来自人设，你的生日来自你的档案，相识纪念日来自关系起始日。
         val today = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
         val occasions = Occasions.today(
             today = today,
@@ -126,7 +127,7 @@ class ProactiveEngine(
             deferDueHooks(dueHooks, relationship, config, now)
             return
         }
-        // 她能引用的证据：这条主动开口里出现的用户原话。
+        // 角色能引用的证据：这条主动开口里出现的用户原话。
         val evidence = evidenceOf(trigger)
         val text = compose(trigger, relationship, current, evidence)
         val rejected = ProactiveGuard.checkHookText(text, evidence.parts)
@@ -234,7 +235,7 @@ class ProactiveEngine(
     /**
      * 这条主动开口里能引用的证据：用户当时说过的原话。
      *
-     * 引号里是用户自己的话——他昨天去过哪儿、他想做什么——照着原话问回来不是编造。
+     * 引号里是用户自己的话——用户昨天去过哪儿、想做什么——照着原话问回来不是编造。
      * 所以引号里的「不许编造共同经历」那条，只在它确实出自这里时才放行；引号外照旧全查。
      */
     private data class Evidence(
@@ -257,15 +258,15 @@ class ProactiveEngine(
     private suspend fun compose(
         trigger: ProactiveTrigger,
         relationship: Relationship,
-        current: AppSettings,
+        current: RoleSettings,
         evidence: Evidence,
     ): String {
         val config = current.relation
         val fallback = RelationshipPrompt.fallback(trigger, config)
-        val chat = current.chat
-        if (!chat.configured) return fallback
+        val chat = current.runtime.chat()
+        if (!chat.available) return fallback
         return try {
-            val client = llm.create(chat.toModelConfig(ModelRole.CHAT))
+            val client = llm.create(current.runtime.chatModel(ModelRole.CHAT))
             val prompt = if (trigger is ProactiveTrigger.Hook) {
                 HookPrompt.opening(
                     hook = trigger.hook,
@@ -293,7 +294,7 @@ class ProactiveEngine(
                     ),
                 )
             }
-            // 她可能在这一轮里顺带发一张图或一条动态：执行掉，把结果回灌，再让她补一句嘴上说的话。
+            // 角色可能在这一轮里顺带发一张图或一条动态：执行掉，把结果回灌，再让角色补一句嘴上说的话。
             val said = if (response.toolCalls.isEmpty()) {
                 response.text
             } else {
@@ -305,14 +306,14 @@ class ProactiveEngine(
                                 ChatMessage.system(prompt),
                                 ChatMessage.assistant(response.text.ifBlank { "（我先把东西发出去）" }),
                             ) + results,
-                            // 这一轮不再递工具：她已经做完了，再给一次可能重复发。
+                            // 这一轮不再递工具：角色已经做完了，再给一次可能重复发。
                             tools = emptyList(),
                         ),
                     )
                 }
                 follow.text
             }
-            // 引号里是用户的原话，守卫对它网开一面：用户说自己昨天去过哪儿，不算她编。
+            // 引号里是用户的原话，守卫对它网开一面：用户说自己昨天去过哪儿，不算角色编。
             said.trim().takeIf { ProactiveGuard.checkHookText(it, evidence.parts) == null } ?: fallback
         } catch (e: TimeoutCancellationException) {
             log("proactive: compose timed out")
@@ -325,7 +326,7 @@ class ProactiveEngine(
         }
     }
 
-    /** 主动开口时她能用的「身体」：发图与发动态。设备给不了就不给。 */
+    /** 主动开口时角色能用的「身体」：发图与发动态。设备给不了就不给。 */
     private fun companionTools(): List<dev.lily.api.ToolSpec> = buildList {
         if (sendImage != null) {
             add(
@@ -350,12 +351,12 @@ class ProactiveEngine(
     }
 
     /**
-     * 执行她主动开口时点的工具。
+     * 执行角色主动开口时点的工具。
      *
      * @return 给模型看的 tool 消息：每条工具调用一条，让模型知道到底成没成。
      */
     private suspend fun runCompanionTools(calls: List<dev.lily.api.ToolCall>): List<dev.lily.api.ChatMessage> {
-        // 一次主动开口里，同一项能力只做一次：她可以发图又发动态，但不能一口气发五张图。
+        // 一次主动开口里，同一项能力只做一次：角色可以发图又发动态，但不能一口气发五张图。
         val used = HashSet<String>()
         return calls.mapNotNull { call ->
             val outcome = try {

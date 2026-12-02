@@ -4,7 +4,7 @@ import java.time.LocalDate
 import java.time.MonthDay
 
 /**
- * 一年一次的节点：她生日、你生日、相识纪念日。
+ * 一年一次的节点：角色生日、你生日、相识纪念日。
  *
  * 只做日期判断，不存「今年发过没有」——那份账在 [Relationship.lastOccasionOn]，
  * 这样即使闹钟重复触发，同一天也只会开口一次。

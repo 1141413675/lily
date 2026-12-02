@@ -104,6 +104,13 @@ private class DreamViewModel(private val conversation: AppGraph.Conversation) : 
 
     fun restore(day: DreamDay, item: DreamItem) = conversation.dream.restoreItem(day.date, item.id)
 
+    /** 待确认的提案：点头才写进记忆，之后仍能从卡片上撤回。 */
+    fun confirm(day: DreamDay, item: DreamItem) =
+        conversation.dream.apply(day.date, setOf(item.id), auto = false)
+
+    /** 不想留的提案：直接划掉，不写进任何地方。 */
+    fun dismiss(day: DreamDay, item: DreamItem) = conversation.dream.dismissItem(day.date, item.id)
+
     private fun save(config: DreamConfig) {
         conversation.dreamStore.saveConfig(config)
         conversation.dream.schedule()
@@ -119,11 +126,10 @@ internal fun DreamScreen(conversation: AppGraph.Conversation, onBack: () -> Unit
     val settings by conversation.effectiveSettings.collectAsStateWithLifecycle()
     BackHandler(onBack = onBack)
 
-    val latest = remember(state.days) {
-        state.days
-            .filter { day -> day.items.any(::isResult) }
-            .maxByOrNull { it.appliedAt ?: it.createdAt }
-    }
+    // 页面永远以最近一次整理为准：待确认的也要看见，不能只显示已落地的。
+    val latest = remember(state.days) { state.days.firstOrNull() }
+    val pending = remember(latest) { latest?.items?.filter(::isPending).orEmpty() }
+    val results = remember(latest) { latest?.items?.filter(::isResult).orEmpty() }
     var removing by remember { mutableStateOf<String?>(null) }
     var undo by remember { mutableStateOf<Pair<DreamDay, DreamItem>?>(null) }
 
@@ -163,40 +169,83 @@ internal fun DreamScreen(conversation: AppGraph.Conversation, onBack: () -> Unit
                             card = true,
                         )
                         latest == null -> LilyEmptyState(
-                            text = stringResource(R.string.dream_night_empty),
+                            text = when {
+                                !state.config.enabled -> stringResource(R.string.dream_night_disabled)
+                                state.config.lastDreamDate.isBlank() ->
+                                    stringResource(R.string.dream_night_empty_not_yet, state.config.time)
+                                else -> stringResource(R.string.dream_night_empty_none)
+                            },
+                            modifier = Modifier.fillMaxWidth().padding(top = Space.md),
+                            icon = Icons.Filled.DarkMode,
+                            card = true,
+                        )
+                        latest.status == DreamTypes.FAILED -> LilyEmptyState(
+                            text = stringResource(
+                                R.string.dream_night_failed_reason,
+                                latest.error.orEmpty().ifBlank { stringResource(R.string.dream_night_failed_fallback) },
+                            ),
+                            modifier = Modifier.fillMaxWidth().padding(top = Space.md),
+                            icon = Icons.Filled.DarkMode,
+                            card = true,
+                        )
+                        pending.isEmpty() && results.isEmpty() -> LilyEmptyState(
+                            text = stringResource(R.string.dream_night_empty_none),
                             modifier = Modifier.fillMaxWidth().padding(top = Space.md),
                             icon = Icons.Filled.DarkMode,
                             card = true,
                         )
                         else -> {
-                            val results = latest.items.filter(::isResult)
+                            val palette = LocalLilyPalette.current
                             Text(
                                 stringResource(R.string.dream_night_date, nightDate(latest.date)),
                                 style = CaptionTextStyle,
                                 fontWeight = FontWeight.SemiBold,
                                 // §3：日期是次要文字，用 ink2。
-                                color = LocalLilyPalette.current.ink2,
+                                color = palette.ink2,
                                 modifier = Modifier.padding(top = Space.md),
                             )
-                            Text(
-                                stringResource(R.string.dream_night_intro, settings.persona.nameOr(stringResource(R.string.app_name)), results.size),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = LocalLilyPalette.current.ink,
-                            )
-                            results.forEach { item ->
-                                AnimatedVisibility(
-                                    visible = removing != item.id,
-                                    exit = fadeOut(exitTween()) + shrinkVertically(exitSizeTween()),
-                                ) {
-                                    DreamResultCard(item) { removing = item.id }
+                            if (pending.isNotEmpty()) {
+                                Text(
+                                    stringResource(R.string.dream_pending, pending.size),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = palette.ink,
+                                )
+                                pending.forEach { item ->
+                                    DreamPendingCard(
+                                        item = item,
+                                        onConfirm = { vm.confirm(latest, item) },
+                                        onDismiss = { vm.dismiss(latest, item) },
+                                    )
                                 }
+                                Text(
+                                    stringResource(R.string.dream_night_pending_note),
+                                    style = CaptionTextStyle,
+                                    color = palette.ink2,
+                                    modifier = Modifier.padding(top = Space.md),
+                                )
                             }
-                            Text(
-                                stringResource(R.string.dream_night_note),
-                                style = CaptionTextStyle,
-                                color = LocalLilyPalette.current.ink2,
-                                modifier = Modifier.padding(top = Space.md),
-                            )
+                            if (results.isNotEmpty()) {
+                                Text(
+                                    stringResource(R.string.dream_night_intro, settings.persona.nameOr(stringResource(R.string.app_name)), results.size),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = palette.ink,
+                                    modifier = Modifier.padding(top = if (pending.isEmpty()) Space.xs else Space.md),
+                                )
+                                results.forEach { item ->
+                                    AnimatedVisibility(
+                                        visible = removing != item.id,
+                                        exit = fadeOut(exitTween()) + shrinkVertically(exitSizeTween()),
+                                    ) {
+                                        DreamResultCard(item) { removing = item.id }
+                                    }
+                                }
+                                Text(
+                                    stringResource(R.string.dream_night_note),
+                                    style = CaptionTextStyle,
+                                    color = palette.ink2,
+                                    modifier = Modifier.padding(top = Space.md),
+                                )
+                            }
                         }
                     }
                     NightSettings(state.config, vm = vm)
@@ -267,9 +316,14 @@ private fun DreamResultCard(item: DreamItem, onWrong: () -> Unit) {
                     color = palette.ink2,
                     modifier = Modifier.weight(1f),
                 )
-                Box(Modifier.tapTarget().clickable(onClick = onWrong), contentAlignment = Alignment.CenterEnd) {
+                // 只有能整条撤回的（记忆/合并）才给「这条不对」；规则、删除要另走别的办法。
+                val wrongable = item.undo != null
+                Box(
+                    if (wrongable) Modifier.tapTarget().clickable(onClick = onWrong) else Modifier,
+                    contentAlignment = Alignment.CenterEnd,
+                ) {
                     Text(
-                        stringResource(R.string.dream_night_wrong),
+                        if (wrongable) stringResource(R.string.dream_night_wrong) else dreamTypeLabel(item.type),
                         style = MaterialTheme.typography.labelMedium,
                         color = palette.ink2,
                     )
@@ -379,10 +433,101 @@ private fun NightSettings(config: DreamConfig, vm: DreamViewModel) {
     }
 }
 
-/** 昨晚真正想起来的事：只算她写下、并且可撤回的新增与合并。 */
-private fun isResult(item: DreamItem): Boolean =
-    item.applied && item.undo != null &&
-        (item.type == DreamTypes.REMEMBER || item.type == DreamTypes.MERGE)
+/** 已经落地的条目：仍然是「她昨晚想了什么」，只是已经写进记忆了。 */
+private fun isResult(item: DreamItem): Boolean = item.applied
+
+/** 整理出来但还没落地的提案；划掉（selected=false）的不再出现。 */
+private fun isPending(item: DreamItem): Boolean = item.selected && !item.applied
+
+/** 一张待确认提案：类型 + 内容 + 「不用记 / 确认」，确认了才写进记忆。 */
+@Composable
+private fun DreamPendingCard(item: DreamItem, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    val palette = LocalLilyPalette.current
+    Surface(
+        shape = RoundedCornerShape(Radius.lg),
+        color = palette.surface,
+        modifier = Modifier.fillMaxWidth().padding(top = Space.sm),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(Space.xl)) {
+            Text(
+                dreamTypeLabel(item.type),
+                style = CaptionTextStyle,
+                color = palette.ink2,
+            )
+            Text(
+                item.title.trim().ifBlank { item.observations.firstOrNull()?.content?.trim().orEmpty() },
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.ink,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = Space.xs),
+            )
+            // 待确认时要看得到「确认后到底写什么」，不能只给一个标题。
+            val details = item.observations.map { it.content.trim() }.filter { it.isNotBlank() }
+                .joinToString("\n")
+            if (details.isNotBlank()) {
+                Text(
+                    details,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.ink2,
+                    maxLines = 6,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = Space.xs),
+                )
+            } else if (item.reason.isNotBlank()) {
+                Text(
+                    item.reason,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.ink2,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = Space.xs),
+                )
+            }
+            item.error?.takeIf { it.isNotBlank() }?.let { error ->
+                Text(
+                    stringResource(R.string.dream_item_failed, error),
+                    style = CaptionTextStyle,
+                    color = palette.danger,
+                    modifier = Modifier.padding(top = Space.xs),
+                )
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = Space.xs),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Space.sm),
+            ) {
+                Box(Modifier.weight(1f))
+                Box(Modifier.tapTarget().clickable(onClick = onDismiss), contentAlignment = Alignment.CenterEnd) {
+                    Text(
+                        stringResource(R.string.dream_night_dismiss),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.ink2,
+                        modifier = Modifier.padding(horizontal = Space.lg),
+                    )
+                }
+                Box(Modifier.tapTarget().clickable(onClick = onConfirm), contentAlignment = Alignment.CenterEnd) {
+                    Text(
+                        stringResource(R.string.dream_night_confirm),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = palette.accent,
+                        modifier = Modifier.padding(horizontal = Space.lg),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun dreamTypeLabel(type: String): String = when (type) {
+    DreamTypes.REMEMBER -> stringResource(R.string.dream_type_remember)
+    DreamTypes.MERGE -> stringResource(R.string.dream_type_merge)
+    DreamTypes.FORGET -> stringResource(R.string.dream_type_forget)
+    DreamTypes.CONTRADICTION -> stringResource(R.string.dream_type_contradiction)
+    DreamTypes.RULE -> stringResource(R.string.dream_type_rule)
+    else -> ""
+}
 
 /** `2026-11-23` → `11月23日`。 */
 private fun nightDate(raw: String): String = runCatching {

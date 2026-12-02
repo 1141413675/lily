@@ -3,8 +3,8 @@ package dev.lily.app.life
 import kotlinx.serialization.Serializable
 
 /**
- * 她自己的生活设定：只影响她之后写的动态与措辞，不改写历史记录。
- * 字段与设计稿「她的生活」一致；全空时动态流显示空状态，不发模板凑数。
+ * 角色自己的生活设定：只影响之后写的动态与措辞，不改写历史记录。
+ * 字段与设计稿「角色的生活」一致；全空时动态流显示空状态，不发模板凑数。
  */
 @Serializable
 data class LifeSettings(
@@ -147,7 +147,7 @@ object FeedTexts {
         return head + tail
     }
 
-    /** 她在自己动态的评论区接你一句话；模型不可用时用这句兜底。 */
+    /** 角色在自己动态的评论区接你一句话；模型不可用时用这句兜底。 */
     fun commentBack(comment: String, seed: Long = 0L): String = pick(
         seed,
         "嗯，我在。",
@@ -156,7 +156,7 @@ object FeedTexts {
         "看到啦。",
     )
 
-    /** 她看到你发动态后的短回应：像熟人随口接一句，不问候错时段。 */
+    /** 角色看到你发动态后的短回应：像熟人随口接一句，不问候错时段。 */
     fun reaction(text: String, hasImages: Boolean, seed: Long = 0L): String = when {
         hasImages -> pick(seed, "这张我喜欢。", "光线真好。", "是在哪儿拍的？")
         text.contains("累") || text.contains("加班") -> "今天辛苦了。"

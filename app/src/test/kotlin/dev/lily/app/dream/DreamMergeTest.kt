@@ -104,7 +104,7 @@ class DreamMergeTest {
             context.getSharedPreferences("dream-plain-test", Context.MODE_PRIVATE),
             context.getSharedPreferences("dream-secret-test", Context.MODE_PRIVATE),
         )
-        return DreamEngine(memory, { settings.current }, LlmClientFactory { error("Merge must work offline") }, store, RuleStore(memory), scope)
+        return DreamEngine(memory, { dev.lily.app.settings.roleSettings(base = settings.current) }, LlmClientFactory { error("Merge must work offline") }, store, RuleStore(memory), scope)
     }
 
     private suspend fun writeNotes(memory: MemoryStore): List<Note> {

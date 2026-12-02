@@ -1,6 +1,9 @@
 package dev.lily.app.relationship
 
 import dev.lily.api.MemoryStore
+import dev.lily.api.Note
+import dev.lily.app.storage.Persistence
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -12,8 +15,8 @@ import java.time.ZoneId
 
 /**
  * Reads and writes [Relationship] through the existing [MemoryStore] (`relationship/profile.md`).
- * Every change is persisted immediately; a write failure keeps the in-memory value and is logged
- * by the caller, never thrown into a chat turn.
+ * Every change is persisted immediately; a write failure keeps the in-memory value and is reported
+ * to [Persistence] (with retry), never thrown into a chat turn.
  */
 class RelationshipStore(
     private val memory: MemoryStore,
@@ -40,8 +43,35 @@ class RelationshipStore(
         val next = transform(if (loaded) _state.value else loadLocked())
             .let { if (it.since.isBlank()) it.copy(since = nowDate()) else it }
         _state.value = next
-        runCatching { memory.write(RelationshipFormat.toNote(next)) }
+        persist(RelationshipFormat.toNote(next))
         next
+    }
+
+    /** 写关系档案；失败报到全局提示，内存值保留，用户可重试。 */
+    private suspend fun persist(note: Note) {
+        val key = "memory:${note.permalink}"
+        try {
+            memory.write(note)
+            Persistence.resolved(key)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Persistence.failed(key, "记忆保存", e, retry = { retryWrite(note) })
+        }
+    }
+
+    private fun retryWrite(note: Note) {
+        val key = "memory:${note.permalink}"
+        scope.launch {
+            try {
+                memory.write(note)
+                Persistence.resolved(key)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Persistence.failed(key, "记忆保存", e, retry = { retryWrite(note) })
+            }
+        }
     }
 
     /** Called from the session's utterance hook for every user message; never blocks the turn. */
@@ -155,7 +185,7 @@ class RelationshipStore(
         val note = runCatching { memory.read(Relationship.PERMALINK) }.getOrNull()
         val relationship = if (note == null) {
             Relationship(since = nowDate()).also { initial ->
-                runCatching { memory.write(RelationshipFormat.toNote(initial)) }
+                persist(RelationshipFormat.toNote(initial))
             }
         } else {
             RelationshipFormat.fromNote(note).let { if (it.since.isBlank()) it.copy(since = nowDate()) else it }

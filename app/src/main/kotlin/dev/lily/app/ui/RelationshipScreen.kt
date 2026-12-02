@@ -111,30 +111,20 @@ internal fun RelationshipScreen(conversation: AppGraph.Conversation, onBack: () 
     val saveFailed by vm.saveFailed.collectAsStateWithLifecycle()
     if (showBack) BackHandler(onBack = onBack)
     Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = Space.xs, end = Space.page, top = Space.xs, bottom = Space.sm),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (showBack) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back))
-                }
-            }
-            Column(
-                Modifier.weight(1f).padding(start = if (showBack) Space.sm else Space.xl),
-                verticalArrangement = Arrangement.spacedBy(Space.xs),
-            ) {
-                Text(
-                    if (showBack) stringResource(R.string.relation_title) else settings.persona.nameOr(stringResource(R.string.app_name)),
-                    style = MaterialTheme.typography.titleLarge,
-                )
-                Text(
-                    stringResource(R.string.us_subtitle, settings.persona.nameOr(stringResource(R.string.app_name)), settings.persona.nameOr(stringResource(R.string.app_name))),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = LocalLilyPalette.current.ink2,
-                )
-            }
-        }
+        // 与其它二级页共用 56dp 顶栏；副标题放「我们」这一行事实，不再自写一套标题排布。
+        LilyTopBar(
+            title = if (showBack) {
+                stringResource(R.string.relation_title)
+            } else {
+                settings.persona.nameOr(stringResource(R.string.app_name))
+            },
+            subtitle = stringResource(
+                R.string.us_subtitle,
+                settings.persona.nameOr(stringResource(R.string.app_name)),
+                settings.persona.nameOr(stringResource(R.string.app_name)),
+            ),
+            onBack = if (showBack) onBack else null,
+        )
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState())
                 .padding(start = Space.page, end = Space.page, top = Space.sm, bottom = Space.block),
@@ -155,7 +145,7 @@ internal fun RelationshipScreen(conversation: AppGraph.Conversation, onBack: () 
 private fun ProfileCard(
     relationship: Relationship,
     vm: RelationshipViewModel,
-    /** 只用来显示「她那边几点」；时区按她的所在地算。 */
+    /** 只用来显示「当地几点」；时区按角色所在地算。 */
     life: dev.lily.app.life.LifeSettings,
 ) {
     var draft by remember(relationship.address) { mutableStateOf(relationship.address) }
@@ -172,7 +162,7 @@ private fun ProfileCard(
             Stat(relationship.interactions.toString(), "次说话", Modifier.weight(1f))
             Stat(RelationshipTiers.name(relationship.tier), "现在", Modifier.weight(1f))
         }
-        // 周年日期：每年这天她会主动开口，先让用户看得到。
+        // 周年日期：每年这天角色会主动开口，先让用户看得到。
         relationship.anniversaryLabel().takeIf { it.isNotEmpty() }?.let { label ->
             Text(
                 "相识纪念日：每年 $label",
@@ -181,7 +171,7 @@ private fun ProfileCard(
                 modifier = Modifier.padding(bottom = Space.xs),
             )
         }
-        // 她那边现在几点：只有和你时区不同的时候才显示，聊天页不出现。
+        // 当地现在几点：只有和你时区不同的时候才显示，聊天页不出现。
         dev.lily.app.life.CharacterTime.clockLine(life)?.let { clock ->
             Text(
                 clock,
@@ -225,16 +215,17 @@ private fun ProfileCard(
                         " · ${relationship.moodBasis}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 6.dp),
+                        modifier = Modifier.padding(start = Space.xs),
                     )
                 }
             }
         }
         if (relationship.tier < RelationshipTiers.NAMES.lastIndex) {
             if (canUpgrade) {
-                Button(onClick = vm::upgrade) {
-                    Text(stringResource(R.string.relation_upgrade, RelationshipTiers.name(next)))
-                }
+                LilyButton(
+                    onClick = vm::upgrade,
+                    text = stringResource(R.string.relation_upgrade, RelationshipTiers.name(next)),
+                )
             } else {
                 Text(
                     stringResource(R.string.relation_next, RelationshipTiers.requirementFor(next)),

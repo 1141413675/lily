@@ -1,18 +1,16 @@
 package dev.lily.app.relationship
 
+import dev.lily.app.storage.AtomicFile
+import dev.lily.app.storage.Persistence
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.io.File
-import java.io.FileOutputStream
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 /**
- * 一件她记下来、以后要回头追问的事。
+ * 一件角色记下来、以后要回头追问的事。
  *
  * [quote] 是用户的原话——兑现时照着它问，而不是重新编一句像样的话。
  * 交给别的角色时，这句话由登记的一方一起带过去：别的角色不用（也不该）去翻
@@ -47,7 +45,7 @@ data class Hook(
      * 最早什么时候可以问。
      *
      * 用户没说时间就是「有空就问」——但不是立刻：刚记下就追着问，
-     * 用户会觉得她在盯着自己。所以没定时间的要等一会儿。
+     * 用户会觉得角色在盯着自己。所以没定时间的要等一会儿。
      */
     fun effectiveDueAt(): Long = if (dueAt > 0) dueAt else createdAt + MIN_DELAY_MS
 
@@ -90,10 +88,11 @@ data class HookDue(
  * 钩子登记簿：每个角色一份，谁记的只有谁能兑现。
  *
  * 存在本机（`<files>/agents/<id>/hooks.json`），跟角色一起被删——
- * 人没了，她记着的那件事也不该留着。
+ * 人没了，角色记着的那件事也不该留着。
  */
 class HookStore(private val file: File) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; prettyPrint = true }
+    private val issueKey = "hooks:${file.absolutePath}"
     private val lock = Any()
     private var hooks: MutableList<Hook> = load()
 
@@ -107,7 +106,7 @@ class HookStore(private val file: File) {
      * 到期该问的；不到期的先放着。
      *
      * 没定时间的钩子（[Hook.dueAt] 为 0）也算「有空就问」，但不是立刻：
-     * 用户刚说完「你记着回头问我」，半小时后她就追着问，这不像话。
+     * 用户刚说完「你记着回头问我」，半小时后角色就追着问，这不像话。
      * 所以没定时间的要等 [MIN_DELAY_MS] 之后。
      */
     fun due(now: Long): List<HookDue> = pending()
@@ -129,7 +128,7 @@ class HookStore(private val file: File) {
     /** 兑现过了：留着记录，但不再问。 */
     fun markDone(id: String): Boolean = update(id) { it.copy(state = Hook.DONE, dueAt = 0) }
 
-    /** 作废：用户不要她问了。 */
+    /** 作废：用户不要角色问了。 */
     fun drop(id: String): Boolean = update(id) { it.copy(state = Hook.DROPPED, dueAt = 0) }
 
     /**
@@ -195,24 +194,15 @@ class HookStore(private val file: File) {
     }
 
     private fun save(next: List<Hook>): Boolean {
-        val directory = file.parentFile ?: return false
-        var staging: File? = null
-        return try {
-            if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) return false
-            val snapshot = json.encodeToString(ListSerializer(Hook.serializer()), next).toByteArray(Charsets.UTF_8)
-            val temp = File.createTempFile("hooks-", ".tmp", directory)
-            staging = temp
-            FileOutputStream(temp).use { stream ->
-                stream.write(snapshot)
-                stream.fd.sync()
-            }
-            Files.move(temp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            true
-        } catch (e: Exception) {
-            false
-        } finally {
-            staging?.let { runCatching { it.delete() } }
+        val snapshot = runCatching {
+            json.encodeToString(ListSerializer(Hook.serializer()), next).toByteArray(Charsets.UTF_8)
+        }.getOrNull()
+        if (snapshot == null || !AtomicFile.write(file, snapshot)) {
+            Persistence.failed(issueKey, "钩子保存", retry = { save(next) })
+            return false
         }
+        Persistence.resolved(issueKey)
+        return true
     }
 
     companion object {

@@ -145,7 +145,6 @@ class MemoryViewModel(
             _state.update { it.copy(loading = true, failed = false) }
             val dreams = runCatching { dreamDays() }
                 .getOrDefault(emptyList())
-                .filter { day -> day.status == DreamTypes.APPLIED || day.items.any { it.applied } }
                 .sortedByDescending { it.appliedAt ?: it.createdAt }
             runCatching { memory.list().sortedByDescending { it.updatedAtMillis } }
                 .onSuccess { notes ->
@@ -295,35 +294,32 @@ private fun MemoryTimeline(
                     it.title.contains(q, ignoreCase = true) || it.body.contains(q, ignoreCase = true)
             }
             .map { TimelineEntry.Memory(it, isInferred(it)) }
-        val dreams = state.dreams.map { TimelineEntry.Dream(it, dreamLine(it)) }
+        // 时间线只列真的留下内容的夜晚；空跑和失败只在底部入口里说明，不占记忆时间线。
+        val dreams = state.dreams
+            .filter { day -> day.items.any { it.applied || it.selected } }
+            .map { TimelineEntry.Dream(it, dreamLine(it)) }
         val marks = milestones.map { TimelineEntry.MilestoneEntry(it) }
         (notes + dreams + marks).sortedByDescending { it.at }
     }
     val groups = remember(entries) { entries.groupBy { monthLabel(it.at) } }
-    val lastNight = remember(state.dreams) { state.dreams.firstOrNull()?.let { rememberedCount(it) } ?: 0 }
+    val latestNight = remember(state.dreams) { state.dreams.firstOrNull() }
+    // 入口不能只在「已落地」时出现：待确认、空跑、失败都要能进去看，进去后才知道实际发生了什么。
+    val nightText = when {
+        latestNight == null -> stringResource(R.string.memory_night_entry_idle)
+        latestNight.status == DreamTypes.FAILED -> stringResource(R.string.memory_night_entry_failed)
+        latestNight.pending > 0 -> stringResource(R.string.memory_night_entry_pending, latestNight.pending)
+        rememberedCount(latestNight) > 0 ->
+            stringResource(R.string.memory_last_night, pronoun, rememberedCount(latestNight))
+        else -> stringResource(R.string.memory_night_entry_none)
+    }
 
     Column(Modifier.fillMaxSize()) {
         if (onBack != null) {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = SizeTokens.rowSingle).padding(start = Space.xs, end = Space.xl),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = onBack, modifier = Modifier.size(SizeTokens.touchTarget)) {
-                    Icon(
-                        Icons.AutoMirrored.Outlined.ArrowBack,
-                        contentDescription = stringResource(R.string.back),
-                        tint = palette.ink2,
-                        modifier = Modifier.size(IconSize.lg),
-                    )
-                }
-                Column(Modifier.weight(1f).padding(start = Space.sm, top = Space.xs, bottom = Space.xs)) {
-                    Text(
-                        stringResource(R.string.memory_title, personaName),
-                        style = MaterialTheme.typography.titleLarge,
-                    )
-                    SettingsNote(stringResource(R.string.memory_count, state.notes.size))
-                }
-            }
+            LilyTopBar(
+                title = stringResource(R.string.memory_title, personaName),
+                subtitle = stringResource(R.string.memory_count, state.notes.size),
+                onBack = onBack,
+            )
         } else {
             Column(Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = Space.md)) {
                 Text(
@@ -351,8 +347,8 @@ private fun MemoryTimeline(
             ) {
                 SpinningArc(
                     color = LocalLilyPalette.current.ink2,
-                    size = 14.dp,
-                    strokeWidth = 2.dp,
+                    size = SizeTokens.inlineSpinner,
+                    strokeWidth = SizeTokens.hairline,
                     description = "正在构建语义索引",
                 )
                 Spacer(Modifier.size(Space.md))
@@ -383,8 +379,8 @@ private fun MemoryTimeline(
                 else -> TimelineList(state, groups, vm, pronoun)
             }
         }
-        if (onOpenDream != null && lastNight > 0 && !state.loading && !state.failed) {
-            NightEntry(count = lastNight, pronoun = pronoun, onClick = onOpenDream)
+        if (onOpenDream != null && !state.loading && !state.failed) {
+            NightEntry(text = nightText, onClick = onOpenDream)
         }
     }
 }
@@ -629,9 +625,9 @@ private fun MilestoneRow(milestone: Milestone) {
     }
 }
 
-/** 只在有整理结果时显示入口。 */
+/** 夜里整理的入口：常驻，文案说清最近一次的实际状态。 */
 @Composable
-private fun NightEntry(count: Int, pronoun: String, onClick: () -> Unit) {
+private fun NightEntry(text: String, onClick: () -> Unit) {
     val palette = LocalLilyPalette.current
     Surface(
         shape = RoundedCornerShape(Radius.md),
@@ -646,7 +642,7 @@ private fun NightEntry(count: Int, pronoun: String, onClick: () -> Unit) {
         ) {
             Icon(Icons.Filled.DarkMode, contentDescription = null, tint = palette.accent, modifier = Modifier.size(IconSize.md))
             Text(
-                stringResource(R.string.memory_last_night, pronoun, count),
+                text,
                 style = MaterialTheme.typography.bodyMedium,
                 color = palette.ink,
                 modifier = Modifier.weight(1f),
@@ -791,7 +787,7 @@ private fun dreamLine(day: DreamDay): String =
         day.items.firstOrNull { it.applied }?.title?.trim().orEmpty()
     }.ifBlank { "夜里整理了几件事" }
 
-/** 昨晚真正想起来的事：只数她写下的新增与合并。 */
+/** 昨晚真正想起来的事：只数角色写下的新增与合并。 */
 private fun rememberedCount(day: DreamDay): Int =
     day.items.count { item ->
         item.applied && (item.type == DreamTypes.REMEMBER || item.type == DreamTypes.MERGE)
