@@ -1,6 +1,7 @@
 package dev.lily.app.settings
 
 import dev.lily.api.ApiProtocol
+import dev.lily.api.LlmVendorFamily
 
 /**
  * 厂商的类型：只卖自家模型的、同时代理多家模型的聚合平台、以及本机/自建服务。
@@ -224,6 +225,22 @@ enum class ModelVendor(
     );
 
     val defaultModel: String get() = models.firstOrNull().orEmpty()
+
+    /**
+     * 请求能力表的方言。
+     *
+     * 只有明确知道字段名的那几家给专属方言；聚合平台与自建服务一律按
+     * [LlmVendorFamily.COMPATIBLE] 处理，只下发最保守的字段。
+     */
+    val family: LlmVendorFamily
+        get() = when (this) {
+            ARK -> LlmVendorFamily.ARK
+            OPENAI -> LlmVendorFamily.OPENAI
+            ANTHROPIC -> LlmVendorFamily.ANTHROPIC
+            DEEPSEEK -> LlmVendorFamily.DEEPSEEK
+            GEMINI -> LlmVendorFamily.GEMINI
+            else -> LlmVendorFamily.COMPATIBLE
+        }
 
     /**
      * [model] 是不是这一家的模型。

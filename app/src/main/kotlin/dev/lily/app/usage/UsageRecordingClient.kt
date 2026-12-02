@@ -2,8 +2,11 @@ package dev.lily.app.usage
 
 import dev.lily.api.ChatRequest
 import dev.lily.api.ChatResponse
+import dev.lily.api.ChatStreamEvent
 import dev.lily.api.LlmClient
 import dev.lily.api.ModelConfig
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 
 /**
  * 记用量的模型客户端。
@@ -23,11 +26,23 @@ class UsageRecordingClient(
 
     override suspend fun complete(request: ChatRequest): ChatResponse {
         val response = inner.complete(request)
+        recordOnce(response)
+        return response
+    }
+
+    /** 流式只在最终 Completed 记一笔，避免默认实现走 complete 时重复记账。 */
+    override fun stream(request: ChatRequest): Flow<ChatStreamEvent> = flow {
+        inner.stream(request).collect { event ->
+            if (event is ChatStreamEvent.Completed) recordOnce(event.response)
+            emit(event)
+        }
+    }
+
+    private fun recordOnce(response: ChatResponse) {
         runCatching {
             response.usage?.let {
                 record(config.model, it.promptTokens, it.completionTokens, it.cachedPromptTokens)
             }
         }
-        return response
     }
 }

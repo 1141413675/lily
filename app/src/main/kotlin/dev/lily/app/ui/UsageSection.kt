@@ -45,6 +45,12 @@ internal fun UsageSection(
     val today = remember(revision) { store.today() }
     val month = remember(revision) { store.thisMonth() }
     val monthTotal = remember(month) { store.totalOf(month) }
+    // 同一个模型跨天要累加，不能后一天覆盖前一天——否则生图成本只算到最后一天。
+    val monthByModel = remember(month) {
+        month.flatMap { it.byModel.entries }
+            .groupBy({ it.key }, { it.value })
+            .mapValues { (_, entries) -> entries.fold(UsageStore.Entry()) { acc, entry -> acc + entry } }
+    }
     var expanded by remember { mutableStateOf(false) }
 
     SettingsNote(stringResource(R.string.models_usage_hint))
@@ -56,20 +62,13 @@ internal fun UsageSection(
     )
     UsageRow(
         title = stringResource(R.string.models_usage_month),
-        value = costText(estimateCost(month.fold(emptyMap()) { acc, day -> acc + day.byModel })),
-        detail = tokenText(monthTotal.inputTokens, monthTotal.outputTokens, monthTotal.requests),
+        value = costText(estimateCost(monthByModel)),
+        detail = tokenText(monthTotal.inputTokens, monthTotal.outputTokens, monthTotal.requests) +
+            imageText(monthTotal),
     )
 
-    val ranked = month.flatMap { it.ranked() }
-        .groupBy({ it.first }, { it.second })
-        .map { (model, entries) ->
-            model to UsageStore.Entry(
-                inputTokens = entries.sumOf { it.inputTokens },
-                outputTokens = entries.sumOf { it.outputTokens },
-                requests = entries.sumOf { it.requests },
-            )
-        }
-        .sortedByDescending { it.second.totalTokens }
+    val ranked = monthByModel.entries
+        .sortedByDescending { it.value.totalTokens }
 
     if (ranked.isNotEmpty()) {
         TextButton(
@@ -88,7 +87,8 @@ internal fun UsageSection(
                 UsageRow(
                     title = model,
                     value = costText(estimateCost(model, entry)),
-                    detail = tokenText(entry.inputTokens, entry.outputTokens, entry.requests),
+                    detail = tokenText(entry.inputTokens, entry.outputTokens, entry.requests) +
+                        imageText(entry),
                 )
             }
         }
@@ -200,6 +200,10 @@ private fun costText(cost: Double?): String = if (cost == null) "—" else "¥${
 /** token 明细。 */
 private fun tokenText(input: Long, output: Long, requests: Long): String =
     "输入 $input · 输出 $output · $requests 次"
+
+/** 生图明细：接口按张计费，单独把张数写出来；没生成过图就不加。 */
+private fun imageText(entry: UsageStore.Entry): String =
+    if (entry.images > 0) " · 生成 ${entry.images} 张" else ""
 
 private fun money(value: Double): String = if (value >= 0.01) {
     String.format("%.2f", value)

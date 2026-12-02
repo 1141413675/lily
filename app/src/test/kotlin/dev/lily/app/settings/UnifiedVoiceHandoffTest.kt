@@ -16,7 +16,7 @@ class UnifiedVoiceHandoffTest {
     private val arkKey = "ark-0123456789"
     private val voiceKey = "volc-voice-account-key"
 
-    private fun form(unified: SettingsForm.UnifiedForm) = SettingsForm(
+    private fun settings(unified: SettingsForm.UnifiedForm) = SettingsForm(
         provisioning = ProvisioningMode.UNIFIED,
         unified = unified,
         tts = SettingsForm.TtsForm(
@@ -30,90 +30,83 @@ class UnifiedVoiceHandoffTest {
                 ),
             ),
         ),
-    )
+    ).toSettings()!!
+
+    private fun tts(settings: AppSettings) =
+        RuntimeCapabilities(settings).tts(dev.lily.app.persona.PersonaSettings().voice, dev.lily.app.persona.PersonaSettings().gender)
 
     @Test
     fun `没填语音密钥时也不覆盖用户自己的密钥`() {
-        val f = form(SettingsForm.UnifiedForm(apiKey = arkKey))
-        val effective = f.applyUnified()
-        assertEquals("用户自己的语音密钥要留着", voiceKey, effective.tts.active.apiKey)
+        val settings = settings(SettingsForm.UnifiedForm(apiKey = arkKey))
+        val tts = tts(settings)
+        assertEquals("用户自己的语音密钥要留着", voiceKey, tts.apiKey)
         // 方舟的 ark- 密钥绝不能混进语音配置
-        assertFalse(effective.tts.active.apiKey.contains(arkKey))
+        assertFalse(tts.apiKey.contains(arkKey))
     }
 
     @Test
     fun `选了豆包新版时朗读就切过去，哪怕没填语音密钥`() {
         // 选哪一代语音是模型选择，与有没有密钥无关——
         // 之前两者被绑在一起，用户选了 3.0 却又变回 2.0。
-        val f = form(SettingsForm.UnifiedForm(apiKey = arkKey, ttsVendor = VoiceVendor.DOUBAO3))
-        val effective = f.applyUnified()
-        assertEquals(VoiceVendor.DOUBAO3, effective.tts.vendor)
-        assertEquals("https://voice.cn-beijing.volces.com", effective.tts.active.baseUrl)
-        assertEquals("doubao-seed-tts-3.0", effective.tts.active.model)
+        val settings = settings(SettingsForm.UnifiedForm(apiKey = arkKey, ttsVendor = VoiceVendor.DOUBAO3))
+        val tts = tts(settings)
+        assertEquals(VoiceVendor.DOUBAO3, tts.vendor)
+        assertEquals("https://voice.cn-beijing.volces.com", tts.baseUrl)
+        assertEquals("doubao-seed-tts-3.0", tts.model)
         // 密钥沿用用户已有的那把（2.0 与 3.0 共用同一把火山语音 Key）
-        assertEquals(voiceKey, effective.tts.active.apiKey)
+        assertEquals(voiceKey, tts.apiKey)
     }
 
     @Test
     fun `从豆包旧版切到新版时旧密钥会带过去`() {
-        val f = SettingsForm(
-            provisioning = ProvisioningMode.UNIFIED,
-            unified = SettingsForm.UnifiedForm(apiKey = arkKey, ttsVendor = VoiceVendor.DOUBAO3),
-            tts = SettingsForm.TtsForm(
-                vendor = VoiceVendor.DOUBAO,
-                byVendor = mapOf(
-                    VoiceVendor.DOUBAO to SettingsForm.VoiceForm(
-                        baseUrl = VoiceSettings.DOUBAO_BASE_URL,
-                        model = VoiceSettings.DOUBAO_RESOURCE_ID,
-                        apiKey = voiceKey,
-                    ),
-                ),
-            ),
-        )
-        val effective = f.applyUnified()
-        assertEquals(VoiceVendor.DOUBAO3, effective.tts.vendor)
-        assertEquals(voiceKey, effective.tts.active.apiKey)
+        val settings = settings(SettingsForm.UnifiedForm(apiKey = arkKey, ttsVendor = VoiceVendor.DOUBAO3))
+        val tts = tts(settings)
+        assertEquals(VoiceVendor.DOUBAO3, tts.vendor)
+        assertEquals(voiceKey, tts.apiKey)
     }
 
     @Test
     fun `填了语音密钥才接管朗读`() {
-        val f = form(SettingsForm.UnifiedForm(apiKey = arkKey, voiceApiKey = voiceKey))
-        val effective = f.applyUnified()
-        assertEquals(VoiceVendor.DOUBAO, effective.tts.vendor)
-        assertEquals(voiceKey, effective.tts.active.apiKey)
+        // 接管了朗读，但默认走 3.0（不是老版本停在 2.0）。
+        val settings = settings(SettingsForm.UnifiedForm(apiKey = arkKey, voiceApiKey = voiceKey))
+        val tts = tts(settings)
+        assertEquals(VoiceVendor.DOUBAO3, tts.vendor)
+        assertEquals(voiceKey, tts.apiKey)
     }
 
     @Test
     fun `方舟密钥不会被写进朗读`() {
-        val f = form(SettingsForm.UnifiedForm(apiKey = arkKey, voiceApiKey = voiceKey))
-        val effective = f.applyUnified()
-        assertFalse("方舟密钥不能混进语音配置", effective.tts.active.apiKey.contains(arkKey))
+        val settings = settings(SettingsForm.UnifiedForm(apiKey = arkKey, voiceApiKey = voiceKey))
+        assertFalse("方舟密钥不能混进语音配置", tts(settings).apiKey.contains(arkKey))
     }
 
     @Test
     fun `选豆包新版时朗读地址与模型都换过去`() {
-        val f = form(SettingsForm.UnifiedForm(apiKey = arkKey, voiceApiKey = voiceKey, ttsVendor = VoiceVendor.DOUBAO3))
-        val effective = f.applyUnified()
-        assertEquals(VoiceVendor.DOUBAO3, effective.tts.vendor)
-        assertEquals("https://voice.cn-beijing.volces.com", effective.tts.active.baseUrl)
-        assertEquals("doubao-seed-tts-3.0", effective.tts.active.model)
+        val settings = settings(
+            SettingsForm.UnifiedForm(apiKey = arkKey, voiceApiKey = voiceKey, ttsVendor = VoiceVendor.DOUBAO3),
+        )
+        val tts = tts(settings)
+        assertEquals(VoiceVendor.DOUBAO3, tts.vendor)
+        assertEquals("https://voice.cn-beijing.volces.com", tts.baseUrl)
+        assertEquals("doubao-seed-tts-3.0", tts.model)
         // 3.0 不需要模型版本头
-        assertEquals("", effective.tts.active.resourceId)
+        assertEquals("", tts.resourceId)
     }
 
     @Test
     fun `选豆包旧版时保留模型版本头`() {
-        val f = form(SettingsForm.UnifiedForm(apiKey = arkKey, voiceApiKey = voiceKey, ttsVendor = VoiceVendor.DOUBAO))
-        val effective = f.applyUnified()
-        assertEquals(VoiceSettings.DOUBAO_BASE_URL, effective.tts.active.baseUrl)
-        assertEquals(VoiceSettings.DOUBAO_RESOURCE_ID, effective.tts.active.resourceId)
+        val settings = settings(
+            SettingsForm.UnifiedForm(apiKey = arkKey, voiceApiKey = voiceKey, ttsVendor = VoiceVendor.DOUBAO),
+        )
+        val tts = tts(settings)
+        assertEquals(VoiceSettings.DOUBAO_BASE_URL, tts.baseUrl)
+        assertEquals(VoiceSettings.DOUBAO_RESOURCE_ID, tts.resourceId)
     }
 
     @Test
     fun `语音密钥存在与否互不影响模型密钥`() {
-        val f = form(SettingsForm.UnifiedForm(apiKey = arkKey, voiceApiKey = voiceKey))
-        val effective = f.applyUnified()
-        assertEquals(arkKey, effective.chat.apiKey)
+        val settings = settings(SettingsForm.UnifiedForm(apiKey = arkKey, voiceApiKey = voiceKey))
+        assertEquals(arkKey, RuntimeCapabilities(settings).chat().apiKey)
     }
 
     @Test

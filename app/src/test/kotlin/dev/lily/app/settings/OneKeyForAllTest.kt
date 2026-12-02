@@ -44,37 +44,48 @@ class OneKeyForAllTest {
         ),
     )
 
+    private fun runtime(unified: SettingsForm.UnifiedForm): Pair<RoleSettings, RuntimeCapabilities> {
+        val settings = form(unified).toSettings()!!
+        val role = roleSettings(base = settings)
+        return role to role.runtime
+    }
+
+    private fun RuntimeCapabilities.ttsOf(settings: RoleSettings) =
+        tts(settings.persona.voice, settings.persona.gender)
+
     @Test
     fun `IAM 的 API Key 一把通吃方舟与语音`() {
-        val effective = form(SettingsForm.UnifiedForm(apiKey = iamKey)).applyUnified()
-        assertEquals("朗读用同一把", iamKey, effective.tts.active.apiKey)
-        assertEquals("识别也用同一把", iamKey, effective.asr.active.apiKey)
-        assertEquals("模型调用用同一把", iamKey, effective.chat.apiKey)
+        val (settings, runtime) = runtime(SettingsForm.UnifiedForm(apiKey = iamKey))
+        val tts = runtime.ttsOf(settings)
+        assertEquals("朗读用同一把", iamKey, tts.apiKey)
+        assertEquals("识别也用同一把", iamKey, runtime.asr().active.apiKey)
+        assertEquals("模型调用用同一把", iamKey, runtime.chat().apiKey)
     }
 
     @Test
     fun `方舟密钥不会拿去调语音`() {
-        val effective = form(SettingsForm.UnifiedForm(apiKey = arkKey)).applyUnified()
-        assertEquals("语音沿用自定义区那把", voiceKey, effective.tts.active.apiKey)
-        assertEquals(voiceKey, effective.asr.active.apiKey)
+        val (settings, runtime) = runtime(SettingsForm.UnifiedForm(apiKey = arkKey))
+        val tts = runtime.ttsOf(settings)
+        assertEquals("语音沿用自定义区那把", voiceKey, tts.apiKey)
+        assertEquals(voiceKey, runtime.asr().active.apiKey)
         // 模型调用当然用方舟那把
-        assertEquals(arkKey, effective.chat.apiKey)
+        assertEquals(arkKey, runtime.chat().apiKey)
     }
 
     @Test
     fun `单独填了语音密钥就以它为准`() {
-        val effective = form(
+        val (settings, runtime) = runtime(
             SettingsForm.UnifiedForm(apiKey = iamKey, voiceApiKey = voiceKey),
-        ).applyUnified()
-        assertEquals(voiceKey, effective.tts.active.apiKey)
-        assertEquals(voiceKey, effective.asr.active.apiKey)
+        )
+        assertEquals(voiceKey, runtime.ttsOf(settings).apiKey)
+        assertEquals(voiceKey, runtime.asr().active.apiKey)
     }
 
     @Test
     fun `切到三代会换用三代的音色`() {
         // 之前停在 2.0，音色是 2.0 体系的；切到 3.0 后不能沿用它，
         // 否则服务端回「resource ID is mismatched with speaker」。
-        val form = SettingsForm(
+        val saved = SettingsForm(
             provisioning = ProvisioningMode.UNIFIED,
             unified = SettingsForm.UnifiedForm(
                 apiKey = iamKey,
@@ -92,20 +103,20 @@ class OneKeyForAllTest {
                     ),
                 ),
             ),
-        )
-        val effective = form.applyUnified()
-        assertEquals(VoiceVendor.DOUBAO3, effective.tts.vendor)
+        ).toSettings()!!
+        val tts = roleSettings(base = saved).runtime.ttsOf(roleSettings(base = saved))
+        assertEquals(VoiceVendor.DOUBAO3, tts.vendor)
         assertEquals(
             "三代的音色不能是二代的",
             VoiceVendor.DOUBAO3.fallbackVoice,
-            effective.tts.active.voice,
+            tts.voice,
         )
         assertEquals("multi_female_tuanzi_v3_uranus_bigtts", VoiceVendor.DOUBAO3.fallbackVoice)
     }
 
     @Test
     fun `停在二代就用二代音色`() {
-        val form = SettingsForm(
+        val saved = SettingsForm(
             provisioning = ProvisioningMode.UNIFIED,
             unified = SettingsForm.UnifiedForm(
                 apiKey = iamKey,
@@ -123,19 +134,20 @@ class OneKeyForAllTest {
                     ),
                 ),
             ),
-        )
-        val effective = form.applyUnified()
-        assertEquals(VoiceVendor.DOUBAO, effective.tts.vendor)
-        assertEquals(VoiceVendor.DOUBAO.fallbackVoice, effective.tts.active.voice)
+        ).toSettings()!!
+        val tts = roleSettings(base = saved).runtime.ttsOf(roleSettings(base = saved))
+        assertEquals(VoiceVendor.DOUBAO, tts.vendor)
+        assertEquals(VoiceVendor.DOUBAO.fallbackVoice, tts.voice)
     }
 
     @Test
     fun `选哪一代语音与密钥无关`() {
-        val effective = form(
+        val (settings, runtime) = runtime(
             SettingsForm.UnifiedForm(apiKey = iamKey, ttsVendor = VoiceVendor.DOUBAO3),
-        ).applyUnified()
-        assertEquals(VoiceVendor.DOUBAO3, effective.tts.vendor)
-        assertEquals(iamKey, effective.tts.active.apiKey)
-        assertEquals("doubao-seed-tts-3.0", effective.tts.active.model)
+        )
+        val tts = runtime.ttsOf(settings)
+        assertEquals(VoiceVendor.DOUBAO3, tts.vendor)
+        assertEquals(iamKey, tts.apiKey)
+        assertEquals("doubao-seed-tts-3.0", tts.model)
     }
 }

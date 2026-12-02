@@ -38,29 +38,33 @@ class UnifiedProviderSwitchTest {
 
     @Test
     fun `换到没有生图接口的厂商时发图保持原样`() {
-        val form = baseForm(ModelVendor.DEEPSEEK)
-        val effective = form.applyUnified()
-        assertEquals("发图不能被别家接管", "my-own-image-model", effective.image.model)
-        assertEquals("发图厂商不变", ModelVendor.OPENAI, effective.image.vendor)
-        assertEquals("发图密钥不变", "sk-image-own", effective.image.apiKey)
+        val settings = baseForm(ModelVendor.DEEPSEEK).toSettings()!!
+        val image = RuntimeCapabilities(settings).image()
+        assertEquals("发图不能被别家接管", "my-own-image-model", image.model)
+        assertEquals("发图地址仍是用户那家", ModelVendor.OPENAI.baseUrl, image.baseUrl)
+        assertEquals("发图密钥不变", "sk-image-own", image.apiKey)
     }
 
     @Test
-    fun `换到能生图的厂商时发图整套一起换`() {
-        val form = baseForm(ModelVendor.OPENAI, key = "sk-openai")
-        val effective = form.applyUnified()
-        assertEquals(ModelVendor.OPENAI, effective.image.vendor)
-        assertEquals("sk-openai", effective.image.apiKey)
-        assertEquals("gpt-image-1", effective.image.model)
+    fun `换到能生图的厂商时，没单独指定才用整包`() {
+        val settings = SettingsForm(
+            provisioning = ProvisioningMode.UNIFIED,
+            unified = SettingsForm.UnifiedForm(vendor = ModelVendor.OPENAI, apiKey = "sk-openai"),
+        ).toSettings()!!
+        val image = RuntimeCapabilities(settings).image()
+        assertEquals(ModelVendor.OPENAI.baseUrl, image.baseUrl)
+        assertEquals("sk-openai", image.apiKey)
+        assertEquals("gpt-image-1", image.model)
     }
 
     @Test
     fun `换到 DeepSeek 时语音也整套换过去`() {
-        val form = baseForm(ModelVendor.DEEPSEEK)
-        val effective = form.applyUnified()
-        assertEquals(VoiceVendor.DEEPSEEK, effective.tts.vendor)
-        assertEquals("同一把密钥", arkKey, effective.tts.active.apiKey)
-        assertEquals(VoiceVendor.DEEPSEEK, effective.asr.vendor)
+        val settings = baseForm(ModelVendor.DEEPSEEK).toSettings()!!
+        val runtime = RuntimeCapabilities(settings)
+        val tts = runtime.tts(dev.lily.app.persona.PersonaSettings().voice, dev.lily.app.persona.PersonaSettings().gender)
+        assertEquals(VoiceVendor.DEEPSEEK, tts.vendor)
+        assertEquals("同一把密钥", arkKey, tts.apiKey)
+        assertEquals(VoiceVendor.DEEPSEEK, runtime.asr().vendor)
     }
 
     @Test

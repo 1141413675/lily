@@ -2,8 +2,10 @@ package dev.lily.app.settings
 
 import dev.lily.api.AgentConfig
 import dev.lily.api.ApiProtocol
+import dev.lily.api.ImageDetail
 import dev.lily.api.ModelConfig
 import dev.lily.api.ModelRole
+import dev.lily.api.ThinkingEffort
 import kotlinx.serialization.Serializable
 import java.net.URI
 
@@ -31,6 +33,8 @@ data class ModelSettings(
         // Anthropic 只接受 0–1；旧版本存下的越界值在发出前夹住，避免服务端 400。
         temperature = temperature?.coerceIn(0.0, protocol.maxTemperature),
         protocol = protocol,
+        // 能力表按方言决定下发哪些字段；聚合平台会落到 COMPATIBLE。
+        family = vendor.family,
     )
 
     override fun toString() =
@@ -147,10 +151,15 @@ data class VoiceSettings(
         const val DOUBAO_BASE_URL = "wss://openspeech.bytedance.com/api/v3/tts/bidirection"
         const val DOUBAO_RESOURCE_ID = "seed-tts-2.0"
 
+        /** 豆包语音合成 3.0：HTTP 单向流式，音色 id 在 URL 路径里，不要资源头。 */
+        const val DOUBAO3_BASE_URL = "https://voice.cn-beijing.volces.com"
+        const val DOUBAO3_MODEL_ID = "doubao-seed-tts-3.0"
+
         /** 豆包流式语音识别 2.0（大模型双向流式），地址固定，不用旧 v2 的 AppID/Cluster。 */
         const val DOUBAO_ASR_BASE_URL = "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async"
-        // 豆包流式语音识别模型 1.0 · 小时版（2.0 是旧的一代，授权是分开的）。
-        const val DOUBAO_ASR_RESOURCE_ID = "volc.bigasr.sauc.duration"
+        // 豆包流式语音识别模型 2.0 · 小时版。1.0（volc.bigasr.sauc.duration）是分开授权的一代，
+        // 默认走 2.0；只开通了 1.0 的账号会拿到 403，识别链路会按候选资源再试一次。
+        const val DOUBAO_ASR_RESOURCE_ID = "volc.seedasr.sauc.duration"
 
         /**
          * 豆包实时语音模型 3.0（Seeduplex）全双工端点。
@@ -214,9 +223,9 @@ data class TtsSettings(
             }
             VoiceVendor.DOUBAO3 -> {
                 // 3.0 的音色与 2.0 完全不通用，硅基复刻的 `speech:` 也不行。
-                // 认不出来的 id 一律按 3.0 默认走，别把别的引擎的音色喂给它。
-                val voice = picked.takeIf { dev.lily.app.persona.Voices.vendorOf(it) == vendor }
-                    ?: dev.lily.app.persona.Voices.doubao3Default(gender)
+                // 人设里选的是 2.0 音色时按同名款映射到 3.0（映射不到会通过 voiceNotice 提示），
+                // 其它引擎的音色才回落到 3.0 默认。
+                val voice = dev.lily.app.persona.DoubaoVoiceMap.resolve3(picked, gender).voice
                 configOf(vendor).copy(voice = voice, vendor = vendor)
             }
             VoiceVendor.DEEPSEEK -> {
@@ -236,6 +245,25 @@ data class TtsSettings(
                 vendor = vendor,
             )
         }
+    }
+
+    /**
+     * 豆包 3.0 失败时的 2.0 兜底配置。
+     *
+     * 2.0 与 3.0 共用同一把火山语音 Key，这里把另一代的 Key 借过来；
+     * 音色按同名款映射回 2.0，尽量保住同一个声音。
+     */
+    fun doubao2Fallback(personaVoice: String, gender: dev.lily.app.persona.Gender): VoiceSettings? {
+        val two = configOf(VoiceVendor.DOUBAO)
+        val key = two.apiKey.trim().ifBlank { configOf(VoiceVendor.DOUBAO3).apiKey.trim() }
+        return two.copy(
+            baseUrl = two.baseUrl.trim().ifBlank { VoiceSettings.DOUBAO_BASE_URL },
+            model = two.model.ifBlank { VoiceSettings.DOUBAO_RESOURCE_ID },
+            apiKey = key,
+            resourceId = two.resourceId.ifBlank { VoiceSettings.DOUBAO_RESOURCE_ID },
+            voice = dev.lily.app.persona.DoubaoVoiceMap.resolve2(personaVoice, gender).voice,
+            vendor = VoiceVendor.DOUBAO,
+        ).takeIf { it.configured }
     }
 }
 
@@ -308,7 +336,7 @@ data class AsrSettings(
 enum class ReplyMode { AUTO, TEXT, VOICE, CALL }
 
 /**
- * 她主动发图：开关、生成内容是否包含自拍。
+ * 角色主动发图：开关、生成内容是否包含自拍。
  * 自拍用头像做参考图；没设头像时自动退回生活场景。
  *
  * 不限次数：一张图约 ¥0.12，费用由用户自己的方舟账号承担，所以这里不设每日上限。
@@ -376,6 +404,19 @@ data class RelationSettings(
     }
 }
 
+/**
+ * 请求层四项能力的用户选择：思考强度、图片精细度。
+ *
+ * 上层只表达意图，具体字段与「不支持时不下发」由 core-llm 的能力表翻译。
+ * 默认闲聊不思考、看图只看大意；操作模型要看懂屏幕，默认开高、读小字。
+ */
+data class ModelRequestSettings(
+    val chatThinking: ThinkingEffort = ThinkingEffort.OFF,
+    val operatorThinking: ThinkingEffort = ThinkingEffort.HIGH,
+    val chatImageDetail: ImageDetail = ImageDetail.LOW,
+    val operatorImageDetail: ImageDetail = ImageDetail.HIGH,
+)
+
 data class AppSettings(
     val chat: ModelSettings = ModelSettings(),
     val operator: ModelSettings = ModelSettings(),
@@ -410,54 +451,20 @@ data class AppSettings(
     val replyModeChosen: Boolean = false,
     /** 迁移过旧的两档选择时置 true，设置页提示一次。 */
     val replyModeNotice: Boolean = false,
-    val relation: RelationSettings = RelationSettings(),
-    /** Lily是谁：昵称、自称、性别、语气、说话长短、统一音色。 */
-    val persona: dev.lily.app.persona.PersonaSettings = dev.lily.app.persona.PersonaSettings(),
-    /** 表情尺度：克制 / 自然 / 丰富，只影响文字里的 emoji 与颜文字。 */
-    val emojiStyle: dev.lily.app.chat.EmojiStyle = dev.lily.app.chat.EmojiStyle.NATURAL,
-    /** 明暗模式与聊天背景。 */
+    /** 明暗模式与全局默认聊天背景；每个角色可以单独覆盖背景。 */
     val appearance: dev.lily.app.appearance.AppearanceSettings = dev.lily.app.appearance.AppearanceSettings(),
-    /** 她自己的生活设定：只用于她写的动态。 */
-    val life: dev.lily.app.life.LifeSettings = dev.lily.app.life.LifeSettings(),
-    /** 她主动发图：开关、每日生成上限、是否包含自拍。 */
+    /** 生图通道与「新角色默认开不开发图」；单个角色的开关在 AgentProfile 里。 */
     val image: ImageSettings = ImageSettings(),
     /** 旧的两处音色不一致时置 true，设置页提示用户确认统一后的音色。 */
     val personaVoiceNotice: Boolean = false,
     val maxSteps: Int = AgentConfig().maxSteps,
     val learnFromSuccess: Boolean = AgentConfig().learnFromSuccess,
     val memoryEmbedding: MemoryEmbeddingSettings = MemoryEmbeddingSettings(),
+    /** 思考强度与图片精细度；默认值见 [ModelRequestSettings]。 */
+    val modelRequest: ModelRequestSettings = ModelRequestSettings(),
 ) {
-    val configured: Boolean get() = chat.configured && operator.configured
-
-    /** 实际用于朗读/语音消息的音色：人格设定里留空时按性别默认；豆包音色不送进硅基实时通道。 */
-    val speechVoice: String
-        get() = when {
-            // 实时通道只认豆包；DeepSeek 包下别把 stella/tide 送进去。
-            tts.vendor == VoiceVendor.DEEPSEEK -> dev.lily.app.persona.Voices.doubaoDefault(persona.gender)
-            dev.lily.app.persona.Voices.isDoubao(persona.voice.trim()) ->
-                dev.lily.app.persona.Voices.defaultVoice(persona.gender)
-            else -> dev.lily.app.persona.Voices.effective(persona.voice, persona.gender)
-        }
-
-    /** 本次朗读要用的接口配置（含供应商、音色、Resource ID）。 */
-    val ttsRequest: VoiceSettings get() = tts.request(persona.voice, persona.gender)
-
-    /**
-     * 朗读出错时的兜底。
-     *
-     * - 豆包出错：硅基还配着就用它；
-     * - DeepSeek 出错或超时：先回豆包，豆包没配再退硅基，保证通话不会整段没声音。
-     */
-    val ttsFallback: VoiceSettings?
-        get() = when (tts.vendor) {
-            VoiceVendor.DEEPSEEK -> sequenceOf(VoiceVendor.DOUBAO, VoiceVendor.SILICONFLOW)
-                .map { alt -> tts.copy(vendor = alt).request(persona.voice, persona.gender) }
-                .firstOrNull { it.configured }
-            VoiceVendor.DOUBAO -> tts.copy(vendor = VoiceVendor.SILICONFLOW)
-                .request(persona.voice, persona.gender)
-                .takeIf { it.configured }
-            else -> null
-        }
+    val configured: Boolean
+        get() = if (usesVendorPack) unified.enabled else chat.configured && operator.configured
 
     /** 当前是否由一体化整包接管；自定义模式下各家仍可分开配。 */
     val usesVendorPack: Boolean
@@ -470,7 +477,8 @@ data class AppSettings(
      */
     val capabilityPack: VendorCapabilityPack
         get() = if (usesVendorPack) {
-            VendorCapabilityPack.of(unified.vendor, chat.model)
+            // 一体化时整包看的是「统一面板里选的那个模型」，不是自定义区残留的旧模型名。
+            VendorCapabilityPack.of(unified.vendor, unified.effectiveChatModel)
         } else {
             VendorCapabilityPack.of(chat.vendor, chat.model)
         }
@@ -501,7 +509,14 @@ data class AppSettings(
             add(memoryEmbedding.apiKey)
         }.filter { it.isNotBlank() }.distinct()
 
-    fun agentConfig() = AgentConfig(maxSteps = maxSteps, learnFromSuccess = learnFromSuccess)
+    fun agentConfig() = AgentConfig(
+        maxSteps = maxSteps,
+        learnFromSuccess = learnFromSuccess,
+        chatThinking = modelRequest.chatThinking,
+        operatorThinking = modelRequest.operatorThinking,
+        chatImageDetail = modelRequest.chatImageDetail,
+        operatorImageDetail = modelRequest.operatorImageDetail,
+    )
 
     companion object {
         val MAX_STEPS_RANGE = 1..200
@@ -509,9 +524,15 @@ data class AppSettings(
 }
 
 /**
- * The editable text of the Settings screen. Parsing lives here, not in the Composable.
+ * 「模型与接口」页的编辑视图。
+ *
+ * 只把真正需要手输的字段拆成表单（模型、语音、一体化面板）；
+ * 其余设置原样放在 [base] 里，保存时整份带回去，不再逐项抄写——
+ * 少抄一个字段（比如 voiceApiKey）就会「存不住」。
  */
 data class SettingsForm(
+    /** 已保存的设置：作为其余字段的原样快照，保存时用 copy 带回去。 */
+    val base: AppSettings = AppSettings(),
     val chat: ModelForm = ModelForm(),
     val operator: ModelForm = ModelForm(),
     /** 其他厂商已经填好的聊天配置；切厂商时原样保留，切回即用。 */
@@ -530,55 +551,114 @@ data class SettingsForm(
     ),
     /** 实时通道开关；默认关闭。 */
     val realtimeEnabled: Boolean = false,
-    val replyMode: ReplyMode = ReplyMode.AUTO,
-    val replyModeChosen: Boolean = false,
-    val replyModeNotice: Boolean = false,
-    val relation: RelationSettings = RelationSettings(),
-    val persona: dev.lily.app.persona.PersonaSettings = dev.lily.app.persona.PersonaSettings(),
-    val emojiStyle: dev.lily.app.chat.EmojiStyle = dev.lily.app.chat.EmojiStyle.NATURAL,
-    val appearance: dev.lily.app.appearance.AppearanceSettings = dev.lily.app.appearance.AppearanceSettings(),
-    val life: dev.lily.app.life.LifeSettings = dev.lily.app.life.LifeSettings(),
     val image: ImageSettings = ImageSettings(),
-    val personaVoiceNotice: Boolean = false,
     val maxSteps: String = AgentConfig().maxSteps.toString(),
     val learnFromSuccess: Boolean = true,
     val memoryEmbedding: MemoryEmbeddingSettings = MemoryEmbeddingSettings(),
+    /** 思考强度 / 图片精细度；界面以后直接改这里，保存时整份带回。 */
+    val modelRequest: ModelRequestSettings = ModelRequestSettings(),
 ) {
     /**
      * 一体化接法的表单：一个服务方、一个 Key、几个模型。
      * 单独放一个 form 是因为它管的是多个角色，不属于任何单一角色。
      */
-    data class UnifiedForm(
-        val vendor: ModelVendor = ModelVendor.ARK,
-        val apiKey: String = "",
-        /** 语音用的账号级 Key；留空则不接管朗读与通话。 */
-        val voiceApiKey: String = "",
-        val chatModel: String = ArkCatalog.DEFAULT_CHAT_MODEL,
-        val operatorModel: String = ArkCatalog.DEFAULT_CHAT_MODEL,
-        val imageModel: String = "",
-        /** 朗读用哪一代豆包语音。 */
-        val ttsVendor: VoiceVendor = VoiceVendor.DOUBAO,
-        /** 朗读用哪个模型。 */
-        val ttsModel: String = VoiceSettings.DOUBAO_RESOURCE_ID,
-        /** 语音识别用哪个模型。 */
-        val asrModel: String = VoiceSettings.DOUBAO_ASR_RESOURCE_ID,
-        /** 火山引擎 Access Key ID：用来调管控面（查官方价格与官方用量）。 */
-        val accessKeyId: String = "",
-        /** 火山引擎 Secret Access Key。 */
-        val secretAccessKey: String = "",
-    ) {
-        fun toSettings() = UnifiedProvider(
-            vendor = vendor,
-            apiKey = apiKey.trim(),
-            voiceApiKey = voiceApiKey.trim(),
-            ttsVendor = ttsVendor,
-            chatModel = chatModel.trim(),
-            operatorModel = operatorModel.trim(),
-            imageModel = imageModel.trim(),
-            ttsModel = ttsModel.trim(),
-            asrModel = asrModel.trim(),
-            accessKeyId = accessKeyId.trim(),
-            secretAccessKey = secretAccessKey.trim(),
+    /**
+     * 一体化接法的编辑视图。
+     *
+     * 只包住真正持久化的 [UnifiedProvider]：读、写都是同一个值，
+     * 不再逐字段搬运——漏搬一个字段（比如 voiceApiKey）在类型上就不可能发生。
+     */
+    class UnifiedForm(val value: UnifiedProvider) {
+
+        constructor(
+            vendor: ModelVendor = ModelVendor.ARK,
+            apiKey: String = "",
+            /** 语音用的账号级 Key；留空则不接管朗读与通话。 */
+            voiceApiKey: String = "",
+            chatModel: String = ArkCatalog.DEFAULT_CHAT_MODEL,
+            operatorModel: String = ArkCatalog.DEFAULT_CHAT_MODEL,
+            imageModel: String = "",
+            /** 朗读用哪一代豆包语音。 */
+            ttsVendor: VoiceVendor = VoiceVendor.DOUBAO3,
+            /** 朗读用哪个模型。 */
+            ttsModel: String = VoiceSettings.DOUBAO3_MODEL_ID,
+            /** 语音识别用哪个模型。 */
+            asrModel: String = VoiceSettings.DOUBAO_ASR_RESOURCE_ID,
+            /** 火山引擎 Access Key ID：用来调管控面（查官方价格与官方用量）。 */
+            accessKeyId: String = "",
+            /** 火山引擎 Secret Access Key。 */
+            secretAccessKey: String = "",
+        ) : this(
+            UnifiedProvider(
+                vendor = vendor,
+                apiKey = apiKey,
+                voiceApiKey = voiceApiKey,
+                ttsVendor = ttsVendor,
+                chatModel = chatModel,
+                operatorModel = operatorModel,
+                imageModel = imageModel,
+                ttsModel = ttsModel,
+                asrModel = asrModel,
+                accessKeyId = accessKeyId,
+                secretAccessKey = secretAccessKey,
+            ),
+        )
+
+        val vendor: ModelVendor get() = value.vendor
+        val apiKey: String get() = value.apiKey
+        val voiceApiKey: String get() = value.voiceApiKey
+        val chatModel: String get() = value.chatModel
+        val operatorModel: String get() = value.operatorModel
+        val imageModel: String get() = value.imageModel
+        val ttsVendor: VoiceVendor get() = value.ttsVendor
+        val ttsModel: String get() = value.ttsModel
+        val asrModel: String get() = value.asrModel
+        val accessKeyId: String get() = value.accessKeyId
+        val secretAccessKey: String get() = value.secretAccessKey
+
+        /** 落盘用的就是这一份值，不做二次搬运；只把粘贴带来的噪音清掉。 */
+        fun toSettings(): UnifiedProvider = value.copy(
+            apiKey = cleanKey(value.apiKey),
+            voiceApiKey = cleanKey(value.voiceApiKey),
+        )
+
+        /** 不按格式卡 Key：去空格、去引号、去误贴的 Bearer 前缀，有效性交给实际请求判断。 */
+        private fun cleanKey(raw: String): String = raw
+            .trim()
+            .removeSurrounding("\"")
+            .removeSurrounding("'")
+            .trim()
+            .removePrefix("Bearer ")
+            .removePrefix("bearer ")
+            .trim()
+
+        /** 供界面逐项编辑：所有字段一次转发给同一个值。 */
+        fun copy(
+            vendor: ModelVendor = this.vendor,
+            apiKey: String = this.apiKey,
+            voiceApiKey: String = this.voiceApiKey,
+            chatModel: String = this.chatModel,
+            operatorModel: String = this.operatorModel,
+            imageModel: String = this.imageModel,
+            ttsVendor: VoiceVendor = this.ttsVendor,
+            ttsModel: String = this.ttsModel,
+            asrModel: String = this.asrModel,
+            accessKeyId: String = this.accessKeyId,
+            secretAccessKey: String = this.secretAccessKey,
+        ): UnifiedForm = UnifiedForm(
+            value.copy(
+                vendor = vendor,
+                apiKey = apiKey,
+                voiceApiKey = voiceApiKey,
+                ttsVendor = ttsVendor,
+                chatModel = chatModel,
+                operatorModel = operatorModel,
+                imageModel = imageModel,
+                ttsModel = ttsModel,
+                asrModel = asrModel,
+                accessKeyId = accessKeyId,
+                secretAccessKey = secretAccessKey,
+            ),
         )
 
         /**
@@ -601,33 +681,31 @@ data class SettingsForm(
             )
         }
 
+        override fun equals(other: Any?): Boolean = other is UnifiedForm && value == other.value
+
+        override fun hashCode(): Int = value.hashCode()
+
         override fun toString() =
             "UnifiedForm(vendor=$vendor, chatModel=$chatModel, operatorModel=$operatorModel, " +
                 "imageModel=$imageModel, ttsModel=$ttsModel, asrModel=$asrModel, " +
                 "apiKey=${if (apiKey.isEmpty()) "<unset>" else "***"})"
 
         companion object {
+            /**
+             * 旧配置里可能还留着别家的模型名；显示与保存都以「这家能发出去的模型」为准。
+             * 这只是显示前的归一化，不是逐字段搬运。
+             */
             fun of(u: UnifiedProvider) = UnifiedForm(
-                vendor = u.vendor,
-                apiKey = u.apiKey,
-                // 语音密钥与朗读代际必须一起搬过去：
-                // 漏了 voiceApiKey，保存后重建表单就会把它清空（用户看着像"存不住"）；
-                // 漏了 ttsVendor，选了豆包 3.0 也会在保存后显示回 2.0。
-                voiceApiKey = u.voiceApiKey,
-                ttsVendor = u.ttsVendor,
-                // 旧配置里可能还留着别家的模型名；换成本家默认，界面与保存都以能发出去的为准。
-                chatModel = u.chatModel.takeIf { u.vendor.ownsModel(it) } ?: u.vendor.defaultModel,
-                operatorModel = u.operatorModel.takeIf { u.vendor.ownsModel(it) } ?: u.vendor.defaultModel,
-                imageModel = if (u.vendor.supportsImage) {
-                    u.imageModel.takeIf { u.vendor.ownsImageModel(it) }
-                        ?: u.vendor.imageModels.firstOrNull().orEmpty()
-                } else {
-                    ""
-                },
-                ttsModel = u.ttsModel,
-                asrModel = u.asrModel,
-                accessKeyId = u.accessKeyId,
-                secretAccessKey = u.secretAccessKey,
+                u.copy(
+                    chatModel = u.chatModel.takeIf { u.vendor.ownsModel(it) } ?: u.vendor.defaultModel,
+                    operatorModel = u.operatorModel.takeIf { u.vendor.ownsModel(it) } ?: u.vendor.defaultModel,
+                    imageModel = if (u.vendor.supportsImage) {
+                        u.imageModel.takeIf { u.vendor.ownsImageModel(it) }
+                            ?: u.vendor.imageModels.firstOrNull().orEmpty()
+                    } else {
+                        ""
+                    },
+                ),
             )
         }
     }
@@ -813,177 +891,29 @@ data class SettingsForm(
     fun modelChoices(vendor: ModelVendor, fetched: List<String> = emptyList()): List<String> =
         (vendor.models + fetched).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
 
-    /**
-     * 把一体化接法写进它覆盖的能力。
-     *
-     * 选了「一体化」并且填了 Key 才会生效：对话、看图、联网、读链接都用那一个服务方。
-     * 语音跟着整包走：火山包用豆包，DeepSeek 包用它自家的 TTS/ASR。
-     * 幂等：可以反复调用。
-     */
-    fun applyUnified(): SettingsForm {
-        if (provisioning != ProvisioningMode.UNIFIED) return this
-        val u = unified.toSettings()
-        if (!u.enabled) return this
-        var chat = chat
-        var operator = operator
-        var image = image
-        var tts = tts
-        var asr = asr
-        var realtime = realtime
-        // 一体化表单没有温度字段：覆盖地址/模型/Key 时保留用户已在自定义里填过的温度，
-        // 否则保存一次就被静默清成默认值；新协议不接受这个值时才留空。
-        if (u.effectiveChatModel.isNotBlank()) {
-            val next = ModelForm.of(u.chatSettings())
-            chat = next.copy(temperature = chat.temperature.takeIf { parseTemperature(it, next.protocol) != null }.orEmpty())
-        }
-        if (u.effectiveOperatorModel.isNotBlank()) {
-            val next = ModelForm.of(u.operatorSettings())
-            operator = next.copy(temperature = operator.temperature.takeIf { parseTemperature(it, next.protocol) != null }.orEmpty())
-        }
-        // 发图只在服务方真能生图时才接管：别家没有这个接口，把模型名发过去
-        // 只会失败；而用户自己在「发图」页配好的那套（有独立厂商与密钥）是能用的。
-        if (u.supportsImage) {
-            val imageModel = u.effectiveImageModel
-            if (imageModel.isNotBlank()) {
-                image = image.copy(
-                    model = imageModel,
-                    vendor = u.vendor,
-                    apiKey = u.apiKey,
-                    // 整包接管生图时用这家自己的地址，别把旧的自填地址带过来。
-                    baseUrl = "",
-                )
-            }
-        } else if (!image.vendor.supportsImage) {
-            // DeepSeek 这类没有生图接口：不置灰，默认指向火山 Seedream，
-            // 用户在六项归属里单独填的地址/模型/Key 原样保留。
-            image = image.copy(vendor = ModelVendor.ARK)
-        }
-        // 语音跟着整包走：
-        // - DeepSeek 包用 DeepSeek 自家的 TTS/ASR，同一把模型密钥就能用；
-        // - 火山包继续用豆包，需要语音控制台的密钥（方舟的 ark- 密钥调不了）。
-        if (u.usesDeepSeekVoice) {
-            val voiceModel = VoiceVendor.DEEPSEEK.ttsModels.firstOrNull().orEmpty()
-            val asrModel = VoiceVendor.DEEPSEEK.asrModels.firstOrNull().orEmpty()
-            tts = tts.copy(
-                vendor = VoiceVendor.DEEPSEEK,
-                byVendor = tts.byVendor + (
-                    VoiceVendor.DEEPSEEK to SettingsForm.VoiceForm(
-                        baseUrl = VoiceVendor.DEEPSEEK.ttsBaseUrl,
-                        model = voiceModel,
-                        apiKey = u.apiKey,
-                        speed = tts.active.speed,
-                        // 音色只放在人设页；这里留空，由性别默认值兜底。
-                        voice = tts.active.voice.takeIf {
-                            dev.lily.app.persona.Voices.vendorOf(it) == VoiceVendor.DEEPSEEK
-                        }.orEmpty(),
-                    )
-                    ),
-            )
-            asr = asr.copy(
-                vendor = VoiceVendor.DEEPSEEK,
-                byVendor = asr.byVendor + (
-                    VoiceVendor.DEEPSEEK to SettingsForm.VoiceForm(
-                        baseUrl = VoiceVendor.DEEPSEEK.asrBaseUrl,
-                        model = asrModel,
-                        apiKey = u.apiKey,
-                    )
-                    ),
-            )
-        }
-        if (u.usesDoubaoVoice) {
-            // 「用哪一代语音」是模型选择，与「有没有密钥」是两件事——
-            // 之前把两者绑在一起，用户在统一面板里选了豆包 3.0，
-            // 因为没填语音密钥就被整段跳过，保存后又变回 2.0。
-            val ttsVendor = u.ttsVendor
-            val ttsModel = u.ttsModelForVendor
-            val asrModel = u.asrModel.ifBlank { VoiceSettings.DOUBAO_ASR_RESOURCE_ID }
-            // 密钥怎么选：
-            // - 单独填了语音密钥 → 用它；
-            // - 统一服务方那把是 IAM API Key → 一把通吃方舟与豆包语音，直接用它；
-            // - 统一服务方那把是 ark- 开头的方舟密钥 → 它调不了语音，
-            //   这时沿用自定义区原来那把语音密钥（用户可能自己有语音控制台的 Key）。
-            val arkKeyOnly = u.apiKey.trim().startsWith("ark-", ignoreCase = true)
-            val ttsKey = when {
-                u.voiceApiKey.isNotBlank() -> u.voiceApiKey
-                arkKeyOnly -> tts.active.apiKey
-                else -> u.apiKey
-            }
-            tts = tts.copy(
-                vendor = ttsVendor,
-                byVendor = tts.byVendor + (
-                    ttsVendor to SettingsForm.VoiceForm(
-                        baseUrl = ttsVendor.ttsBaseUrl,
-                        model = ttsModel,
-                        apiKey = ttsKey,
-                        speed = tts.active.speed,
-                        // 音色不能空：3.0 的地址里带着音色 ID，空了服务端就 404。
-                        // 而且两代音色互不通用——从 2.0 切到 3.0 时若沿用旧音色，
-                        // 服务端会回「resource ID is mismatched with speaker」。
-                        // 所以只在音色属于这一代时才沿用，否则换成这一代的默认音色。
-                        voice = tts.active.voice.takeIf { dev.lily.app.voice.VoiceRouting.doubaoTtsMatches(ttsVendor, it) }
-                            ?: ttsVendor.fallbackVoice,
-                        // 2.0 的模型版本放在 X-Api-Resource-Id 头里；3.0 不需要。
-                        resourceId = if (ttsVendor == VoiceVendor.DOUBAO) ttsModel else "",
-                    )
-                    ),
-            )
-            // 识别同理。
-            val asrKey = when {
-                u.voiceApiKey.isNotBlank() -> u.voiceApiKey
-                arkKeyOnly -> asr.active.apiKey
-                else -> u.apiKey
-            }
-            asr = asr.copy(
-                vendor = VoiceVendor.DOUBAO,
-                byVendor = asr.byVendor + (
-                    VoiceVendor.DOUBAO to SettingsForm.VoiceForm(
-                        baseUrl = VoiceSettings.DOUBAO_ASR_BASE_URL,
-                        model = asrModel,
-                        apiKey = asrKey,
-                        resourceId = asrModel,
-                    )
-                    ),
-            )
-            // 通话密钥同理：IAM API Key 一把通吃；ark- 密钥调不了语音就别动原来那把。
-            if (u.voiceEnabled || !arkKeyOnly) {
-                realtime = realtime.copy(apiKey = if (u.voiceEnabled) u.voiceApiKey else u.apiKey)
-            }
-        }
-        return copy(chat = chat, operator = operator, image = image, tts = tts, asr = asr, realtime = realtime)
-    }
-
     /** Null while a field is invalid. */
     fun toSettings(): AppSettings? {
         val steps = maxSteps.trim().toIntOrNull()?.takeIf { it in AppSettings.MAX_STEPS_RANGE } ?: return null
         val embedding = memoryEmbedding.normalized()
         if (embedding.enabled && !embedding.configured) return null
-        // 一体化开着的话，它覆盖的能力以它为准。
-        val effective = applyUnified()
-        val chatSettings = effective.chat.toSettings() ?: return null
-        val operatorSettings = effective.operator.toSettings() ?: return null
-        return AppSettings(
+        val chatSettings = chat.toSettings() ?: return null
+        val operatorSettings = operator.toSettings() ?: return null
+        // 只覆盖本页真的编辑过的字段；其余全部沿用 [base]，不逐项重抄。
+        return base.copy(
             chat = chatSettings,
             operator = operatorSettings,
             // 当前生效的那套也进档案：下次从别的厂商切回来时，Key 和模型都还在。
-            chatVendors = effective.chatVendors + (chatSettings.vendor to chatSettings),
-            operatorVendors = effective.operatorVendors + (operatorSettings.vendor to operatorSettings),
-            asr = effective.asr.toSettings(),
-            tts = effective.tts.toSettings(),
-            realtime = effective.realtime.toSettings(),
+            chatVendors = chatVendors + (chatSettings.vendor to chatSettings),
+            operatorVendors = operatorVendors + (operatorSettings.vendor to operatorSettings),
+            asr = asr.toSettings(),
+            tts = tts.toSettings(),
+            realtime = realtime.toSettings(),
             realtimeEnabled = realtimeEnabled,
-            replyMode = replyMode,
-            replyModeChosen = replyModeChosen,
-            replyModeNotice = replyModeNotice,
-            relation = relation,
-            persona = persona,
-            emojiStyle = emojiStyle,
-            appearance = appearance,
-            life = life,
-            image = effective.image,
-            personaVoiceNotice = personaVoiceNotice,
+            image = image,
             maxSteps = steps,
             learnFromSuccess = learnFromSuccess,
             memoryEmbedding = embedding,
+            modelRequest = modelRequest,
             provisioning = provisioning,
             unified = unified.toSettings(),
         )
@@ -991,6 +921,7 @@ data class SettingsForm(
 
     companion object {
         fun of(s: AppSettings) = SettingsForm(
+            base = s,
             chat = ModelForm.of(s.chat),
             operator = ModelForm.of(s.operator),
             chatVendors = s.chatVendors,
@@ -1001,19 +932,11 @@ data class SettingsForm(
             unified = UnifiedForm.of(s.unified),
             realtime = VoiceForm.of(s.realtime),
             realtimeEnabled = s.realtimeEnabled,
-            replyMode = s.replyMode,
-            replyModeChosen = s.replyModeChosen,
-            replyModeNotice = s.replyModeNotice,
-            relation = s.relation,
-            persona = s.persona,
-            emojiStyle = s.emojiStyle,
-            appearance = s.appearance,
-            life = s.life,
             image = s.image,
-            personaVoiceNotice = s.personaVoiceNotice,
             maxSteps = s.maxSteps.toString(),
             learnFromSuccess = s.learnFromSuccess,
             memoryEmbedding = s.memoryEmbedding,
+            modelRequest = s.modelRequest,
         )
 
         /** 温度上限随协议变：Anthropic 只收 0–1，OpenAI 兼容接口按 0–2 校验。 */

@@ -41,11 +41,19 @@ object ApiErrors {
 
     fun explain(status: Int?, body: String?, service: String): ApiFailure {
         val message = extractMessage(body)
-        val lowered = message.orEmpty().lowercase()
+        // 同时看原始 body 与 message：各家把错误码放在 code / type / error.code 里。
+        val lowered = (body.orEmpty() + " " + message.orEmpty()).lowercase()
         val field = fieldOf(lowered)
         val kind = when {
+            // 先按错误码/文案判定，避免「未开通」「欠费」被 400/403 误判成参数或权限问题。
+            hasAny(lowered, "accountoverdue", "arrears", "overdue", "insufficient balance", "insufficient_quota",
+                "欠费", "余额不足") -> ApiErrorKind.QUOTA
+            hasAny(lowered, "modelnotopen", "model not open", "model not activated", "not activated",
+                "not enabled", "未开通", "未激活") -> ApiErrorKind.MODEL
+            hasAny(lowered, "invalidendpointormodel", "modelnotfound", "model not found", "model not exist",
+                "does not exist", "模型不存在") -> ApiErrorKind.MODEL
             status == 401 || status == 403 -> ApiErrorKind.AUTH
-            status == 429 -> ApiErrorKind.QUOTA
+            status == 402 || status == 429 -> ApiErrorKind.QUOTA
             status == 400 || status == 422 -> ApiErrorKind.PARAM
             status == 404 -> ApiErrorKind.MODEL
             status == 408 -> ApiErrorKind.NETWORK
@@ -63,7 +71,7 @@ object ApiErrors {
             }
             else -> ApiErrorKind.UNKNOWN
         }
-        return ApiFailure(kind, status, message, advice(kind, service, field), field)
+        return ApiFailure(kind, status, message, advice(kind, status, service, field, lowered), field)
     }
 
     /** 从各家错误信封里只取 message 文本；拿不到就返回 null，绝不回传整段 body。 */
@@ -88,15 +96,42 @@ object ApiErrors {
 
     private fun fieldOf(lowered: String): String? = FIELDS.firstOrNull { (key, _) -> key in lowered }?.second
 
-    private fun advice(kind: ApiErrorKind, service: String, field: String?): String = when (kind) {
-        ApiErrorKind.AUTH ->
-            "Key 无效、过期或与当前服务商不匹配。请到 $service 控制台重新复制对应服务的 Key；不同厂商的 Key 不能混用。"
-        ApiErrorKind.QUOTA ->
-            "额度或频率超限。请检查 $service 的余额/配额，或稍后再试。"
+    private fun advice(
+        kind: ApiErrorKind,
+        status: Int?,
+        service: String,
+        field: String?,
+        lowered: String,
+    ): String = when (kind) {
+        ApiErrorKind.AUTH -> when {
+            hasAny(lowered, "whitelist", "white list", "白名单", "ip address", "source ip", "client ip",
+                "not in the allowed list", "ip is not allowed") ->
+                "IP 白名单不通过：当前网络不在 $service 控制台配置的允许列表里，请把本机出口 IP 加进去，或关闭 IP 白名单后重试。"
+            status == 403 ->
+                "这个 Key 没有该模型的权限：请到 $service 控制台确认 Key 已绑定该模型、且项目/地域一致。"
+            else ->
+                "Key 无效或已失效：请到 $service 控制台重新复制 Key；不同厂商的 Key 不能混用。"
+        }
+        ApiErrorKind.QUOTA -> when {
+            status == 402 || hasAny(lowered, "balance", "arrears", "overdue", "欠费", "余额") ->
+                "$service 账户欠费或余额不足，请先充值；充值后仍有延迟可稍等几分钟。"
+            hasAny(lowered, "concurrency", "并发", "concurrent") ->
+                "$service 并发数超限：同一时间请求太多，请降低并发或稍后再试。"
+            status == 429 ->
+                "$service 触发限流（RPM/TPM 或并发超限）：请稍后重试；经常出现可到控制台提高配额。"
+            else ->
+                "$service 额度或频率超限：请检查余额/配额，或稍后再试。"
+        }
         ApiErrorKind.PARAM ->
             "请求参数与该模型不匹配：请检查${field ?: "模型名、音色与音频格式"}。"
-        ApiErrorKind.MODEL ->
-            "接口地址或模型名不对。请检查 Base URL 与模型名是否属于当前厂商。"
+        ApiErrorKind.MODEL -> when {
+            hasAny(lowered, "not activated", "not enabled", "not open", "未开通") ->
+                "该模型尚未开通：请到 $service 控制台开通这个模型（或确认账号已实名/已同意条款）后重试。"
+            status == 404 || hasAny(lowered, "not found", "does not exist", "不存在") ->
+                "模型不存在，或 Key 建在别的项目中：请确认模型 ID 属于当前厂商与地域，且 Key 与模型在同一个项目。"
+            else ->
+                "接口地址或模型名不对。请检查 Base URL 与模型名是否属于当前厂商。"
+        }
         ApiErrorKind.SERVER ->
             "$service 服务端暂时不可用，请稍后重试；持续失败可换一个模型或厂商。"
         ApiErrorKind.NETWORK ->
@@ -104,6 +139,8 @@ object ApiErrors {
         ApiErrorKind.UNKNOWN ->
             "请检查 Base URL、模型名和 Key 是否都属于 $service。"
     }
+
+    private fun hasAny(lowered: String, vararg keys: String): Boolean = keys.any { it in lowered }
 
     private val FIELDS = listOf(
         "additions" to "表演指令字段 additions（2.0 要求是字符串）",

@@ -88,11 +88,13 @@ class RealtimeMigrationTest {
                 ),
             ),
         )
-        val effective = settings.applyUnified()
-        assertEquals(VoiceVendor.DOUBAO3, effective.tts.vendor)
-        assertEquals("doubao-seed-tts-3.0", effective.tts.active.model)
+        val saved = settings.toSettings()!!
+        val runtime = RuntimeCapabilities(saved)
+        val tts = runtime.tts(dev.lily.app.persona.PersonaSettings().voice, dev.lily.app.persona.PersonaSettings().gender)
+        assertEquals(VoiceVendor.DOUBAO3, tts.vendor)
+        assertEquals("doubao-seed-tts-3.0", tts.model)
         // 旧密钥要带过去：豆包 2.0 与 3.0 共用同一把火山语音 Key
-        assertEquals("volc-voice-key", effective.tts.active.apiKey)
-        assertTrue(effective.tts.active.baseUrl.contains("voice.cn-beijing"))
+        assertEquals("volc-voice-key", tts.apiKey)
+        assertTrue(tts.baseUrl.contains("voice.cn-beijing"))
     }
 }

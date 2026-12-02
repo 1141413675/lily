@@ -66,7 +66,7 @@ class UnifiedFormRoundTripTest {
         assertEquals("speech-example", reloaded.voiceApiKey)
 
         // 重建后的表单再算一次生效配置，语音密钥要用上。
-        val effective = SettingsForm(
+        val saved = SettingsForm(
             provisioning = ProvisioningMode.UNIFIED,
             unified = reloaded,
             tts = SettingsForm.TtsForm(
@@ -79,7 +79,8 @@ class UnifiedFormRoundTripTest {
                     ),
                 ),
             ),
-        ).applyUnified()
-        assertEquals("speech-example", effective.tts.active.apiKey)
+        ).toSettings()!!
+        val runtime = RuntimeCapabilities(saved)
+        assertEquals("speech-example", runtime.tts(dev.lily.app.persona.PersonaSettings().voice, dev.lily.app.persona.PersonaSettings().gender).apiKey)
     }
 }

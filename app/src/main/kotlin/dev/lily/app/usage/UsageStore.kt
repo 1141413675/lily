@@ -1,6 +1,8 @@
 package dev.lily.app.usage
 
 import dev.lily.app.settings.ArkCatalog
+import dev.lily.app.storage.AtomicFile
+import dev.lily.app.storage.Persistence
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,11 +35,24 @@ class UsageStore(
         val requests: Long = 0,
         /** 其中命中上下文缓存的输入 token；这部分便宜得多。 */
         val cachedInputTokens: Long = 0,
+        /** 生图成功的张数；按张计价的模型靠它算钱。 */
+        val images: Long = 0,
+        /** 生图时传进去的参考图张数。 */
+        val inputImages: Long = 0,
     ) {
         val totalTokens: Long get() = inputTokens + outputTokens
 
         /** 没命中缓存的输入。 */
         val freshInputTokens: Long get() = (inputTokens - cachedInputTokens).coerceAtLeast(0)
+
+        operator fun plus(other: Entry) = Entry(
+            inputTokens = inputTokens + other.inputTokens,
+            outputTokens = outputTokens + other.outputTokens,
+            requests = requests + other.requests,
+            cachedInputTokens = cachedInputTokens + other.cachedInputTokens,
+            images = images + other.images,
+            inputImages = inputImages + other.inputImages,
+        )
     }
 
     /** 一天，按模型拆开。 */
@@ -56,6 +71,7 @@ class UsageStore(
     }
 
     private var days: MutableMap<String, Day> = linkedMapOf()
+    private val issueKey = "usage:${file.absolutePath}"
 
     /** 记一笔就动一下，界面照着它刷新。 */
     private val _revision = MutableStateFlow(0)
@@ -87,10 +103,34 @@ class UsageStore(
         _revision.value++
     }
 
+    /**
+     * 记一笔生图。生图按张计价，接口返回的 `output_tokens` 也一并记下，
+     * 这样「今天生成几张、花了多少」和聊天调用能落在同一份账里。
+     */
+    @Synchronized
+    fun recordImage(model: String, generatedImages: Int, inputImages: Int, outputTokens: Int) {
+        val name = model.trim()
+        if (name.isEmpty()) return
+        if (generatedImages <= 0 && outputTokens <= 0) return
+        val date = todayKey()
+        val day = days[date] ?: Day(date)
+        val entry = day.byModel[name] ?: Entry()
+        days[date] = day.copy(
+            byModel = day.byModel + (name to entry.copy(
+                outputTokens = entry.outputTokens + outputTokens.coerceAtLeast(0),
+                requests = entry.requests + 1,
+                images = entry.images + generatedImages.coerceAtLeast(0),
+                inputImages = entry.inputImages + inputImages.coerceAtLeast(0),
+            )),
+        )
+        prune()
+        persist()
+        _revision.value++
+    }
+
     /** 今天。 */
     @Synchronized
     fun today(): Day = days[todayKey()] ?: Day(todayKey())
-
     /**
      * 本月：返回该月每一天，最新的在前。
      *
@@ -113,6 +153,8 @@ class UsageStore(
         inputTokens = list.sumOf { it.inputTokens },
         outputTokens = list.sumOf { it.outputTokens },
         requests = list.sumOf { it.requests },
+        images = list.sumOf { it.byModel.values.sumOf { entry -> entry.images } },
+        inputImages = list.sumOf { it.byModel.values.sumOf { entry -> entry.inputImages } },
     )
 
     /** 清空全部记录。 */
@@ -146,6 +188,8 @@ class UsageStore(
                         inputTokens = e.optLong("in"),
                         outputTokens = e.optLong("out"),
                         requests = e.optLong("n"),
+                        images = e.optLong("img"),
+                        inputImages = e.optLong("inimg"),
                     )
                 }
                 parsed[date] = Day(date, entries)
@@ -154,9 +198,8 @@ class UsageStore(
         }
     }
 
-    private fun persist() {
-        runCatching {
-            file.parentFile?.takeIf { !it.exists() }?.mkdirs()
+    private fun persist(): Boolean {
+        val payload = runCatching {
             val root = JSONObject()
             val byDay = JSONObject()
             days.values.forEach { day ->
@@ -167,14 +210,22 @@ class UsageStore(
                         JSONObject()
                             .put("in", entry.inputTokens)
                             .put("out", entry.outputTokens)
-                            .put("n", entry.requests),
+                            .put("n", entry.requests)
+                            .put("img", entry.images)
+                            .put("inimg", entry.inputImages),
                     )
                 }
                 byDay.put(day.date, models)
             }
             root.put("days", byDay)
-            file.writeText(root.toString())
+            root.toString()
+        }.getOrNull()
+        if (payload == null || !AtomicFile.write(file, payload)) {
+            Persistence.failed(issueKey, "用量记录保存", retry = { persist() })
+            return false
         }
+        Persistence.resolved(issueKey)
+        return true
     }
 
     companion object {
@@ -220,7 +271,9 @@ fun estimateCost(model: String, entry: UsageStore.Entry): Double? {
     val price = ArkCatalog.byId(model) ?: return null
     val input = price.inputPerMTok
     val output = price.outputPerMTok
-    if (input == null && output == null) return null
+    val perImage = price.perImage
+    // 生图模型只有按张价，没有 token 单价；只按 token 算会把它当成「算不出来」。
+    if (input == null && output == null && perImage == null) return null
     // 缓存命中的输入按缓存价算——它比普通输入便宜好几倍，
     // 混在一起算会把花费高估一大截。
     val cached = entry.cachedInputTokens
@@ -228,5 +281,6 @@ fun estimateCost(model: String, entry: UsageStore.Entry): Double? {
     val cachePrice = price.cacheHitPerMTok ?: input
     return (input ?: 0.0) * fresh / 1_000_000.0 +
         (cachePrice ?: 0.0) * cached / 1_000_000.0 +
-        (output ?: 0.0) * entry.outputTokens / 1_000_000.0
+        (output ?: 0.0) * entry.outputTokens / 1_000_000.0 +
+        (perImage ?: 0.0) * entry.images
 }

@@ -2,7 +2,7 @@ package dev.lily.app.settings
 
 import android.content.Context
 import android.content.SharedPreferences
-import androidx.core.content.edit
+import dev.lily.app.storage.Persistence
 import dev.lily.mcp.ConfirmPolicy
 import dev.lily.mcp.CustomMcpServer
 import dev.lily.mcp.McpSelection
@@ -29,22 +29,33 @@ class McpSettingsStore(private val plain: SharedPreferences, private val secret:
     val current: McpSelection get() = _selection.value
 
     @Synchronized
-    fun save(selection: McpSelection) {
-        plain.edit(commit = true) {
-            putStringSet(ENABLED, selection.enabled)
-            putString(CUSTOM, buildJsonArray {
-                selection.custom.forEach { c ->
-                    add(buildJsonObject { put("title", c.title); put("url", c.url); put("confirm", c.confirm.name) })
-                }
-            }.toString())
-        }
-        secret.edit(commit = true) {
-            putString(KEYS, JsonObject(selection.keys.filterValues { it.isNotBlank() }.mapValues { JsonPrimitive(it.value) }).toString())
-            putString(HEADERS, buildJsonArray {
-                selection.custom.forEach { c -> add(JsonObject(c.headers.mapValues { JsonPrimitive(it.value) })) }
-            }.toString())
-        }
+    fun save(selection: McpSelection): Boolean {
+        val plainSaved = runCatching {
+            plain.edit().apply {
+                putStringSet(ENABLED, selection.enabled)
+                putString(CUSTOM, buildJsonArray {
+                    selection.custom.forEach { c ->
+                        add(buildJsonObject { put("title", c.title); put("url", c.url); put("confirm", c.confirm.name) })
+                    }
+                }.toString())
+            }.commit()
+        }.getOrDefault(false)
+        val secretSaved = runCatching {
+            secret.edit().apply {
+                putString(KEYS, JsonObject(selection.keys.filterValues { it.isNotBlank() }.mapValues { JsonPrimitive(it.value) }).toString())
+                putString(HEADERS, buildJsonArray {
+                    selection.custom.forEach { c -> add(JsonObject(c.headers.mapValues { JsonPrimitive(it.value) })) }
+                }.toString())
+            }.commit()
+        }.getOrDefault(false)
         _selection.value = selection
+        val saved = plainSaved && secretSaved
+        if (saved) {
+            Persistence.resolved(ISSUE_KEY)
+        } else {
+            Persistence.failed(ISSUE_KEY, "MCP 设置保存", retry = { save(selection) })
+        }
+        return saved
     }
 
     private fun load(): McpSelection {
@@ -74,6 +85,7 @@ class McpSettingsStore(private val plain: SharedPreferences, private val secret:
             ?.mapValues { (it.value as? JsonPrimitive)?.contentOrNull.orEmpty() }.orEmpty()
 
     companion object {
+        private const val ISSUE_KEY = "mcp-settings"
         private const val PLAIN_FILE = "mcp"
         private const val ENABLED = "mcp.enabled"
         private const val CUSTOM = "mcp.custom"

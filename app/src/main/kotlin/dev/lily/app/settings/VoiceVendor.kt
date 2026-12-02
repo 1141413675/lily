@@ -69,8 +69,8 @@ enum class VoiceVendor(
     DOUBAO3(
         displayName = "豆包 3.0",
         protocol = VoiceProtocol.DOUBAO_TTS3,
-        ttsBaseUrl = "https://voice.cn-beijing.volces.com",
-        ttsModels = listOf("doubao-seed-tts-3.0"),
+        ttsBaseUrl = VoiceSettings.DOUBAO3_BASE_URL,
+        ttsModels = listOf(VoiceSettings.DOUBAO3_MODEL_ID),
         keyScope = "volcengine-voice",
     ),
     OPENAI(

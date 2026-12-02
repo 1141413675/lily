@@ -1,5 +1,6 @@
 package dev.lily.app.ui
 
+import android.media.audiofx.AcousticEchoCanceler
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -47,6 +48,7 @@ import dev.lily.app.AppGraph
 import dev.lily.app.R
 import dev.lily.app.settings.MemoryEmbeddingSettings
 import dev.lily.app.settings.SettingsForm
+import dev.lily.app.settings.runtime
 
 /**
  * 「模型与接口」汇集聊天、操作、记忆向量化和语音所用的连接设置。
@@ -68,24 +70,7 @@ fun ModelsScreen(graph: AppGraph, onBack: () -> Unit) {
     fun save(): Boolean {
         saveError = null
         val p = parsed ?: return false
-        val base = graph.settings.current
-        val persisted = graph.settings.save(
-            base.copy(
-                chat = p.chat,
-                operator = p.operator,
-                chatVendors = p.chatVendors,
-                operatorVendors = p.operatorVendors,
-                asr = p.asr,
-                tts = p.tts,
-                realtime = p.realtime,
-                realtimeEnabled = p.realtimeEnabled,
-                memoryEmbedding = p.memoryEmbedding,
-                provisioning = p.provisioning,
-                unified = p.unified,
-                // 一体化接管发图时，发图模型也在这个表单里，不能漏掉。
-                image = p.image,
-            ),
-        )
+        val persisted = graph.settings.save(p)
         if (!persisted) {
             saveError = context.getString(R.string.models_save_failed)
             return false
@@ -142,6 +127,15 @@ fun ModelsScreen(graph: AppGraph, onBack: () -> Unit) {
                             form = form.copy(image = it)
                             saved = false
                         },
+                        modelRequest = form.modelRequest,
+                        onModelRequest = {
+                            form = form.copy(modelRequest = it)
+                            saved = false
+                        },
+                        directory = graph.modelDirectory,
+                        refreshDirectory = { baseUrl, key ->
+                            graph.modelDirectory.refreshIfDue(baseUrl, key, force = true)
+                        },
                     )
                 }
             }
@@ -162,6 +156,15 @@ fun ModelsScreen(graph: AppGraph, onBack: () -> Unit) {
                             form = form.withChatVendor(it)
                             saved = false
                         },
+                        modelRequest = form.modelRequest,
+                        onModelRequest = {
+                            form = form.copy(modelRequest = it)
+                            saved = false
+                        },
+                        directory = graph.modelDirectory,
+                        refreshDirectory = { baseUrl, key ->
+                            graph.modelDirectory.refreshIfDue(baseUrl, key, force = true)
+                        },
                     )
                 }
 
@@ -178,6 +181,12 @@ fun ModelsScreen(graph: AppGraph, onBack: () -> Unit) {
                             form = form.withOperatorVendor(it)
                             saved = false
                         },
+                        modelRequest = form.modelRequest,
+                        onModelRequest = {
+                            form = form.copy(modelRequest = it)
+                            saved = false
+                        },
+                        directory = graph.modelDirectory,
                     )
                     TextButton(
                         onClick = {
@@ -219,27 +228,60 @@ fun ModelsScreen(graph: AppGraph, onBack: () -> Unit) {
                     }
                     SettingsNote(stringResource(R.string.models_voice_hint))
                 }
-
-                SettingsGroup(stringResource(R.string.settings_realtime)) {
-                    SettingsRow(
-                        title = stringResource(R.string.models_realtime_switch),
-                        trailing = {
-                            LilySwitch(
-                                checked = form.realtimeEnabled,
-                                onCheckedChange = {
-                                    form = form.copy(realtimeEnabled = it)
-                                    saved = false
-                                },
-                            )
+            }
+            // 通话方式与接法无关：一体化里也用得到，所以放在自定义分支之外。
+            SettingsGroup(stringResource(R.string.settings_call_mode)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                    LilyChip(
+                        selected = !form.realtimeEnabled,
+                        onClick = {
+                            form = form.copy(realtimeEnabled = false)
+                            saved = false
                         },
+                        label = stringResource(R.string.models_call_mode_turn),
                     )
-                    KeyHint(stringResource(R.string.models_key_doubao_realtime))
-                    VoiceSection(form.realtime) {
-                        form = form.copy(realtime = it)
-                        saved = false
-                    }
-                    SettingsNote(stringResource(R.string.settings_realtime_hint))
+                    LilyChip(
+                        selected = form.realtimeEnabled,
+                        onClick = {
+                            form = form.copy(realtimeEnabled = true)
+                            saved = false
+                        },
+                        label = stringResource(R.string.models_call_mode_realtime),
+                    )
                 }
+                SettingsNote(
+                    stringResource(
+                        if (form.realtimeEnabled) {
+                            R.string.models_call_mode_realtime_hint
+                        } else {
+                            R.string.models_call_mode_turn_hint
+                        },
+                    ),
+                )
+                    if (form.realtimeEnabled) {
+                        val echoCancellation = remember {
+                            runCatching { AcousticEchoCanceler.isAvailable() }.getOrDefault(false)
+                        }
+                        // 设备能力与配置在选的时候就说清楚，别等接通了才发现插不了话。
+                        if (!echoCancellation) {
+                            SettingsNote(stringResource(R.string.models_call_mode_no_aec))
+                        }
+                        // 一体化接法下实时通道沿用统一语音密钥，别拿这一栏的空值误报「还没配置」。
+                        val realtimeKey = if (form.provisioning == dev.lily.app.settings.ProvisioningMode.UNIFIED) {
+                            settings.runtime.realtime().apiKey
+                        } else {
+                            form.realtime.apiKey
+                        }
+                        if (realtimeKey.isBlank()) {
+                            SettingsNote(stringResource(R.string.models_call_mode_not_configured))
+                        }
+                        KeyHint(stringResource(R.string.models_key_doubao_realtime))
+                        VoiceSection(form.realtime) {
+                            form = form.copy(realtime = it)
+                            saved = false
+                        }
+                        SettingsNote(stringResource(R.string.settings_realtime_hint))
+                    }
             }
         }
         Surface(color = palette.surface) {

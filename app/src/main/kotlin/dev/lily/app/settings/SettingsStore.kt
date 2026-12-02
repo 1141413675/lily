@@ -7,6 +7,9 @@ import androidx.core.content.edit
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import dev.lily.api.ApiProtocol
+import dev.lily.app.persona.AgentDirectory
+import dev.lily.app.persona.AgentProfile
+import dev.lily.app.storage.Persistence
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -14,13 +17,20 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * Persists [AppSettings] in [plain] and API keys in [secret] (EncryptedSharedPreferences in the app).
  * The embedding provider and its key are saved together in the encrypted preferences.
+ *
+ * 角色自己的设定不在这里：升级前主角色住在这些键里，[legacyProfile] 只把角色读出来一次，
+ * 之后由 [AgentDirectory] 保存。这里只留整台设备的基础设施。
  */
 class SettingsStore(private val plain: SharedPreferences, internal val secret: SharedPreferences) {
 
-    private val _settings = MutableStateFlow(load())
+    private val loaded = load()
+    private val _settings = MutableStateFlow(loaded.settings)
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
     val current: AppSettings get() = _settings.value
+
+    /** 升级前主角色的设定；第一次建角色的档案时用，之后不再读。 */
+    val legacyProfile: AgentProfile get() = loaded.profile
 
     @Synchronized
     fun save(settings: AppSettings): Boolean {
@@ -33,7 +43,8 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
             chatVendors = settings.chatVendors + (settings.chat.vendor to settings.chat),
             operatorVendors = settings.operatorVendors + (settings.operator.vendor to settings.operator),
         )
-        plain.edit(commit = true) {
+        val plainSaved = runCatching {
+            plain.edit().apply {
             putModel(CHAT, stored.chat)
             putModel(OPERATOR, stored.operator)
             putVendors("chat", stored.chatVendors)
@@ -49,15 +60,11 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
             putString(REPLY_MODE, stored.replyMode.name)
             putBoolean(REPLY_MODE_CHOSEN, stored.replyModeChosen)
             putBoolean(REPLY_MODE_NOTICE, stored.replyModeNotice)
-            putRelation(stored.relation)
-            putPersona(stored.persona)
-            putLife(stored.life)
             putBoolean(IMAGE_ENABLED, stored.image.enabled)
             putBoolean(IMAGE_SELFIE, stored.image.includeSelfie)
             putString(IMAGE_MODEL, stored.image.effectiveModel)
             putString(IMAGE_VENDOR, stored.image.vendor.name)
             putString(IMAGE_BASE_URL, stored.image.baseUrl)
-            putString(EMOJI_STYLE, stored.emojiStyle.name)
             putString(APPEARANCE_MODE, stored.appearance.mode.name)
             putString(APPEARANCE_IMAGE, stored.appearance.imagePath)
             putInt(APPEARANCE_DIM, stored.appearance.dim)
@@ -66,6 +73,10 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
             putBoolean(PERSONA_VOICE_NOTICE, stored.personaVoiceNotice)
             putInt(MAX_STEPS, stored.maxSteps)
             putBoolean(LEARN, stored.learnFromSuccess)
+            putString(THINKING_CHAT, stored.modelRequest.chatThinking.name)
+            putString(THINKING_OPERATOR, stored.modelRequest.operatorThinking.name)
+            putString(IMAGE_DETAIL_CHAT, stored.modelRequest.chatImageDetail.name)
+            putString(IMAGE_DETAIL_OPERATOR, stored.modelRequest.operatorImageDetail.name)
             putString(UNIFIED_CHAT_MODEL, stored.unified.chatModel)
             putString(UNIFIED_OPERATOR_MODEL, stored.unified.operatorModel)
             putString(UNIFIED_IMAGE_MODEL, stored.unified.imageModel)
@@ -73,8 +84,10 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
             putString(UNIFIED_TTS_VENDOR, stored.unified.ttsVendor.name)
             putString(UNIFIED_ACCESS_KEY_ID, stored.unified.accessKeyId)
             putString(PROVISIONING, stored.provisioning.name)
-        }
-        val saved = secret.edit().apply {
+            }.commit()
+        }.getOrDefault(false)
+        val secretSaved = runCatching {
+            secret.edit().apply {
             putString(CHAT + API_KEY, stored.chat.apiKey)
             putString(OPERATOR + API_KEY, stored.operator.apiKey)
             putVendorKeys("chat", stored.chatVendors)
@@ -91,17 +104,25 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
             putString(ARK + API_KEY, stored.unified.apiKey)
             putString(ARK + VOICE_API_KEY, stored.unified.voiceApiKey)
             putString(ARK + ARK_SECRET_ACCESS_KEY, stored.unified.secretAccessKey)
-        }.commit()
+            }.commit()
+        }.getOrDefault(false)
+        val saved = plainSaved && secretSaved
         // A failed opt-in must never activate network requests in the running process.
         _settings.value = if (!saved && previous.memoryEmbedding != stored.memoryEmbedding) {
             stored.copy(memoryEmbedding = previous.memoryEmbedding.copy(enabled = false))
         } else {
             stored
         }
+        if (saved) {
+            Persistence.resolved(ISSUE_KEY)
+        } else {
+            // 内存已经按新设置走了，磁盘却没写进去；不提示的话重启后会退回旧值。
+            Persistence.failed(ISSUE_KEY, "设置保存", retry = { save(settings) })
+        }
         return saved
     }
 
-    private fun load(): AppSettings {
+    private fun load(): Loaded {
         val defaults = AppSettings()
         val persona = persona()
         // 音色统一：朗读与实时共用 persona.voice。首次升级时取朗读那处，若两处不同则提示。
@@ -138,7 +159,7 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
         } ?: defaults.realtime.voice
         val chat = model(CHAT)
         val operator = model(OPERATOR)
-        return AppSettings(
+        val settings = AppSettings(
             chat = chat,
             operator = operator,
             // 档案里已有的其他厂商配置原样读回；当前这套以 chat / operator 为准。
@@ -227,7 +248,8 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
                 voiceApiKey = secret.getString(ARK + VOICE_API_KEY, null).orEmpty(),
                 ttsVendor = plain.getString(UNIFIED_TTS_VENDOR, null)
                     ?.let { name -> VoiceVendor.entries.firstOrNull { it.name == name } }
-                    ?: VoiceVendor.DOUBAO,
+                    // 新装与老装都默认走 3.0：更便宜、音质更好，失败会自动回落 2.0。
+                    ?: VoiceVendor.DOUBAO3,
                 chatModel = plain.getString(UNIFIED_CHAT_MODEL, null)?.trim()?.takeIf { it.isNotBlank() }
                     ?: plain.getString(ARK_CHAT_MODEL, null)?.trim().orEmpty(),
                 operatorModel = plain.getString(UNIFIED_OPERATOR_MODEL, null)?.trim()?.takeIf { it.isNotBlank() }
@@ -241,9 +263,6 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
             replyMode = replyMode,
             replyModeChosen = replyChosenStored,
             replyModeNotice = plain.getBoolean(REPLY_MODE_NOTICE, false) || replyLegacy,
-            relation = relation(defaults.relation),
-            persona = persona.copy(voice = unified, voiceChosen = voiceChosen),
-            life = life(),
             image = ImageSettings(
                 enabled = plain.getBoolean(IMAGE_ENABLED, defaults.image.enabled),
                 includeSelfie = plain.getBoolean(IMAGE_SELFIE, defaults.image.includeSelfie),
@@ -255,9 +274,6 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
                     ?: defaults.image.model,
                 baseUrl = plain.getString(IMAGE_BASE_URL, null)?.trim().orEmpty(),
             ),
-            emojiStyle = plain.getString(EMOJI_STYLE, null)
-                ?.let { name -> dev.lily.app.chat.EmojiStyle.entries.firstOrNull { it.name == name } }
-                ?: defaults.emojiStyle,
             appearance = dev.lily.app.appearance.AppearanceSettings(
                 mode = plain.getString(APPEARANCE_MODE, null)
                     ?.let { name -> dev.lily.app.appearance.ThemeMode.entries.firstOrNull { it.name == name } }
@@ -274,8 +290,28 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
             personaVoiceNotice = plain.getBoolean(PERSONA_VOICE_NOTICE, false) || notice,
             maxSteps = plain.getInt(MAX_STEPS, defaults.maxSteps),
             learnFromSuccess = plain.getBoolean(LEARN, defaults.learnFromSuccess),
+            modelRequest = ModelRequestSettings(
+                chatThinking = enumOf(plain.getString(THINKING_CHAT, null), defaults.modelRequest.chatThinking),
+                operatorThinking = enumOf(plain.getString(THINKING_OPERATOR, null), defaults.modelRequest.operatorThinking),
+                chatImageDetail = enumOf(plain.getString(IMAGE_DETAIL_CHAT, null), defaults.modelRequest.chatImageDetail),
+                operatorImageDetail = enumOf(plain.getString(IMAGE_DETAIL_OPERATOR, null), defaults.modelRequest.operatorImageDetail),
+            ),
         )
+        // 升级前主角色住在全局设置里：把角色读成一条和别人一样的档案，只读这一次。
+        val profile = AgentProfile(
+            id = AgentDirectory.PRIMARY_ID,
+            persona = persona.copy(voice = unified, voiceChosen = voiceChosen),
+            life = life(),
+            emojiStyle = plain.getString(EMOJI_STYLE, null)
+                ?.let { name -> dev.lily.app.chat.EmojiStyle.entries.firstOrNull { it.name == name } }
+                ?: dev.lily.app.chat.EmojiStyle.NATURAL,
+            speechSpeed = settings.tts.speed,
+            relation = relation(RelationSettings()),
+        )
+        return Loaded(settings, profile)
     }
+
+    private data class Loaded(val settings: AppSettings, val profile: AgentProfile)
 
     private fun persona(): dev.lily.app.persona.PersonaSettings {
         val base = dev.lily.app.persona.PersonaSettings(
@@ -287,7 +323,7 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
             customSelf = plain.getString(PERSONA_SELF_CUSTOM, null).orEmpty(),
             gender = plain.getString(PERSONA_GENDER, null)
                 ?.let { name -> dev.lily.app.persona.Gender.entries.firstOrNull { it.name == name } }
-                ?: dev.lily.app.persona.Gender.FEMALE,
+                ?: dev.lily.app.persona.Gender.UNSPECIFIED,
             tone = plain.getString(PERSONA_TONE, null)
                 ?.let { name -> dev.lily.app.persona.Tone.entries.firstOrNull { it.name == name } }
                 ?: dev.lily.app.persona.Tone.GENTLE,
@@ -322,31 +358,6 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
         return base.copy(bio = migrated)
     }
 
-    private fun SharedPreferences.Editor.putPersona(p: dev.lily.app.persona.PersonaSettings) {
-        putString(PERSONA_NICKNAME, p.nickname)
-        putString(PERSONA_SELF_REF, p.selfRef.name)
-        putString(PERSONA_SELF_CUSTOM, p.customSelf)
-        putString(PERSONA_GENDER, p.gender.name)
-        putString(PERSONA_TONE, p.tone.name)
-        putString(PERSONA_LENGTH, p.length.name)
-        putString(PERSONA_EXPRESSION, p.expression.name)
-        putString(PERSONA_VOICE, p.voice)
-        putBoolean(PERSONA_VOICE_CHOSEN, p.voiceChosen)
-        putString(PERSONA_BIO, p.bio)
-        putInt(PERSONA_BIRTH_YEAR, p.birthdayYear ?: 0)
-        putInt(PERSONA_BIRTH_MONTH, p.birthdayMonth ?: 0)
-        putInt(PERSONA_AGE, p.fixedAge ?: 0)
-        putInt(PERSONA_BIRTH_DAY, p.birthdayDay ?: 0)
-        putString(PERSONA_HOMETOWN, p.hometown)
-        putString(PERSONA_EDUCATION, p.education)
-        putString(PERSONA_RELATIONSHIP, p.relationshipStatus)
-        putString(PERSONA_APPEARANCE, p.appearance)
-        putString(PERSONA_PERSONALITY, p.personality)
-        putString(PERSONA_SPEECH_STYLE, p.speechStyle)
-        putString(PERSONA_LIFESTYLE, p.lifestyle)
-        putString(PERSONA_BACKGROUND, p.background)
-    }
-
     private fun life() = dev.lily.app.life.LifeSettings(
         city = plain.getString(LIFE_CITY, null).orEmpty(),
         doing = plain.getString(LIFE_DOING, null).orEmpty(),
@@ -359,19 +370,6 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
         workHours = plain.getString(LIFE_WORK_HOURS, null).orEmpty(),
         currentCity = plain.getString(LIFE_CURRENT_CITY, null).orEmpty(),
     )
-
-    private fun SharedPreferences.Editor.putLife(l: dev.lily.app.life.LifeSettings) {
-        putString(LIFE_CITY, l.city)
-        putString(LIFE_DOING, l.doing)
-        putString(LIFE_ROUTINE, l.routine)
-        putString(LIFE_PET, l.pet)
-        putString(LIFE_MEDIA, l.media)
-        putString(LIFE_BIO, l.bio)
-        putString(LIFE_WAKE_AT, l.wakeAt)
-        putString(LIFE_SLEEP_AT, l.sleepAt)
-        putString(LIFE_WORK_HOURS, l.workHours)
-        putString(LIFE_CURRENT_CITY, l.currentCity)
-    }
 
     /** 用户看过并确认了音色迁移提示。 */
     @Synchronized
@@ -390,17 +388,6 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
         absenceHours = plain.getInt(PROACTIVE_ABSENCE, defaults.absenceHours),
         neutralTone = plain.getBoolean(PROACTIVE_NEUTRAL, defaults.neutralTone),
     )
-
-    private fun SharedPreferences.Editor.putRelation(r: RelationSettings) {
-        putBoolean(PROACTIVE, r.proactive)
-        putInt(PROACTIVE_MAX, r.maxPerDay)
-        putInt(PROACTIVE_GAP, r.minGapHours)
-        putString(PROACTIVE_QUIET_START, r.quietStart)
-        putString(PROACTIVE_QUIET_END, r.quietEnd)
-        putInt(PROACTIVE_HABIT_DAYS, r.habitMissDays)
-        putInt(PROACTIVE_ABSENCE, r.absenceHours)
-        putBoolean(PROACTIVE_NEUTRAL, r.neutralTone)
-    }
 
     private fun voice(prefix: String, defaults: VoiceSettings) = VoiceSettings(
         baseUrl = plain.getString(prefix + BASE_URL, null) ?: defaults.baseUrl,
@@ -529,8 +516,11 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
         profiles.forEach { (vendor, m) -> putString(vendorPrefix(role, vendor) + API_KEY, m.apiKey) }
     }
 
-    private fun vendorProfiles(role: String): Map<ModelVendor, ModelSettings> {
-        val result = LinkedHashMap<ModelVendor, ModelSettings>()
+    /** 枚举落盘用 name，读回失败就用默认值，不让坏数据拖垮启动。 */
+    private inline fun <reified T : Enum<T>> enumOf(name: String?, fallback: T): T =
+        name?.let { stored -> enumValues<T>().firstOrNull { it.name == stored } } ?: fallback
+
+    private fun vendorProfiles(role: String): Map<ModelVendor, ModelSettings> {        val result = LinkedHashMap<ModelVendor, ModelSettings>()
         for (vendor in ModelVendor.entries) {
             val prefix = vendorPrefix(role, vendor)
             val present = plain.contains(prefix + BASE_URL) || plain.contains(prefix + MODEL) ||
@@ -554,6 +544,7 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
     private fun vendorPrefix(role: String, vendor: ModelVendor) = "vendor.$role.${vendor.name}."
 
     companion object {
+        private const val ISSUE_KEY = "settings"
         private const val TAG = "Lily"
         private const val PLAIN_FILE = "settings"
         private const val SECRET_FILE = "settings-secrets"
@@ -659,6 +650,10 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
         private const val PROACTIVE_NEUTRAL = "relation.neutralTone"
         private const val MAX_STEPS = "agent.maxSteps"
         private const val LEARN = "agent.learnFromSuccess"
+        private const val THINKING_CHAT = "modelRequest.chatThinking"
+        private const val THINKING_OPERATOR = "modelRequest.operatorThinking"
+        private const val IMAGE_DETAIL_CHAT = "modelRequest.chatImageDetail"
+        private const val IMAGE_DETAIL_OPERATOR = "modelRequest.operatorImageDetail"
 
         fun create(context: Context): SettingsStore =
             SettingsStore(context.getSharedPreferences(PLAIN_FILE, Context.MODE_PRIVATE), encrypted(context))

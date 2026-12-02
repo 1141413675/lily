@@ -3,12 +3,15 @@ package dev.lily.llm
 import dev.lily.api.ChatMessage
 import dev.lily.api.ChatRequest
 import dev.lily.api.ChatRole
+import dev.lily.api.ChatStreamEvent
 import dev.lily.api.ContentPart
 import dev.lily.api.LlmException
 import dev.lily.api.ModelConfig
 import dev.lily.api.ModelRole
+import dev.lily.api.ThinkingEffort
 import dev.lily.api.ToolCall
 import dev.lily.api.ToolSpec
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
@@ -168,5 +171,51 @@ class AnthropicClientTest {
         assertEquals("invalid_request_error", error.providerCode)
         assertFalse(apiKey in error.message.orEmpty())
         assertTrue("bad model" in error.message.orEmpty())
+    }
+
+    @Test
+    fun `thinking budget replaces temperature and keeps room for the answer`() = runTest {
+        server.enqueue(ok("""{"content":[{"type":"text","text":"好"}],"stop_reason":"end_turn"}"""))
+        client(maxTokens = 1024).complete(
+            ChatRequest(listOf(ChatMessage.user("hi")), thinking = ThinkingEffort.HIGH),
+        )
+        val body = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        assertEquals("enabled", body["thinking"]!!.jsonObject["type"]!!.jsonPrimitive.content)
+        assertEquals(8_192, body["thinking"]!!.jsonObject["budget_tokens"]!!.jsonPrimitive.content.toInt())
+        assertEquals(8_192 + 512, body["max_tokens"]!!.jsonPrimitive.content.toInt())
+        assertFalse("temperature" in body)
+    }
+
+    @Test
+    fun `stream emits deltas and final usage`() = runTest {
+        server.enqueue(
+            MockResponse()
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody(
+                    """
+                    event: message_start
+                    data: {"type":"message_start","message":{"usage":{"input_tokens":9,"output_tokens":0}}}
+
+                    event: content_block_delta
+                    data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"你"}}
+
+                    event: content_block_delta
+                    data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"好"}}
+
+                    event: message_delta
+                    data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}
+
+                    event: message_stop
+                    data: {"type":"message_stop"}
+
+                    """.trimIndent(),
+                ),
+        )
+        val events = client().stream(ChatRequest(listOf(ChatMessage.user("hi")))).toList()
+        assertEquals("你好", events.filterIsInstance<ChatStreamEvent.Delta>().joinToString("") { it.text })
+        val done = events.filterIsInstance<ChatStreamEvent.Completed>().single().response
+        assertEquals("end_turn", done.finishReason)
+        assertEquals(9, done.usage?.promptTokens)
+        assertEquals(2, done.usage?.completionTokens)
     }
 }

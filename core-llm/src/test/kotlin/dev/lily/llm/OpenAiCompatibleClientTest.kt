@@ -3,15 +3,20 @@ package dev.lily.llm
 import dev.lily.api.ChatMessage
 import dev.lily.api.ChatRequest
 import dev.lily.api.ChatRole
+import dev.lily.api.ChatStreamEvent
 import dev.lily.api.ContentPart
 import dev.lily.api.LlmException
+import dev.lily.api.ImageDetail
+import dev.lily.api.LlmVendorFamily
 import dev.lily.api.ModelConfig
 import dev.lily.api.ModelRole
 import dev.lily.api.ToolCall
 import dev.lily.api.ToolSpec
+import dev.lily.api.ThinkingEffort
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
@@ -360,5 +365,132 @@ class OpenAiCompatibleClientTest {
         server.enqueue(ok("""{"object":"chat.completion","choices":[]}"""))
         val e = assertFailsWith<LlmException> { client().complete(ChatRequest(listOf(ChatMessage.user("x")))) }
         assertEquals(200, e.statusCode)
+    }
+
+    private fun vendorConfig(family: LlmVendorFamily, model: String = "test-model") = ModelConfig(
+        role = ModelRole.CHAT,
+        baseUrl = server.url("/api/v3/").toString(),
+        model = model,
+        apiKey = apiKey,
+        temperature = 0.6,
+        maxTokens = 512,
+        family = family,
+    )
+
+    @Test
+    fun `ark request uses thinking type, cache key, pixel limit and completion cap`() = runTest {
+        server.enqueue(ok(simpleReply))
+        val jpeg = byteArrayOf(1, 2)
+        client(vendorConfig(LlmVendorFamily.ARK, "doubao-seed-2-1-pro-260628")).complete(
+            ChatRequest(
+                listOf(ChatMessage(ChatRole.USER, listOf(ContentPart.Text("看图"), ContentPart.ImageJpeg(jpeg)))),
+                thinking = ThinkingEffort.HIGH,
+                imageDetail = ImageDetail.HIGH,
+                cacheKey = "agent:primary",
+            ),
+        )
+        val body = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        assertEquals("enabled", body["thinking"]!!.jsonObject["type"]!!.jsonPrimitive.content)
+        assertEquals("agent:primary", body["prompt_cache_key"]!!.jsonPrimitive.content)
+        assertEquals(512, body["max_completion_tokens"]!!.jsonPrimitive.content.toInt())
+        assertEquals(0.6, body["temperature"]!!.jsonPrimitive.content.toDouble())
+        val image = body["messages"]!!.jsonArray[0].jsonObject["content"]!!.jsonArray[1].jsonObject["image_url"]!!.jsonObject
+        assertEquals(3_136, image["image_pixel_limit"]!!.jsonObject["min_pixels"]!!.jsonPrimitive.content.toInt())
+        assertEquals(4_014_080, image["image_pixel_limit"]!!.jsonObject["max_pixels"]!!.jsonPrimitive.content.toInt())
+    }
+
+    @Test
+    fun `openai request uses reasoning effort and image detail`() = runTest {
+        server.enqueue(ok(simpleReply))
+        client(vendorConfig(LlmVendorFamily.OPENAI, "gpt-5.1")).complete(
+            ChatRequest(
+                listOf(ChatMessage(ChatRole.USER, listOf(ContentPart.Text("看图"), ContentPart.ImageJpeg(byteArrayOf(1))))),
+                thinking = ThinkingEffort.LOW,
+                imageDetail = ImageDetail.LOW,
+                cacheKey = "agent:primary",
+            ),
+        )
+        val body = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        assertEquals("low", body["reasoning_effort"]!!.jsonPrimitive.content)
+        assertEquals("agent:primary", body["prompt_cache_key"]!!.jsonPrimitive.content)
+        // gpt-5 只接受默认温度 1.0。
+        assertEquals(1.0, body["temperature"]!!.jsonPrimitive.content.toDouble())
+        val image = body["messages"]!!.jsonArray[0].jsonObject["content"]!!.jsonArray[1].jsonObject["image_url"]!!.jsonObject
+        assertEquals("low", image["detail"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `deepseek does not get unsupported fields`() = runTest {
+        server.enqueue(ok(simpleReply))
+        client(vendorConfig(LlmVendorFamily.DEEPSEEK, "deepseek-reasoner")).complete(
+            ChatRequest(
+                listOf(ChatMessage.user("你好")),
+                thinking = ThinkingEffort.HIGH,
+                cacheKey = "agent:primary",
+            ),
+        )
+        val body = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        assertFalse("thinking" in body)
+        assertFalse("reasoning_effort" in body)
+        assertFalse("prompt_cache_key" in body)
+        assertTrue("max_tokens" in body)
+        assertFalse("temperature" in body)
+    }
+
+    @Test
+    fun `stream emits deltas then completed with usage`() = runTest {
+        server.enqueue(
+            MockResponse()
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody(
+                    """
+                    data: {"choices":[{"delta":{"content":"你"},"finish_reason":null}]}
+
+                    data: {"choices":[{"delta":{"content":"好"}}]}
+
+                    data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":2}}
+
+                    data: [DONE]
+
+                    """.trimIndent(),
+                ),
+        )
+        val events = client().stream(ChatRequest(listOf(ChatMessage.user("hi")))).toList()
+        val text = events.filterIsInstance<ChatStreamEvent.Delta>().joinToString("") { it.text }
+        assertEquals("你好", text)
+        val done = events.filterIsInstance<ChatStreamEvent.Completed>().single().response
+        assertEquals("你好", done.text)
+        assertEquals("stop", done.finishReason)
+        assertEquals(5, done.usage?.promptTokens)
+        assertEquals(2, done.usage?.completionTokens)
+    }
+
+    @Test
+    fun `stream retries before the first chunk`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(429).setBody("busy"))
+        server.enqueue(
+            MockResponse()
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody("data: {\"choices\":[{\"delta\":{\"content\":\"好\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"),
+        )
+        val events = client().stream(ChatRequest(listOf(ChatMessage.user("hi")))).toList()
+        assertEquals("好", events.filterIsInstance<ChatStreamEvent.Delta>().joinToString("") { it.text })
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun `stream failure after the first chunk is not retried`() = runTest {
+        server.enqueue(
+            MockResponse()
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody("data: {\"choices\":[{\"delta\":{\"content\":\"半句\"}}]}\n\n")
+                .setSocketPolicy(SocketPolicy.DISCONNECT_AT_END),
+        )
+        val e = assertFailsWith<LlmException> {
+            client().stream(ChatRequest(listOf(ChatMessage.user("hi")))).toList()
+        }
+        assertFalse(e.retryable)
+        assertTrue(e.message!!.contains("不会自动重来"))
+        assertEquals(1, server.requestCount)
     }
 }

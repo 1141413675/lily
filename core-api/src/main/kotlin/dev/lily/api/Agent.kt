@@ -35,6 +35,14 @@ sealed class AgentEvent {
 
 fun interface AgentListener {
     fun onEvent(event: AgentEvent)
+
+    /**
+     * 真流式增量：同一轮的累计文本（不是单块增量），界面按它原地更新一行。
+     *
+     * 默认空实现，旧的 lambda 监听器（CLI、群聊、web）不用改；
+     * 聊天页的会话层覆写它来逐字显示。
+     */
+    fun onDelta(taskId: String, text: String) {}
 }
 
 /** Answers [Action.AskUser] questions; the app routes this to the chat input. */
@@ -56,6 +64,14 @@ data class AgentConfig(
     val operatorNotes: String = "",
     /** Offer `phone_task` to the chat model. Off where there is no phone to operate, e.g. the web version. */
     val phoneTasks: Boolean = true,
+    /** 闲聊的思考强度：默认关掉，省时省钱；复杂任务再调高。 */
+    val chatThinking: ThinkingEffort = ThinkingEffort.OFF,
+    /** 操作手机（读屏、点按钮）属于复杂任务，默认开高。 */
+    val operatorThinking: ThinkingEffort = ThinkingEffort.HIGH,
+    /** 聊天里看图（发图、通话镜头）的精细度：默认只看大意，省 token。 */
+    val chatImageDetail: ImageDetail = ImageDetail.LOW,
+    /** 读屏截图要看清小字，默认高精细度。 */
+    val operatorImageDetail: ImageDetail = ImageDetail.HIGH,
 )
 
 /** Cooperative cancellation from the overlay's Stop button. */
@@ -71,7 +87,7 @@ interface Agent {
     suspend fun runPhoneTask(goal: String, skillName: String?, listener: AgentListener, stop: StopSignal): AgentEvent.PhoneTaskFinished
 
     /**
-     * 把上一轮从对话历史里删掉：用户那句话与她紧接着的回复一起删。
+     * 把上一轮从对话历史里删掉：用户那句话与角色紧接着的回复一起删。
      *
      * 「重新生成」用它——否则同一句话再问一次时，模型会同时看到旧回复和新回复，
      * 容易顺着旧答案往下写，就不是"重新生成"了。

@@ -46,8 +46,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import dev.lily.api.ModelConfig
+import dev.lily.api.ModelDirectory
+import dev.lily.api.ModelRole
 import dev.lily.app.R
 import dev.lily.app.settings.ArkCatalog
+import dev.lily.app.settings.ModelRequestSettings
 import dev.lily.app.settings.ModelVendor
 import dev.lily.app.settings.ProvisioningMode
 import dev.lily.app.settings.SettingsForm
@@ -200,6 +204,12 @@ internal fun UnifiedSection(
     image: dev.lily.app.settings.ImageSettings,
     onChange: (SettingsForm.UnifiedForm) -> Unit,
     onImageChange: (dev.lily.app.settings.ImageSettings) -> Unit,
+    /** 请求层的用户选择：思考强度 / 图片精细度。 */
+    modelRequest: ModelRequestSettings = ModelRequestSettings(),
+    onModelRequest: (ModelRequestSettings) -> Unit = {},
+    /** 模型目录：只读「是否即将下线」，手动刷新入口也走它。 */
+    directory: ModelDirectory? = null,
+    refreshDirectory: (suspend (String, String) -> Boolean)? = null,
 ) {
     var vendorMenu by remember { mutableStateOf(false) }
     var showKey by remember { mutableStateOf(false) }
@@ -223,6 +233,7 @@ internal fun UnifiedSection(
                 dev.lily.app.voice.VolcCapability(context).probe(
                     key = form.voiceApiKey.ifBlank { form.apiKey },
                     arkKey = form.apiKey,
+                    arkModel = form.chatModel,
                 )
             }.getOrElse { e ->
                 listOf(
@@ -278,6 +289,21 @@ internal fun UnifiedSection(
             },
         ),
     )
+    if (provider.isVolcano) {
+        SettingsNote(
+            "建议给 Lily 单独建一把 Key（命名如 lily-android），资源范围只勾选 Lily 用到的模型。\n" +
+                "三条硬约束：Key 绑定创建时的项目；接入点跨项目迁移后原 Key 立即失效；" +
+                "Key 泄露会被别人花掉你的额度。",
+        )
+        InlineActions {
+            TextButton(onClick = { openUrl(context, ARK_KEYS_URL) }) {
+                Text("管理 API Key")
+            }
+            TextButton(onClick = { openUrl(context, ARK_USAGE_URL) }) {
+                Text("看官方用量")
+            }
+        }
+    }
 
     if (provider.isVolcano) {
         // 语音用另一把密钥：方舟的 `ark-` Key 调不了豆包语音。
@@ -387,6 +413,29 @@ internal fun UnifiedSection(
         onChange = { onChange(form.copy(chatModel = it)) },
         onPick = { picking = dev.lily.app.settings.ModelPurpose.CHAT },
     )
+    val chatConfig = remember(form.vendor, form.chatModel, form.apiKey) {
+        ModelConfig(
+            role = ModelRole.CHAT,
+            baseUrl = form.vendor.baseUrl,
+            model = form.chatModel,
+            apiKey = form.apiKey,
+            family = form.vendor.takeIf { it != ModelVendor.CUSTOM }?.family,
+        )
+    }
+    ModelDirectoryNotice(
+        directory = directory,
+        modelId = form.chatModel,
+        baseUrl = form.vendor.baseUrl,
+        apiKey = form.apiKey,
+        allowRefresh = form.vendor == ModelVendor.ARK,
+        refresh = refreshDirectory,
+    )
+    ModelRequestChips(
+        config = chatConfig,
+        purpose = dev.lily.app.settings.ModelPurpose.CHAT,
+        request = modelRequest,
+        onChange = onModelRequest,
+    )
     UnifiedModelField(
         label = stringResource(R.string.models_ark_model_operator),
         hint = stringResource(R.string.models_ark_model_operator_hint),
@@ -395,6 +444,29 @@ internal fun UnifiedSection(
         purpose = dev.lily.app.settings.ModelPurpose.OPERATOR,
         onChange = { onChange(form.copy(operatorModel = it)) },
         onPick = { picking = dev.lily.app.settings.ModelPurpose.OPERATOR },
+    )
+    val operatorConfig = remember(form.vendor, form.operatorModel, form.apiKey) {
+        ModelConfig(
+            role = ModelRole.OPERATOR,
+            baseUrl = form.vendor.baseUrl,
+            model = form.operatorModel,
+            apiKey = form.apiKey,
+            family = form.vendor.takeIf { it != ModelVendor.CUSTOM }?.family,
+        )
+    }
+    ModelDirectoryNotice(
+        directory = directory,
+        modelId = form.operatorModel,
+        baseUrl = form.vendor.baseUrl,
+        apiKey = form.apiKey,
+        allowRefresh = false,
+        refresh = refreshDirectory,
+    )
+    ModelRequestChips(
+        config = operatorConfig,
+        purpose = dev.lily.app.settings.ModelPurpose.OPERATOR,
+        request = modelRequest,
+        onChange = onModelRequest,
     )
     // 发图：只有服务方真有这个接口才在这里挑。
     // 识别版本抽屉：1.0 / 2.0 两套资源，分别开通。
@@ -720,6 +792,20 @@ private fun ArkAccountSection(
 /** 火山引擎「语音技术」控制台的 API Key 管理页。 */
 private const val VOLC_SPEECH_KEYS_URL =
     "https://console.volcengine.com/speech/new/setting/apikeys?projectName=default"
+
+/** 方舟控制台的 API Key 管理页与用量统计页。 */
+private const val ARK_KEYS_URL =
+    "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey"
+private const val ARK_USAGE_URL =
+    "https://console.volcengine.com/ark/region:ark+cn-beijing/usage"
+
+private fun openUrl(context: android.content.Context, url: String) {
+    runCatching {
+        context.startActivity(
+            android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)),
+        )
+    }
+}
 
 private fun voiceModelLabel(id: String): String = when {
     id.contains("seed-tts-3") -> "豆包 3.0（新一代）"

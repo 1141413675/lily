@@ -37,8 +37,8 @@ data class UnifiedProvider(
      * 留空则不接管朗读与通话，你自己配好的那套照旧用。
      */
     val voiceApiKey: String = "",
-    /** 朗读用哪一代豆包语音：2.0 是 WebSocket 双向流，3.0 支持复刻与设计音色。 */
-    val ttsVendor: VoiceVendor = VoiceVendor.DOUBAO,
+    /** 朗读用哪一代豆包语音：默认 3.0（HTTP 流式、后付费更便宜，失败回落 2.0）。 */
+    val ttsVendor: VoiceVendor = VoiceVendor.DOUBAO3,
     /** 聊天用哪个模型。 */
     val chatModel: String = ArkCatalog.DEFAULT_CHAT_MODEL,
     /** 操作模型用哪个模型：负责看屏幕、决定下一步动作。 */
@@ -51,7 +51,7 @@ data class UnifiedProvider(
      */
     val imageModel: String = "",
     /** 朗读用哪个模型。 */
-    val ttsModel: String = VoiceSettings.DOUBAO_RESOURCE_ID,
+    val ttsModel: String = VoiceSettings.DOUBAO3_MODEL_ID,
     /** 语音识别用哪个模型。 */
     val asrModel: String = VoiceSettings.DOUBAO_ASR_RESOURCE_ID,
     /**
@@ -142,11 +142,20 @@ data class UnifiedProvider(
     /** 语音密钥填成了方舟密钥——那把钥匙调不了豆包语音。 */
     val voiceKeyLooksArkOnly: Boolean get() = voiceApiKey.trim().startsWith("ark-", ignoreCase = true)
 
-    /** 朗读这代语音自己的默认模型。 */
+    /**
+     * 朗读这代语音自己的模型：存着的模型必须属于当前这一代，否则换回这一代的默认。
+     *
+     * 2.0 的模型同时是资源头（`seed-tts-2.0`），3.0 的模型是 `doubao-seed-tts-3.0`，
+     * 两者不能串用。
+     */
     val ttsModelForVendor: String
-        get() = ttsModel.takeIf { it.isNotBlank() && it.startsWith("doubao-seed-tts-3") }
-            ?: ttsVendor.ttsModels.firstOrNull()
-            ?: VoiceSettings.DOUBAO_RESOURCE_ID
+        get() = when (ttsVendor) {
+            VoiceVendor.DOUBAO -> ttsModel.takeIf { it.startsWith("seed-tts-2") }
+                ?: VoiceSettings.DOUBAO_RESOURCE_ID
+            VoiceVendor.DOUBAO3 -> ttsModel.takeIf { it.startsWith("doubao-seed-tts-3") }
+                ?: VoiceSettings.DOUBAO3_MODEL_ID
+            else -> ttsModel.ifBlank { ttsVendor.ttsModels.firstOrNull().orEmpty() }
+        }
 
     override fun toString() =
         "UnifiedProvider(vendor=$vendor, enabled=$enabled, chatModel=$chatModel, " +

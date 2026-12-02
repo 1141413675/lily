@@ -40,6 +40,12 @@ class TtsVendorSwitchTest {
         )
     }
 
+    @Test fun `doubao2 voice with a same-name doubao3 voice is mapped`() {
+        // 同名音色直接沿用，不要把用户的音色换成默认。
+        val req = tts(VoiceVendor.DOUBAO3).request("zh_female_tvbnv_uranus_bigtts", Gender.FEMALE)
+        assertEquals("multi_female_tvbnv_v3_uranus_bigtts", req.voice)
+    }
+
     @Test fun `switching to siliconflow drops the leftover doubao3 clone`() {
         val s = tts(VoiceVendor.SILICONFLOW)
         val req = s.request("LilyVoice1a2b3c4d", Gender.MALE)

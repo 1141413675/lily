@@ -227,9 +227,9 @@ data class VendorCapabilityPack(
                     capability = VendorCapability.VOICE,
                     source = CapabilitySource.NATIVE,
                     transport = CapabilityTransport.DOUBAO_VOICE,
-                    baseUrl = VoiceSettings.DOUBAO_BASE_URL,
+                    baseUrl = VoiceSettings.DOUBAO3_BASE_URL,
                     provider = "豆包语音",
-                    note = "语音走豆包；方舟的 ark- 密钥调不了，需要另填语音密钥。",
+                    note = "语音默认走豆包 3.0（失败自动回落 2.0）；方舟的 ark- 密钥调不了，需要另填语音密钥。",
                 ),
                 VendorCapability.IMAGE to CapabilityBinding(
                     capability = VendorCapability.IMAGE,

@@ -4,14 +4,20 @@ import dev.lily.api.ChatMessage
 import dev.lily.api.ChatRequest
 import dev.lily.api.ChatResponse
 import dev.lily.api.ChatRole
+import dev.lily.api.ChatStreamEvent
 import dev.lily.api.ContentPart
 import dev.lily.api.LlmClient
 import dev.lily.api.LlmException
 import dev.lily.api.ModelConfig
+import dev.lily.api.ThinkingEffort
 import dev.lily.api.ToolCall
 import dev.lily.api.Usage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -31,6 +37,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.Base64
+import java.util.TreeMap
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -57,6 +64,10 @@ class AnthropicClient(
         .build()
     private val url = config.baseUrl.trimEnd('/') + "/messages"
 
+    /** 端点拒过 thinking 之后不再下发，避免每次请求都 400。 */
+    @Volatile
+    private var thinkingRejected = false
+
     override suspend fun complete(request: ChatRequest): ChatResponse {
         var attempt = 0
         while (true) {
@@ -70,6 +81,10 @@ class AnthropicClient(
                 throw LlmException(redact("Request to $url failed: ${e.message ?: e.javaClass.simpleName}"), retryable = true, cause = e)
             }
             if (result.code in 200..299) return parseResponse(result.body)
+            if (result.code == 400 && !thinkingRejected && result.body.contains("thinking") && request.thinking != null) {
+                thinkingRejected = true
+                continue
+            }
             val providerCode = providerCode(result.body)
             val retryable = isRetryable(result.code) && providerCode != "rate_limit_exceeded_billing"
             if (retryable && attempt < maxRetries) {
@@ -81,10 +96,92 @@ class AnthropicClient(
         }
     }
 
-    internal fun buildBody(request: ChatRequest): JsonObject = buildJsonObject {
+    /**
+     * 真流式：Anthropic 的 SSE 事件里 `content_block_delta` 是增量，
+     * `message_delta` 带结束原因与输出用量。重试只在首块之前。
+     */
+    override fun stream(request: ChatRequest): Flow<ChatStreamEvent> = channelFlow {
+        var attempt = 0
+        while (true) {
+            var firstDeltaSent = false
+            val call = newCall(buildBody(request, stream = true))
+            val job = currentCoroutineContext()[Job]
+            job?.invokeOnCompletion { cause -> if (cause != null) call.cancel() }
+            val response = try {
+                withContext(Dispatchers.IO) { call.execute() }
+            } catch (e: IOException) {
+                if (!firstDeltaSent && attempt < maxRetries) {
+                    sleep(backoff(attempt++, null))
+                    continue
+                }
+                throw partialOrTransportError(e, firstDeltaSent)
+            }
+            response.use { r ->
+                if (r.code !in 200..299) {
+                    val body = withContext(Dispatchers.IO) { r.body?.string().orEmpty() }
+                    if (r.code == 400 && !thinkingRejected && body.contains("thinking") && request.thinking != null) {
+                        thinkingRejected = true
+                        return@use
+                    }
+                    val providerCode = providerCode(body)
+                    val retryable = isRetryable(r.code) && providerCode != "rate_limit_exceeded_billing"
+                    if (retryable && attempt < maxRetries) {
+                        sleep(backoff(attempt++, r.header("Retry-After")))
+                        return@use
+                    }
+                    throw LlmException(redact("HTTP ${r.code} from $url: ${errorDetail(body)}"), r.code, retryable,
+                        providerCode = providerCode)
+                }
+                val contentType = r.header("Content-Type").orEmpty().lowercase()
+                if ("text/event-stream" !in contentType) {
+                    val raw = withContext(Dispatchers.IO) { r.body?.string().orEmpty() }
+                    send(ChatStreamEvent.Completed(parseResponse(raw)))
+                    return@channelFlow
+                }
+                val source = r.body?.source() ?: throw LlmException(redact("Response from $url has no body"), 200)
+                val acc = StreamAccumulator()
+                try {
+                    withContext(Dispatchers.IO) {
+                        while (true) {
+                            val line = source.readUtf8Line() ?: break
+                            val delta = acc.consume(line) ?: continue
+                            firstDeltaSent = true
+                            send(ChatStreamEvent.Delta(delta))
+                        }
+                    }
+                } catch (e: IOException) {
+                    throw partialOrTransportError(e, firstDeltaSent)
+                }
+                if (!acc.isFinished()) {
+                    throw partialOrTransportError(IOException("上游提前结束"), firstDeltaSent)
+                }
+                send(ChatStreamEvent.Completed(acc.response()))
+                return@channelFlow
+            }
+        }
+    }
+
+    private fun partialOrTransportError(e: IOException, afterFirstChunk: Boolean): LlmException =
+        if (afterFirstChunk) {
+            LlmException(
+                "输出到一半连接断了。已经显示的内容不会自动重来，可以手动重试这一轮。",
+                retryable = false,
+                cause = e,
+            )
+        } else {
+            LlmException(redact("Request to $url failed: ${e.message ?: e.javaClass.simpleName}"), retryable = true, cause = e)
+        }
+
+    internal fun buildBody(request: ChatRequest, stream: Boolean = false): JsonObject = buildJsonObject {
         put("model", config.model)
         // Anthropic requires max_tokens. 2048 covers normal replies; callers can lower it.
-        put("max_tokens", config.maxTokens ?: DEFAULT_MAX_TOKENS)
+        val budget = request.thinking
+            ?.takeIf { it != ThinkingEffort.OFF && LlmCapabilities.supports(config, LlmFeature.THINKING) }
+            ?.let(LlmCapabilities::anthropicThinkingBudget)
+        val limit = config.maxTokens ?: DEFAULT_MAX_TOKENS
+        // 思考预算算在输出里，上限必须比预算大，否则思考会把回答挤没。
+        put("max_tokens", if (budget != null) maxOf(limit, budget + THINKING_HEADROOM) else limit)
+        if (stream) put("stream", true)
         val system = request.messages
             .filter { it.role == ChatRole.SYSTEM }
             .joinToString("\n\n") { it.text }
@@ -109,7 +206,26 @@ class AnthropicClient(
                 }
             }
         }
-        config.temperature?.let { put("temperature", it) }
+        if (budget != null) {
+            putJsonObject("thinking") {
+                put("type", "enabled")
+                put("budget_tokens", budget)
+            }
+        } else {
+            // 开启思考时温度必须是 1；这里按模型规则处理，避免服务端 400。
+            temperature().let { if (it != null) put("temperature", it) }
+        }
+    }
+
+    /** 温度走能力表：固定值照发、不支持就不发、超范围夹住。 */
+    private fun temperature(): Double? {
+        val requested = config.temperature ?: return null
+        return when (val rule = LlmCapabilities.temperatureRule(config)) {
+            is TemperatureRule.Free -> requested
+            is TemperatureRule.Clamped -> requested.coerceIn(rule.range.start, rule.range.endInclusive)
+            is TemperatureRule.Fixed -> rule.value
+            is TemperatureRule.Unsupported -> null
+        }
     }
 
     /** Converts chat messages to Anthropic messages, merging adjacent same-role turns. */
@@ -219,14 +335,7 @@ class AnthropicClient(
     }
 
     private suspend fun send(body: JsonObject): HttpResult = withContext(Dispatchers.IO) {
-        val builder = Request.Builder()
-            .url(url)
-            .header("x-api-key", config.apiKey)
-            .header("anthropic-version", ANTHROPIC_VERSION)
-            .header("Content-Type", "application/json")
-            .post(body.toString().toRequestBody(jsonMediaType))
-        config.extraHeaders.forEach { (name, value) -> builder.header(name, value) }
-        val call = http.newCall(builder.build())
+        val call = newCall(body)
         suspendCancellableCoroutine { cont ->
             cont.invokeOnCancellation { call.cancel() }
             try {
@@ -238,6 +347,91 @@ class AnthropicClient(
                 cont.resumeWithException(e)
             }
         }
+    }
+
+    private fun newCall(body: JsonObject): okhttp3.Call {
+        val builder = Request.Builder()
+            .url(url)
+            .header("x-api-key", config.apiKey)
+            .header("anthropic-version", ANTHROPIC_VERSION)
+            .header("Content-Type", "application/json")
+            .post(body.toString().toRequestBody(jsonMediaType))
+        config.extraHeaders.forEach { (name, value) -> builder.header(name, value) }
+        return http.newCall(builder.build())
+    }
+
+    /** Anthropic SSE 累计器：增量文本直接返回，工具参数按块拼接。 */
+    private inner class StreamAccumulator {
+        private val text = StringBuilder()
+        private val tools = TreeMap<Int, MutableToolCall>()
+        private var stopReason: String? = null
+        private var inputTokens = 0
+        private var outputTokens = 0
+        private var cachedTokens = 0
+        private var sawStop = false
+
+        fun isFinished(): Boolean = sawStop || stopReason != null
+
+        fun consume(line: String): String? {
+            if (!line.startsWith("data:")) return null
+            val data = line.removePrefix("data:").trim()
+            if (data.isEmpty() || data == "[DONE]") return null
+            val root = runCatching { json.parseToJsonElement(data) as JsonObject }.getOrNull() ?: return null
+            when (root.string("type")) {
+                "message_stop" -> sawStop = true
+                "message_start" -> {
+                    val usage = (root["message"] as? JsonObject)?.get("usage") as? JsonObject
+                    usage?.let {
+                        inputTokens = it.int("input_tokens") ?: inputTokens
+                        cachedTokens = it.int("cache_read_input_tokens") ?: cachedTokens
+                        outputTokens = it.int("output_tokens") ?: outputTokens
+                    }
+                }
+                "content_block_start" -> {
+                    val index = root.int("index") ?: 0
+                    val block = root["content_block"] as? JsonObject
+                    if (block?.string("type") == "tool_use") {
+                        val tool = tools.getOrPut(index) { MutableToolCall() }
+                        tool.id = block.string("id").orEmpty()
+                        tool.name = block.string("name").orEmpty()
+                    }
+                }
+                "content_block_delta" -> {
+                    val index = root.int("index") ?: 0
+                    val delta = root["delta"] as? JsonObject ?: return null
+                    when (delta.string("type")) {
+                        "text_delta" -> {
+                            val piece = delta.string("text").orEmpty()
+                            if (piece.isEmpty()) return null
+                            text.append(piece)
+                            return piece
+                        }
+                        "input_json_delta" ->
+                            tools.getOrPut(index) { MutableToolCall() }
+                                .arguments.append(delta.string("partial_json").orEmpty())
+                    }
+                }
+                "message_delta" -> {
+                    (root["delta"] as? JsonObject)?.string("stop_reason")?.let { stopReason = it }
+                    (root["usage"] as? JsonObject)?.int("output_tokens")?.let { outputTokens = it }
+                }
+            }
+            return null
+        }
+
+        fun response(): ChatResponse = ChatResponse(
+            text.toString(),
+            tools.values.filter { it.name.isNotBlank() }
+                .map { ToolCall(it.id, it.name, it.arguments.toString().ifBlank { "{}" }) },
+            stopReason,
+            Usage(inputTokens, outputTokens, cachedTokens),
+        )
+
+        private inner class MutableToolCall(
+            var id: String = "",
+            var name: String = "",
+            val arguments: StringBuilder = StringBuilder(),
+        )
     }
 
     private fun backoff(attempt: Int, retryAfter: String?): Long =
@@ -266,6 +460,9 @@ class AnthropicClient(
     private companion object {
         const val ANTHROPIC_VERSION = "2023-06-01"
         const val DEFAULT_MAX_TOKENS = 2048
+
+        /** 思考预算之外还要留出真正回答的空间。 */
+        const val THINKING_HEADROOM = 512
         val json = Json { ignoreUnknownKeys = true }
         val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 

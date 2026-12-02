@@ -1,11 +1,36 @@
 package dev.lily.api
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.json.JsonObject
 
 /** Which job a model is configured for. The chat model talks; the operator model reads screens. */
 @Serializable
 enum class ModelRole { CHAT, OPERATOR }
+
+/**
+ * 上层只表达「要多用力想」，具体字段由厂商适配层翻译。
+ *
+ * 方舟只有开关（enabled/disabled），OpenAI 系是 `reasoning_effort`，
+ * Anthropic 是思考预算；DeepSeek 这类不提供开关的厂商不下发。
+ */
+enum class ThinkingEffort { OFF, LOW, MEDIUM, HIGH }
+
+/**
+ * 图片精细度：看清大意还是读小字。
+ *
+ * [AUTO] 不下发任何字段，沿用厂商默认；低精细度省 token，适合截图、随手拍。
+ */
+enum class ImageDetail { AUTO, LOW, HIGH }
+
+/**
+ * 厂商的接口方言。能力表按它决定下发哪些字段，而不是在每个调用点写厂商分支。
+ *
+ * [COMPATIBLE] 是「只保证 OpenAI 兼容的对话接口」的兜底：只下发最保守的字段。
+ */
+enum class LlmVendorFamily { ARK, OPENAI, ANTHROPIC, DEEPSEEK, GEMINI, COMPATIBLE }
 
 /**
  * How a vendor speaks HTTP. [OPENAI] is the `/chat/completions` shape used by most vendors
@@ -33,6 +58,20 @@ data class ModelConfig(
     val timeoutSeconds: Long = 120,
     val extraHeaders: Map<String, String> = emptyMap(),
     val protocol: ApiProtocol = ApiProtocol.OPENAI,
+    /**
+     * 厂商方言；为空时由适配层按 [baseUrl] 推断。
+     *
+     * 默认空是为了不强迫旧调用点改：App 的设置会显式写，测试与三方构造可以留空。
+     */
+    val family: LlmVendorFamily? = null,
+    /**
+     * 目录里查到的真实能力；为空时按厂商规则猜测。
+     *
+     * 远程目录失败不影响请求：能力表会把空值当作「没查到」，继续用内置规则。
+     * 只是运行时上下文，不参与序列化。
+     */
+    @Transient
+    val capabilities: ModelCapabilities? = null,
 ) {
     override fun toString() = "ModelConfig(role=$role, baseUrl=$baseUrl, model=$model, protocol=$protocol, apiKey=***)"
 }
@@ -75,7 +114,19 @@ data class ChatRequest(
     val tools: List<ToolSpec> = emptyList(),
     /** Ask for a JSON object reply (`response_format: json_object`) when the endpoint supports it. */
     val jsonMode: Boolean = false,
+    /** 思考强度；null 表示不表达意图，沿用厂商默认。 */
+    val thinking: ThinkingEffort? = null,
+    /** 图片精细度；[ImageDetail.AUTO] 不下发。 */
+    val imageDetail: ImageDetail = ImageDetail.AUTO,
+    /** 同一会话固定的缓存路由键；不支持缓存键的厂商会忽略它。 */
+    val cacheKey: String? = null,
 )
+
+/** 流式输出的两种事件：增量文本，以及最终完整的响应（含 usage 与工具调用）。 */
+sealed class ChatStreamEvent {
+    data class Delta(val text: String) : ChatStreamEvent()
+    data class Completed(val response: ChatResponse) : ChatStreamEvent()
+}
 
 data class Usage(
     val promptTokens: Int,
@@ -116,4 +167,17 @@ interface LlmClient {
 
     /** @throws LlmException on transport or API errors, after the client's own retries. */
     suspend fun complete(request: ChatRequest): ChatResponse
+
+    /**
+     * 真流式：逐块吐出 [ChatStreamEvent.Delta]，最后吐一次 [ChatStreamEvent.Completed]。
+     *
+     * 默认实现退化为一次 [complete]（只发 Completed），这样不支持流式的实现
+     * 和测试里的 fake 都不用改；支持流式的客户端覆写它。
+     *
+     * @throws LlmException 首块之前可按客户端策略重试；首块之后不应重试（会造成重复文本），
+     * 只报错让界面保留已显示内容。
+     */
+    fun stream(request: ChatRequest): Flow<ChatStreamEvent> = flow {
+        emit(ChatStreamEvent.Completed(complete(request)))
+    }
 }

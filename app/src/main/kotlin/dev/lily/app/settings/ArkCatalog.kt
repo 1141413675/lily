@@ -1,5 +1,11 @@
 package dev.lily.app.settings
 
+import dev.lily.api.ModelCapabilities
+import dev.lily.api.ModelInfo
+import dev.lily.api.ModelLifecycle
+import dev.lily.api.ModelModality
+import dev.lily.api.ModelSource
+
 /**
  * 火山方舟在售的模型与官方价格。
  *
@@ -42,6 +48,11 @@ data class ArkModel(
      * 聊天模型用不上，但能看图的也能当聊天模型用。
      */
     val vision: Boolean = true,
+    /**
+     * 上下文窗口（tokens）。来自官方模型列表；不确定的留空，
+     * 让远程目录（`GET /api/v3/models`）的真实值来补，不在这里猜。
+     */
+    val contextWindow: Int? = null,
 ) {
     /** 展示用的一行价格。 */
     val priceText: String
@@ -77,7 +88,7 @@ data class ArkModel(
         if (value == null) "—" else String.format("%.2f", value)
 
     companion object {
-        /** 一轮典型对话的 token 数：用户的输入加上她的回复。 */
+        /** 一轮典型对话的 token 数：用户的输入加上角色的回复。 */
         const val TYPICAL_INPUT_TOKENS = 1200
         const val TYPICAL_OUTPUT_TOKENS = 600
     }
@@ -224,7 +235,7 @@ object ArkCatalog {
         ),
     )
 
-    /** 图片模型：她主动发图用的那一个。 */
+    /** 图片模型：角色主动发图用的那一个。 */
     val imageModels: List<ArkModel> = listOf(
         ArkModel(
             id = "doubao-seedream-5-0-flash-260915",
@@ -282,4 +293,54 @@ object ArkCatalog {
      * 这种情况下不编价格——宁可空着，也不给一个错的数字。
      */
     fun priceTextOf(id: String): String = byId(id)?.priceText.orEmpty()
+
+    /**
+     * 内置能力表：远程目录拿不到时的兜底，也是第一次启动就能用的默认值。
+     *
+     * 上下文只填官方文档核实过的；没核实的留 null，交给远程目录补，
+     * 避免内置表和真实能力表打架。
+     */
+    fun toModelInfos(): List<ModelInfo> = all.map { model ->
+        val chat = model.modality == ArkModality.CHAT
+        ModelInfo(
+            id = model.id,
+            displayName = model.displayName,
+            capabilities = ModelCapabilities(
+                contextWindow = model.contextWindow ?: CONTEXT_WINDOWS[model.id],
+                inputModalities = if (model.vision) {
+                    setOf(ModelModality.TEXT, ModelModality.IMAGE)
+                } else {
+                    setOf(ModelModality.TEXT)
+                },
+                outputModalities = setOf(ModelModality.TEXT),
+                thinking = chat && model.id !in NO_THINKING,
+                functionCalling = chat,
+                jsonSchema = chat,
+                prefixCache = chat,
+            ),
+            lifecycle = ModelLifecycle.PUBLISHED,
+            source = ModelSource.BUILTIN,
+            note = model.note,
+        )
+    }
+
+    /** 官方文档核实过的上下文窗口；键是模型 ID。 */
+    private val CONTEXT_WINDOWS = mapOf(
+        "doubao-seed-2-1-pro-260915" to 1_048_576,
+        "doubao-seed-2-1-lite-260915" to 1_048_576,
+        "doubao-seed-2-1-turbo-260628" to 262_144,
+        "doubao-seed-2-0-lite-260428" to 262_144,
+        "doubao-seed-2-0-mini-260428" to 262_144,
+        "doubao-seed-evolving" to 262_144,
+        "glm-5-3-flash-260828" to 1_048_576,
+        "glm-5-2-260617" to 1_048_576,
+        "deepseek-v4-pro-ga-260813" to 1_048_576,
+        "deepseek-v4-flash-ga-260731" to 1_048_576,
+    )
+
+    /** 角色/翻译专用小模型不提供思考开关。 */
+    private val NO_THINKING = setOf(
+        "doubao-seed-character-260628",
+        "doubao-seed-translation-250915",
+    )
 }

@@ -50,7 +50,6 @@ class SettingsTest {
         val voice = sample.tts.active.voice
         val expected = sample.copy(
             realtime = sample.realtime,
-            persona = sample.persona.copy(voice = voice),
             // 新装没有「两处旧音色」这回事，不给迁移提示。
             personaVoiceNotice = false,
         )
@@ -62,8 +61,22 @@ class SettingsTest {
         assertTrue(key in secret)
     }
 
+    @Test fun `request tuning survives a save and load`() {
+        val custom = sample.copy(
+            modelRequest = ModelRequestSettings(
+                chatThinking = dev.lily.api.ThinkingEffort.LOW,
+                operatorThinking = dev.lily.api.ThinkingEffort.MEDIUM,
+                chatImageDetail = dev.lily.api.ImageDetail.HIGH,
+                operatorImageDetail = dev.lily.api.ImageDetail.LOW,
+            ),
+        )
+        store().save(custom)
+        assertEquals(custom.modelRequest, store().current.modelRequest)
+    }
+
     @Test fun `fresh install defaults to claire for her and alex for him`() {
-        val fresh = store().current
+        val store = store()
+        val fresh = RoleSettings(store.current, store.legacyProfile)
         assertEquals(dev.lily.app.persona.Voices.DEFAULT_FEMALE, fresh.speechVoice)
         assertEquals("", fresh.persona.voice)
         val male = fresh.copy(persona = fresh.persona.copy(gender = dev.lily.app.persona.Gender.MALE))
@@ -71,17 +84,18 @@ class SettingsTest {
     }
 
     @Test fun `clone voice does not overwrite an incompatible realtime voice`() {
-        val store = store()
-        val base = store.current
+        val base = store().current
         val clone = "speech:my-voice:abc:xyz"
-        store.save(base.copy(persona = base.persona.copy(voice = clone)))
-        val saved = store.current
+        val role = RoleSettings(
+            base,
+            store().legacyProfile.copy(persona = store().legacyProfile.persona.copy(voice = clone)),
+        )
         // 统一音色写在人格里；朗读按当前引擎换算后会拿到克隆 uri。
-        assertEquals(clone, saved.persona.voice)
-        assertEquals(clone, saved.ttsRequest.voice)
+        assertEquals(clone, role.persona.voice)
+        assertEquals(clone, role.ttsRequest.voice)
         // 豆包 3.0 实时通道保留原音色，不静默写成克隆 uri。
-        assertEquals(AppSettings().realtime.voice, saved.realtime.voice)
-        assertEquals(clone, saved.speechVoice)
+        assertEquals(AppSettings().realtime.voice, role.base.realtime.voice)
+        assertEquals(clone, role.speechVoice)
     }
 
     @Test fun `switching text vendor keeps every vendor's key`() {
@@ -162,9 +176,11 @@ class SettingsTest {
             .putString("realtime.voice", "zh_female_vv_uranus_bigtts")
             .commit()
 
-        val loaded = store().current
-        assertEquals("zh_female_xiaohe_uranus_bigtts", loaded.persona.voice)
-        assertTrue(loaded.persona.voiceChosen)
+        val store = store()
+        val loaded = store.current
+        val legacy = store.legacyProfile.persona
+        assertEquals("zh_female_xiaohe_uranus_bigtts", legacy.voice)
+        assertTrue(legacy.voiceChosen)
         assertTrue(loaded.personaVoiceNotice)
     }
 
@@ -334,15 +350,16 @@ class SettingsTest {
         val prefs = context.getSharedPreferences("plain-test", Context.MODE_PRIVATE)
         prefs.edit().putInt("persona.birthdayYear", 2000).putInt("persona.birthdayMonth", 2).commit()
         val settings = store()
-        val previous = settings.current
-        assertNull(previous.persona.birthdayDay)
-        assertEquals(28, previous.persona.ageAt(LocalDate.of(2028, 2, 28)))
+        val previous = settings.legacyProfile.persona
+        assertNull(previous.birthdayDay)
+        assertEquals(28, previous.ageAt(LocalDate.of(2028, 2, 28)))
 
-        val updated = previous.persona.copy(
+        val updated = previous.copy(
             birthdayDay = 29, hometown = "苏州", education = "本科", relationshipStatus = "有伴侣",
             appearance = "短发", personality = "爱观察", speechStyle = "直爽", lifestyle = "爱阅读", background = "修过旧书",
         )
-        settings.save(previous.copy(persona = updated))
-        assertEquals(updated, store().current.persona)
+        // 角色字段不再进全局设置；迁移出来的档案原样带着这些值。
+        val profile = settings.legacyProfile.copy(persona = updated)
+        assertEquals(updated, profile.persona)
     }
 }
