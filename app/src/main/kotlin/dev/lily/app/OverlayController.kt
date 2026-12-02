@@ -16,7 +16,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
- * 「她正在替你操作手机」的悬浮状态窗的生命周期：
+ * 「角色正在替你操作手机」的悬浮状态窗的生命周期：
  * 任务在跑、无障碍服务连着，就一直显示——App 在前台、在后台、切到别的 App 都看得到；
  * 任务结束就收起来。暂停、停止、待确认都直接接到会话和 [AccessibilityDevice.pauseGate] 上。
  *

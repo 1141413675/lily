@@ -33,6 +33,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -106,7 +108,9 @@ private fun CallLogRow(log: CallLog, herName: String, onOpen: () -> Unit) {
     val missed = log.outcome == CallOutcome.MISSED.name
     val tint = if (missed) palette.danger else palette.accent
     Row(
-        Modifier.fillMaxWidth().heightIn(min = SizeTokens.rowDouble).clickable(role = Role.Button, onClick = onOpen)
+        Modifier.fillMaxWidth().heightIn(min = SizeTokens.rowDouble)
+            .semantics { role = Role.Button }
+            .pressClickable(pressedScale = 0.98f, onClick = onOpen)
             .padding(horizontal = Space.md, vertical = Space.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {

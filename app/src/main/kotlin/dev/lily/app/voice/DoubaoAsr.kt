@@ -40,7 +40,7 @@ internal object DoubaoAsr {
     const val DEFAULT_BASE_URL = "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async"
     // 默认用「豆包流式语音识别模型 1.0 · 小时版」——这是现在推荐的那代；
     // 用户若只开通了 2.0，transcribeFile 会自动换过去重试。
-    const val DEFAULT_RESOURCE_ID = "volc.bigasr.sauc.duration"
+    const val DEFAULT_RESOURCE_ID = "volc.seedasr.sauc.duration"
 
     /** 官方消息类型。 */
     object Msg {
@@ -291,8 +291,14 @@ internal object DoubaoAsr {
     /** 服务端说这个 resource id 没授权——换一代资源 ID 才有可能通。 */
     private fun isResourceNotGranted(e: Throwable): Boolean {
         val text = generateSequence(e) { it.cause }.mapNotNull { it.message }.joinToString(" ")
-        return text.contains("not granted", ignoreCase = true) ||
-            text.contains("resource_id", ignoreCase = true)
+        return isNotGranted(text)
+    }
+
+    /** 文本里能不能看出是「资源没授权」；通话里据此决定要不要改走文件识别。 */
+    internal fun isNotGranted(message: String?): Boolean {
+        if (message == null) return false
+        return message.contains("not granted", ignoreCase = true) ||
+            message.contains("resource_id", ignoreCase = true)
     }
 
     private fun transcribeOnce(config: VoiceSettings, pcm: ByteArray): String {

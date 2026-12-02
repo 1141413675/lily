@@ -2,10 +2,13 @@ package dev.lily.app.voice
 
 import android.content.Context
 import dev.lily.app.settings.ReplyMode
-import dev.lily.app.settings.AppSettings
+import dev.lily.app.settings.RoleSettings
+import dev.lily.app.settings.RuntimeCapabilities
 import dev.lily.app.session.AgentSession
 import dev.lily.app.session.ChatItem
-import dev.lily.app.session.ReplyPresentation
+import dev.lily.app.text.ReplyParts
+import dev.lily.app.text.SongReply
+import dev.lily.app.text.TextPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,7 +36,7 @@ sealed interface VoiceSend {
 class VoiceMessages(
     context: Context,
     private val session: AgentSession,
-    private val settings: () -> AppSettings,
+    private val settings: () -> RoleSettings,
     private val scope: CoroutineScope,
     private val call: () -> CallController,
     private val openCall: () -> Unit,
@@ -52,8 +55,9 @@ class VoiceMessages(
     /** Pressed the mic: start capturing; the recording stays local until it is transcribed. */
     fun startRecording() {
         if (_send.value == VoiceSend.Recording) return
-        if (!settings().asr.configured) {
-            val missing = settings().asr.missing.joinToString("、")
+        val asr = settings().runtime.asr()
+        if (!asr.configured) {
+            val missing = asr.missing.joinToString("、")
             _send.value = VoiceSend.Failed("还没有配置语音识别，去设置里补上：$missing。")
             return
         }
@@ -78,7 +82,7 @@ class VoiceMessages(
             val duration = AudioStore.durationMs(recording)
             val text = try {
                 // 按设置里的引擎识别；豆包失败会自动回落到已配置的硅基。
-                api.transcribe(settings().asr, recording)
+                api.transcribe(settings().runtime.asr(), recording)
             } catch (e: CancellationException) {
                 recording.delete()
                 throw e
@@ -122,15 +126,18 @@ class VoiceMessages(
         }
     }
 
-    /** 短清唱由用户主动请求，AUTO 下也生成语音；TEXT 仍只显示歌词。 */
-    fun onReply(text: String, id: Long): ChatItem? {
-        val (parsedFirst, hint) = ReplyPresentation.parse(text)
-        // 出口检查兜底：系统提示/技能说明残留不朗读、不显示。
-        val clean = dev.lily.app.session.ReplyGuard.sanitize(parsedFirst)
-        val song = parseSongReply(clean)
+    /**
+     * 统一解析后的回复落到聊天：按 [ReplyParts] 的字段决定清唱、语音还是文字。
+     *
+     * 标记已经在 [dev.lily.app.text.ReplyParser] 里解析过一次，这里不再解析正文，
+     * 因此清唱不会被出口守卫误删。
+     */
+    fun onReply(reply: ReplyParts, id: Long): ChatItem? {
+        val display = reply.display
+        val song = reply.song
         val mode = settings().replyMode
-        // 整条都在括号里、或剔除旁白后只剩标点：不发语音，退回文字气泡。
-        val speakable = TtsScript.readable(song?.lyrics ?: clean)
+        // 剔除旁白后还剩没剩能念的字；整条都在括号里就退回文字气泡。
+        val speakable = reply.speech.any { it.isLetterOrDigit() }
         if (song != null) return when (mode) {
             ReplyMode.TEXT -> ChatItem.Assistant(id, song.lyrics)
             ReplyMode.CALL -> {
@@ -144,16 +151,16 @@ class VoiceMessages(
             // 看情况：优先信模型的标记；没写标记时只把短句当语音。
             ReplyMode.AUTO -> when {
                 !speakable -> null
-                hint == true -> voiceReply(clean, id)
-                hint == false -> null
-                shouldSpeak(TtsScript.clean(clean)) -> voiceReply(clean, id)
+                reply.presentation == true -> voiceReply(display, id)
+                reply.presentation == false -> null
+                TextPolicy.shouldSpeak(reply.speech) -> voiceReply(display, id)
                 else -> null
             }
             ReplyMode.TEXT -> null
-            ReplyMode.VOICE -> if (speakable) voiceReply(clean, id) else null
+            ReplyMode.VOICE -> if (speakable) voiceReply(display, id) else null
             ReplyMode.CALL -> {
-                if (speakable) offerIncomingReply(clean)
-                ChatItem.Assistant(id, clean)
+                if (speakable) offerIncomingReply(display)
+                ChatItem.Assistant(id, display)
             }
         }
     }
@@ -162,19 +169,6 @@ class VoiceMessages(
         scope.launch(Dispatchers.Main.immediate) {
             if (call().ringIncoming(text)) openCall()
         }
-    }
-
-    /**
-     * 模型漏写标记时的兜底：一两句、没有列表/解释结构的短话才读出来。
-     * 真正「讲事」的内容宁可显示文字，也不要在气泡里念一长段。
-     */
-    private fun shouldSpeak(text: String): Boolean {
-        val t = text.trim()
-        if (t.isEmpty() || t.lines().size > 2) return false
-        if (t.length > 32) return false
-        if (t.contains("：") || t.contains(":") || t.startsWith("- ") || t.contains("\n- ")) return false
-        if (Regex("""(?m)^\s*\d+[.、]""").containsMatchIn(t)) return false
-        return true
     }
 
     /**
@@ -189,8 +183,11 @@ class VoiceMessages(
         } ?: text)
         scope.launch {
             val current = settings()
+            val runtime = current.runtime
             // 按当前引擎换算音色（硅基 / 豆包 的 voice id 不通用），切换后立刻用新引擎。
-            val tts = current.ttsRequest
+            val tts = runtime.tts(current.persona.voice, current.persona.gender)
+            val ttsFallback = runtime.ttsFallback(current.persona.voice, current.persona.gender)
+            runtime.voiceNotice(current.persona.voice)?.let { android.util.Log.w("Lily", "voice: $it") }
             if (!tts.configured) {
                 session.replace(id, fallback())
                 return@launch
@@ -198,8 +195,8 @@ class VoiceMessages(
             // 一条回复只用一个表演指令：CosyVoice2 的情绪只能写在 input 里（没有 emotion 参数）。
             // 指令只写情绪，不写语速/音量；模型给的 emotion 若带了这类说明，一并剔除。
             val instruction = song?.let { "用${it.emotion}的情绪清唱以下歌词。" }
-                ?.let { TtsScript.withoutDirection(it).ifBlank { "语气自然。" } }
-                ?: TtsScript.performance(text)
+                ?.let { TextPolicy.Speech.withoutDirection(it).ifBlank { "语气自然。" } }
+                ?: TextPolicy.Speech.performance(text)
             val buffer = java.io.ByteArrayOutputStream()
             val stopped = object : Exception() {}
             // DeepSeek 走流式 PCM；其余家仍是一句一个完整音频。
@@ -221,7 +218,7 @@ class VoiceMessages(
                 } catch (e: Exception) {
                     player.stopPcm()
                     if (e !== stopped || buffer.size() == 0) {
-                        val alt = current.ttsFallback
+                        val alt = ttsFallback
                         // 已经出过声就保留已合成的部分；一点没出声才退回豆包或文字。
                         if (!any) {
                             if (alt == null) {
@@ -248,7 +245,7 @@ class VoiceMessages(
                 }
             } else {
                 try {
-                    engine.stream(tts, text, instruction, current.ttsFallback) { _, bytes ->
+                    engine.stream(tts, text, instruction, ttsFallback) { _, bytes ->
                         buffer.write(bytes)
                         // 用户点了停止或离开聊天：不再为没人听的部分发请求，已合成的留作气泡。
                         if (!player.playClipAwait(id, clipDir, bytes)) throw stopped
@@ -279,16 +276,4 @@ class VoiceMessages(
         }
         return ChatItem.AssistantVoice(id, "", 0, songLyrics = song?.lyrics, songEmotion = song?.emotion, spokenText = text)
     }
-}
-
-internal data class SongReply(val lyrics: String, val emotion: String)
-
-private val SONG_REPLY = Regex("^\\s*\\[\\[sing:([^\\r\\n]+?)]]\\s*([\\s\\S]+)$")
-
-internal fun parseSongReply(text: String): SongReply? {
-    val match = SONG_REPLY.matchEntire(text) ?: return null
-    val emotion = match.groupValues[1].trim()
-    val lyrics = match.groupValues[2].trim()
-    if (emotion.isEmpty() || emotion.length > 24 || lyrics.isEmpty()) return null
-    return SongReply(lyrics, emotion)
 }

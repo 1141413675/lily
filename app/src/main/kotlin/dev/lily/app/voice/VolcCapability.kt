@@ -47,7 +47,7 @@ class VolcCapability(private val context: Context) {
      * @param key 语音侧的 API Key
      * @param arkKey 方舟侧的密钥；传空就不测方舟
      */
-    suspend fun probe(key: String, arkKey: String = ""): List<Result> = withContext(Dispatchers.IO) {
+    suspend fun probe(key: String, arkKey: String = "", arkModel: String = ""): List<Result> = withContext(Dispatchers.IO) {
         if (key.isBlank()) {
             return@withContext listOf(Result("key", "API Key", false, "还没填 API Key。"))
         }
@@ -58,7 +58,9 @@ class VolcCapability(private val context: Context) {
         out += probeAsr(key, samples)
         out += probeAuc(key, samples)
         out += probeDuplex(key)
-        if (arkKey.isNotBlank() && arkKey != key) out += probeArk(arkKey)
+        if (arkKey.isNotBlank()) {
+            out += probeArk(arkKey, arkModel.ifBlank { "doubao-seed-2-1-lite-260915" })
+        }
         out
     }
 
@@ -178,13 +180,13 @@ class VolcCapability(private val context: Context) {
         }
     }
 
-    /** 方舟模型：发一个最小对话请求。 */
-    private suspend fun probeArk(key: String): Result {
-        val body = """{"model":"doubao-seed-2-1-lite-260915","messages":[{"role":"user","content":"hi"}],"max_tokens":4}"""
+    /** 方舟模型：用当前设置里的对话模型发一个最小请求。 */
+    private suspend fun probeArk(key: String, model: String): Result {
+        val body = """{"model":"$model","messages":[{"role":"user","content":"hi"}],"max_tokens":4}"""
             .toRequestBody("application/json".toMediaType())
         val request = Request.Builder()
             .url("https://ark.cn-beijing.volces.com/api/v3/chat/completions")
-            .header("Authorization", "Bearer $key")
+            .header("Authorization", "Bearer ${key.trim()}")
             .post(body)
             .build()
         return try {
@@ -193,11 +195,28 @@ class VolcCapability(private val context: Context) {
                 if (response.isSuccessful) {
                     Result("ark", "方舟模型", true, "可用")
                 } else {
-                    Result("ark", "方舟模型", false, "HTTP ${response.code}：${text.take(160)}")
+                    Result("ark", "方舟模型", false, arkFailure(response.code, text))
                 }
             }
         } catch (e: Exception) {
             Result("ark", "方舟模型", false, explain(e))
+        }
+    }
+
+    /** 401/403/404/429 各有各的原因，别都糊成「HTTP 4xx」。 */
+    private fun arkFailure(code: Int, body: String): String {
+        val lower = body.lowercase()
+        return when {
+            code == 401 -> "HTTP 401：Key 无效或已失效，重新复制一把再填。"
+            code == 403 -> "HTTP 403：这把 Key 没有这个模型或接入点的权限。到方舟控制台核对模型/接入点是否属于创建 Key 时的项目，以及 IP 白名单是否放行。"
+            code == 404 -> "HTTP 404：常见原因是 Key 建在别的项目里，找不到这个模型或接入点。核对项目归属与接入点 ID。"
+            code == 429 -> "HTTP 429：请求太频繁，稍等一会儿再试。"
+            lower.contains("not open") || lower.contains("not activated") || lower.contains("未开通") ->
+                "这个模型还没开通：到方舟控制台开通后再试。"
+            lower.contains("arrear") || lower.contains("overdue") ||
+                lower.contains("insufficient") || lower.contains("欠费") ->
+                "账号欠费：到火山引擎费用中心处理后再试。"
+            else -> "HTTP $code：${body.take(180)}"
         }
     }
 

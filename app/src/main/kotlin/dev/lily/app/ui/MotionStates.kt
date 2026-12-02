@@ -231,7 +231,7 @@ internal fun SlidingBar(
 /**
  * 语音气泡里的波纹：微信式的三道同心弧，**永远朝右**。
  *
- * 早先两侧的图标是镜像的（她的朝左、我的朝右），于是两个气泡长得完全不一样：
+ * 早先两侧的图标是镜像的（角色的朝左、我的朝右），于是两个气泡长得完全不一样：
  * 我的那条图标被甩到屏幕最右端、声波朝屏幕外指，像坏了。
  * 现在**两侧完全一样**——图标都在秒数左边、声波都朝右；只靠气泡对齐和尾角区分谁说的。
  */
@@ -285,7 +285,7 @@ internal fun VoiceWaveform(
 /**
  * 通话页中间的那颗球：ChatGPT 语音通话的逻辑——**一屏只留一个主角**。
  *
- * 球自己表达状态：思考是极慢的呼吸，她在听是慢一点的呼吸，她在说是明显的跳动。
+ * 球自己表达状态：思考是极慢的呼吸，角色在听是慢一点的呼吸，角色在说是明显的跳动。
  * 所以屏幕上不需要再写「正在说话」「正在听你说」——节奏已经说了。
  */
 internal enum class OrbState { Waiting, Listening, Speaking }
@@ -294,7 +294,7 @@ internal enum class OrbState { Waiting, Listening, Speaking }
 internal fun VoiceOrb(
     state: OrbState,
     modifier: Modifier = Modifier,
-    /** 麦克风音量（0..1），让她说话时球跟着你的声音起伏。 */
+    /** 麦克风音量（0..1），让角色说话时球跟着你的声音起伏。 */
     level: Float = 0f,
     muted: Boolean = false,
     color: Color = LocalLilyPalette.current.accent,
@@ -335,7 +335,7 @@ internal fun VoiceOrb(
             center = c,
             style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5.dp.toPx()),
         )
-        // 核心：她的声音。静音时整颗球压暗。
+        // 核心：角色的声音。静音时整颗球压暗。
         val coreAlpha = if (muted) 0.32f else 0.88f + 0.12f * energy
         val coreRadius = base * (0.40f + 0.05f * energy)
         drawCircle(
@@ -354,7 +354,7 @@ internal fun VoiceOrb(
 }
 
 /**
- * 一圈随呼吸明暗变化的柔光环：表示「她在，但不说话」。
+ * 一圈随呼吸明暗变化的柔光环：表示「角色在，但不说话」。
  *
  * 比在线点更明确——在线点只回答「在不在线」，光环回答「醒着没在忙」。
  */

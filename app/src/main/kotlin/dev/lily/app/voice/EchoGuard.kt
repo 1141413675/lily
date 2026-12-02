@@ -22,8 +22,8 @@ class SpokenBaseline(private val limit: Int = 4) {
 }
 
 /**
- * 文本层兜底：外放时麦克风可能收到她自己的声音，识别结果会变成一轮假的用户输入。
- * 把她最近一两条播报文本与识别结果都归一化（小写、去掉标点与空白）后比对，
+ * 文本层兜底：外放时麦克风可能收到角色自己的声音，识别结果会变成一轮假的用户输入。
+ * 把角色最近一两条播报文本与识别结果都归一化（小写、去掉标点与空白）后比对，
  * 相似度达到 [THRESHOLD] 就判为自回声，整轮丢弃。
  */
 object EchoGuard {
@@ -47,7 +47,7 @@ object EchoGuard {
         return 1.0 - levenshtein(x, y).toDouble() / maxOf(x.length, y.length)
     }
 
-    /** 识别结果是否像是她刚说过的话。 */
+    /** 识别结果是否像是角色刚说过的话。 */
     fun isSelfEcho(heard: String, recentSpoken: List<String>): Boolean {
         val h = normalize(heard)
         if (h.length < MIN_CHARS) return false

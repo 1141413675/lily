@@ -1,5 +1,7 @@
 package dev.lily.app.voice
 
+import dev.lily.app.storage.AtomicFile
+import dev.lily.app.storage.Persistence
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -14,7 +16,7 @@ data class CallTurn(
 
 /**
  * 一通电话的完整明细，独立于聊天列表存储。
- * [incoming] 是呼叫方向：true 是她打来，false 是我拨出；旧文件没有这个字段时按我拨出读。
+ * [incoming] 是呼叫方向：true 是角色打来，false 是我拨出；旧文件没有这个字段时按我拨出读。
  */
 data class CallLog(
     val startedAt: Long,
@@ -40,6 +42,8 @@ data class CallLog(
  */
 class CallLogStore(private val dir: File) {
 
+    private val issueKey = "calls:${dir.absolutePath}"
+
     /** 把这一句的用户录音复制进通话目录；失败返回 null，不影响通话本身。 */
     fun saveAudio(startedAt: Long, index: Int, source: File): String? {
         if (startedAt <= 0 || !source.isFile) return null
@@ -55,28 +59,35 @@ class CallLogStore(private val dir: File) {
         }
     }
 
-    fun save(log: CallLog) {
-        if (log.startedAt <= 0) return
-        if (!dir.exists() && !dir.mkdirs()) return
-        val turns = JSONArray()
-        log.turns.forEach { turn ->
-            turns.put(
-                JSONObject()
-                    .put("at", turn.at)
-                    .put("fromMe", turn.fromMe)
-                    .put("text", turn.text)
-                    .put("audio", turn.audio ?: JSONObject.NULL),
-            )
+    fun save(log: CallLog): Boolean {
+        if (log.startedAt <= 0) return false
+        val payload = runCatching {
+            val turns = JSONArray()
+            log.turns.forEach { turn ->
+                turns.put(
+                    JSONObject()
+                        .put("at", turn.at)
+                        .put("fromMe", turn.fromMe)
+                        .put("text", turn.text)
+                        .put("audio", turn.audio ?: JSONObject.NULL),
+                )
+            }
+            JSONObject()
+                .put("startedAt", log.startedAt)
+                .put("connectedAt", log.connectedAt)
+                .put("endedAt", log.endedAt)
+                .put("outcome", log.outcome)
+                .put("reason", log.reason ?: JSONObject.NULL)
+                .put("incoming", log.incoming)
+                .put("turns", turns)
+                .toString()
+        }.getOrNull()
+        if (payload == null || !AtomicFile.write(File(dir, "${log.startedAt}.json"), payload)) {
+            Persistence.failed(issueKey, "通话记录保存", retry = { save(log) })
+            return false
         }
-        val json = JSONObject()
-            .put("startedAt", log.startedAt)
-            .put("connectedAt", log.connectedAt)
-            .put("endedAt", log.endedAt)
-            .put("outcome", log.outcome)
-            .put("reason", log.reason ?: JSONObject.NULL)
-            .put("incoming", log.incoming)
-            .put("turns", turns)
-        runCatching { File(dir, "${log.startedAt}.json").writeText(json.toString()) }
+        Persistence.resolved(issueKey)
+        return true
     }
 
     /** 通话记录页用：按开始时间倒序读出全部明细；坏文件跳过，不影响其它记录。 */

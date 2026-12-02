@@ -2,6 +2,7 @@ package dev.lily.app.voice
 
 import android.util.Log
 import dev.lily.app.settings.VoiceSettings
+import dev.lily.app.text.TextPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -12,7 +13,7 @@ import kotlinx.coroutines.launch
  * 聊天语音气泡与通话朗读共用的分句合成：按标点切句，逐句请求，边合成边交给播放方。
  * 第一句的请求最先发出，后面的句子在当前句播放时已经在后台合成，所以首包只等一句。
  *
- * 一条回复只用一个表演指令（[TtsScript.performance]），避免逐句换语气。
+ * 一条回复只用一个表演指令（[TextPolicy.Speech.performance]），避免逐句换语气。
  */
 class TtsEngine(private val api: VoiceApi = VoiceApi()) {
 
@@ -25,15 +26,15 @@ class TtsEngine(private val api: VoiceApi = VoiceApi()) {
     suspend fun stream(
         config: VoiceSettings,
         text: String,
-        instruction: String = TtsScript.performance(text),
+        instruction: String = TextPolicy.Speech.performance(text),
         fallback: VoiceSettings? = null,
         onClip: suspend (index: Int, bytes: ByteArray) -> Unit,
     ): Int = coroutineScope {
-        val sentences = TtsScript.sentences(TtsScript.clean(text)).toMutableList()
+        val sentences = TextPolicy.Speech.sentences(TextPolicy.Speech.clean(text)).toMutableList()
         if (sentences.isEmpty()) return@coroutineScope 0
         // 明显在笑/自嘲时，第一句前加一次富文本标签；其余情况完全不写。
-        if (TtsScript.laughter(text)) sentences[0] = "[laughter]" + sentences[0]
-        TtsScript.directionLeak(instruction)?.let {
+        if (TextPolicy.Speech.laughter(text)) sentences[0] = "[laughter]" + sentences[0]
+        TextPolicy.Speech.directionLeak(instruction)?.let {
             Log.w(TAG, "tts: instruction still has direction wording <$it>")
         }
         val startedAt = System.nanoTime()
@@ -41,18 +42,27 @@ class TtsEngine(private val api: VoiceApi = VoiceApi()) {
         var failure: Throwable? = null
         val clips = Channel<ByteArray>(Channel.UNLIMITED)
         val producer = launch(Dispatchers.IO) {
+            // 主引擎失败一次后，整条回复都改用回落的那家，避免每句都先撞一次失败再重试。
+            var active = config
+            var alt = fallback
             try {
                 for (raw in sentences) {
                     // 出口校验：送去合成的正文只保留能念的话，指令措辞一句都不许混进来。
-                    val sentence = TtsScript.withoutDirection(raw)
+                    val sentence = TextPolicy.Speech.withoutDirection(raw)
                     if (sentence != raw) {
-                        Log.w(TAG, "tts: stripped direction wording <${TtsScript.directionLeak(raw)}> before synthesis")
+                        Log.w(TAG, "tts: stripped direction wording <${TextPolicy.Speech.directionLeak(raw)}> before synthesis")
                     }
-                    if (!TtsScript.readable(sentence)) continue
-                    // 豆包单句失败时用硅基兜底，避免整通电话静音；两句都失败才向上抛。
-                    val bytes = api.speak(config, sentence, instruction, fallback)
-                    checkDuration(sentence, bytes, config)
-                    clips.send(bytes)
+                    if (!TextPolicy.Speech.readable(sentence)) continue
+                    // 豆包 3.0 单句失败时回落 2.0，2.0 再失败退硅基，避免整通电话静音；
+                    // 都失败才向上抛。
+                    val speech = api.speakDetailed(active, sentence, instruction, alt)
+                    if (speech.fellBack) {
+                        Log.w(TAG, "tts: 从 ${active.vendor.displayName} 回落到 ${speech.config.vendor.displayName}，本条回复继续用它")
+                        active = speech.config
+                        alt = null
+                    }
+                    checkDuration(sentence, speech.bytes, active)
+                    clips.send(speech.bytes)
                 }
             } catch (e: CancellationException) {
                 clips.close(e)
@@ -76,7 +86,7 @@ class TtsEngine(private val api: VoiceApi = VoiceApi()) {
             producer.cancel()
             val total = (System.nanoTime() - startedAt) / 1_000_000
             val first = if (firstClipAt == 0L) total else (firstClipAt - startedAt) / 1_000_000
-            Log.i(TAG, "tts: sentences=${sentences.size} first=${first}ms played=${total}ms chars=${TtsScript.clean(text).length}")
+            Log.i(TAG, "tts: sentences=${sentences.size} first=${first}ms played=${total}ms chars=${TextPolicy.Speech.clean(text).length}")
         }
         producer.join()
         failure?.let { throw it }
@@ -92,8 +102,8 @@ class TtsEngine(private val api: VoiceApi = VoiceApi()) {
         text: String,
         onPcm: suspend (ByteArray) -> Unit,
     ): ByteArray {
-        val clean = TtsScript.withoutDirection(TtsScript.clean(text))
-        if (!TtsScript.readable(clean)) return PcmStreamPlayer.wav(ByteArray(0))
+        val clean = TextPolicy.Speech.withoutDirection(TextPolicy.Speech.clean(text))
+        if (!TextPolicy.Speech.readable(clean)) return PcmStreamPlayer.wav(ByteArray(0))
         return DeepSeekTtsStream.stream(config, clean, onPcm)
     }
 
@@ -103,7 +113,7 @@ class TtsEngine(private val api: VoiceApi = VoiceApi()) {
      */
     private fun checkDuration(sentence: String, bytes: ByteArray, config: VoiceSettings) {
         val chars = sentence.count { it.isLetterOrDigit() }
-        val expected = TtsScript.expectedSpeechMs(chars, config.speed)
+        val expected = TextPolicy.Speech.expectedSpeechMs(chars, config.speed)
         val actual = AudioStore.mp3DurationMs(bytes)
         if (actual > 0 && actual > expected * 2 + 1_500) {
             Log.w(TAG, "tts anomaly: clip=${actual}ms expected=${expected}ms chars=$chars text=<${sentence.take(30)}>")

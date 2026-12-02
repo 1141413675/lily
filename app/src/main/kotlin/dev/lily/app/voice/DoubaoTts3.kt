@@ -1,6 +1,8 @@
 package dev.lily.app.voice
 
+import android.util.Log
 import dev.lily.app.settings.VoiceSettings
+import dev.lily.app.settings.VoiceVendor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -56,29 +58,18 @@ object DoubaoTts3 {
      * 合成一段语音。
      *
      * 返回拼好的完整音频字节（mp3）。逐句调用即可，跟 2.0 的用法一样。
+     *
+     * [instruction] 是表演/情绪指令（如「语气温柔。」）。3.0 用它自己的
+     * `voice_settings.instructions` 数组承载，不拼进正文，也不额外计费。
      */
-    suspend fun speak(config: VoiceSettings, text: String): ByteArray = withContext(Dispatchers.IO) {
-        // 音色空了会拼出 `/text-to-speech//streaming`，服务端直接 404。
-        // 用这一代的兜底音色顶上，别让用户为了一个空值去手动选。
-        val voiceId = config.voice.trim()
-            .takeIf { dev.lily.app.voice.VoiceRouting.doubaoTtsMatches(
-                dev.lily.app.settings.VoiceVendor.DOUBAO3, it,
-            ) }
-            ?: dev.lily.app.settings.VoiceVendor.DOUBAO3.fallbackVoice
+    suspend fun speak(
+        config: VoiceSettings,
+        text: String,
+        instruction: String? = null,
+    ): ByteArray = withContext(Dispatchers.IO) {
+        val voiceId = resolvedVoice(config)
         val url = "${config.baseUrl.trimEnd('/')}/api/v3/text-to-speech/$voiceId/streaming"
-        val body = buildString {
-            append("{\"text\":").append(jsonString(text))
-            append(",\"model_id\":").append(jsonString(config.model.ifBlank { MODEL_ID }))
-            // 这个服务不认 "zh-CN"（会回 invalid_parameters: Unsupported language_code），
-            // 也不认 "zh-Hans"；不传就是按音色自带的语种走。
-            append(",\"language_code\":\"zh\"")
-            append(",\"output_format\":{\"format\":\"mp3\",\"sample_rate\":24000,\"bit_rate\":64000}")
-            append(",\"voice_settings\":{")
-            append("\"speed\":").append(config.speed.coerceIn(0.5f, 2.0f))
-            append(",\"volume\":1.0")
-            append("}")
-            append("}")
-        }
+        val body = requestBody(config, text, instruction)
         val request = Request.Builder()
             .url(url)
             .post(body.toRequestBody(JSON))
@@ -94,6 +85,40 @@ object DoubaoTts3 {
         } catch (e: IOException) {
             throw error("豆包 3.0 连不上：${e.message ?: "网络错误"}")
         }
+    }
+
+    /**
+     * 实际发请求的音色 id。
+     *
+     * 3.0 的音色 id 在 URL 路径里，空值或不属于这一代的 id 会直接 404，
+     * 所以这类情况兜底到 3.0 默认音色并留一行日志（上游通常已做过 2.0→3.0 的映射）。
+     */
+    internal fun resolvedVoice(config: VoiceSettings): String {
+        val voice = config.voice.trim()
+        if (voice.isEmpty()) return VoiceVendor.DOUBAO3.fallbackVoice
+        if (VoiceRouting.doubaoTtsMatches(VoiceVendor.DOUBAO3, voice)) return voice
+        // 3.0 复刻出来的音色（`LilyVoice…`）没有 `_v3_` 尾缀，但它就是这一代的。
+        if (voice.startsWith(dev.lily.app.persona.Voices.DOUBAO3_CLONE_PREFIX)) return voice
+        Log.w("Lily", "tts: voice <$voice> is not a doubao 3.0 id, fall back to ${VoiceVendor.DOUBAO3.fallbackVoice}")
+        return VoiceVendor.DOUBAO3.fallbackVoice
+    }
+
+    /** 组装请求体；表演指令走 `voice_settings.instructions`（字符串数组，只影响表达，不朗读）。 */
+    internal fun requestBody(config: VoiceSettings, text: String, instruction: String?): String = buildString {
+        append("{\"text\":").append(jsonString(text))
+        append(",\"model_id\":").append(jsonString(config.model.ifBlank { MODEL_ID }))
+        // 这个服务不认 "zh-CN"（会回 invalid_parameters: Unsupported language_code），
+        // 也不认 "zh-Hans"；不传就是按音色自带的语种走。
+        append(",\"language_code\":\"zh\"")
+        append(",\"output_format\":{\"format\":\"mp3\",\"sample_rate\":24000,\"bit_rate\":64000}")
+        append(",\"voice_settings\":{")
+        append("\"speed\":").append(config.speed.coerceIn(0.5f, 2.0f))
+        append(",\"volume\":1.0")
+        // 指令只写情绪/语气，不写语速与音量（那两项由 speed/volume 控制）。
+        val line = instruction?.replace(Regex("""\s+"""), " ")?.trim()?.takeIf { it.isNotEmpty() }
+        if (line != null) append(",\"instructions\":[").append(jsonString(line)).append(']')
+        append("}")
+        append("}")
     }
 
     /**

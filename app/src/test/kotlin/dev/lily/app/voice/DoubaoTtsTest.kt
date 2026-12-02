@@ -205,7 +205,7 @@ class DoubaoTtsTest {
 
     @Test fun fallbackIsSiliconOnlyWhenItIsConfigured() {
         val base = TtsSettings(vendor = VoiceVendor.DOUBAO, byVendor = mapOf(VoiceVendor.DOUBAO to doubao))
-        val app = dev.lily.app.settings.AppSettings(tts = base)
+        val app = dev.lily.app.settings.roleSettings(base = dev.lily.app.settings.AppSettings(tts = base))
         assertNull(app.ttsFallback)
 
         val withSilicon = base.copy(
@@ -217,7 +217,7 @@ class DoubaoTtsTest {
                 )
                 ),
         )
-        val configured = dev.lily.app.settings.AppSettings(tts = withSilicon).ttsFallback
+        val configured = dev.lily.app.settings.roleSettings(base = dev.lily.app.settings.AppSettings(tts = withSilicon)).ttsFallback
         assertNotNull(configured)
         assertEquals(VoiceVendor.SILICONFLOW, configured!!.vendor)
         assertTrue(configured.configured)

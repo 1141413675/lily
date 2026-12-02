@@ -2,6 +2,8 @@ package dev.lily.app.voice
 
 import org.junit.Assert.assertEquals
 import dev.lily.app.settings.VoiceSettings
+import dev.lily.app.text.ReplyParser
+import dev.lily.app.text.SongReply
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -60,9 +62,9 @@ class VoiceRoutingTest {
     @Test fun songDirectiveIsParsedWithoutLeakingMarker() {
         assertEquals(
             SongReply("今晚的月亮很安静，\n把疲惫轻轻放下去。", "温柔"),
-            parseSongReply("[[sing:温柔]]\n今晚的月亮很安静，\n把疲惫轻轻放下去。"),
+            ReplyParser.parse("[[sing:温柔]]\n今晚的月亮很安静，\n把疲惫轻轻放下去。").song,
         )
-        assertNull(parseSongReply("普通回复不会变成歌曲。"))
-        assertNull(parseSongReply("[[sing:温柔]]"))
+        assertNull(ReplyParser.parse("普通回复不会变成歌曲。").song)
+        assertNull(ReplyParser.parse("[[sing:温柔]]").song)
     }
 }

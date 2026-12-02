@@ -122,30 +122,34 @@ internal fun CallScreen(
     val approval by conversation.session.approval.collectAsStateWithLifecycle()
     val mic = rememberMicPermission()
     val context = LocalContext.current
-    // 「给她看」：先过第一次说明，再要相机权限，最后才开取景；随时能停。
+    // 「给角色看」：先过第一次说明，再要相机权限，最后才开取景；随时能停。
     var visionIntro by remember { mutableStateOf(false) }
     var pendingWatch by remember { mutableStateOf(false) }
     var cameraOpen by remember { mutableStateOf(false) }
+    // 看不了画面时要把原因说出来，不能点了像没点。
+    var watchHint by remember { mutableStateOf<String?>(null) }
     var frontCamera by remember { mutableStateOf(false) }
     val cameraPermission = rememberCameraPermission { grantedNow ->
         if (!grantedNow) {
             pendingWatch = false
             Toast.makeText(context, "需要相机权限才能查看画面", Toast.LENGTH_SHORT).show()
+            watchHint = "需要相机权限才能看画面。"
         }
     }
     val camera = remember { Camera2StillCamera(context) }
-    var wasActive by remember { mutableStateOf(false) }
     var outgoingPermissionRequested by rememberSaveable { mutableStateOf(false) }
     var retryOutgoing by rememberSaveable { mutableStateOf(false) }
     var acceptRequested by rememberSaveable { mutableStateOf(false) }
     var captionsOpen by rememberSaveable { mutableStateOf(false) }
 
     // 默认轮次通话需要识别和朗读，实时通道单独配置。
-    val ready = (settings.asr.configured && settings.tts.configured) ||
-        (settings.realtimeEnabled && settings.realtime.configured)
-    val ringing = state.phase == CallState.Phase.RINGING
-    val inVoiceMode = state.active && !state.missed && !ringing
-    val incoming = ringing && state.incoming
+    val runtime = settings.runtime
+    val ready = (runtime.asr().configured && runtime.tts(settings.persona.voice, settings.persona.gender).configured) ||
+        (settings.realtimeEnabled && runtime.realtime().configured)
+    // 振铃 / 接通 / 来电全部来自 CallState，界面不再自己拼。
+    val ringing = state.ringing
+    val inVoiceMode = state.connected
+    val incoming = state.incomingRinging
     // 紧凑屏只收动作带和舞台的留白，键本身不缩。
     val compact = LocalConfiguration.current.screenHeightDp < 700
 
@@ -160,10 +164,9 @@ internal fun CallScreen(
         }
     }
 
-    LaunchedEffect(state.active, state.missed) {
-        if (state.active) {
-            wasActive = true
-        } else if (wasActive && !state.missed && state.message == null) {
+    // 挂断由控制器记为 ENDED；界面只对这一个状态收尾，不再自己记「刚才是不是在通话」。
+    LaunchedEffect(state.status) {
+        if (state.status == CallState.Status.ENDED) {
             delay(250)
             onEnd()
         }
@@ -190,7 +193,7 @@ internal fun CallScreen(
         onEnd()
     }
     fun beginWatch() {
-        if (!state.active || ringing) return
+        if (!state.connected) return
         if (!cameraPermission.granted) {
             pendingWatch = true
             cameraPermission.request()
@@ -208,6 +211,7 @@ internal fun CallScreen(
         if (cameraOpen && !controller.startWatching(camera)) {
             camera.release()
             cameraOpen = false
+            watchHint = "画面没能打开，稍后再试。"
         }
     }
     LaunchedEffect(state.watching) {
@@ -254,7 +258,7 @@ internal fun CallScreen(
             portrait = conversation.portrait,
             incoming = incoming,
             inVoiceMode = inVoiceMode,
-            connected = inVoiceMode && state.phase != CallState.Phase.CONNECTING,
+            connected = state.connected,
             captionsOpen = captionsOpen,
             onMinimize = onMinimize,
             onToggleCaptions = { captionsOpen = !captionsOpen },
@@ -345,14 +349,25 @@ internal fun CallScreen(
                             iconTint = if (state.watching) palette.accentOnSoft else palette.ink,
                             label = "看画面",
                             onClick = {
-                                if (state.watching) {
-                                    controller.stopWatching()
-                                } else if (!VisionPrivacy.seen(context)) {
-                                    visionIntro = true
-                                } else {
-                                    beginWatch()
+                                when {
+                                    state.watching -> controller.stopWatching()
+                                    // 实时通道是一条不中断的声音流，塞不进画面：先讲清楚，别让人以为点坏了。
+                                    state.mode == CallState.Mode.REALTIME ->
+                                        watchHint = "实时通话是一条不中断的声音通道，塞不进照片。切到「轮次」通话后就能边看边聊。"
+                                    !state.connected -> watchHint = "还没接通，等接通后再看。"
+                                    !VisionPrivacy.seen(context) -> visionIntro = true
+                                    else -> beginWatch()
                                 }
                             },
+                        )
+                    }
+                    watchHint?.let { hint ->
+                        Text(
+                            hint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.ink2,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(top = Space.sm),
                         )
                     }
                     Spacer(Modifier.height(Space.group))
@@ -450,7 +465,7 @@ private fun CallHeader(
 
 @Composable
 private fun WaitingStage(graph: AppGraph, portrait: dev.lily.app.portrait.PortraitStore, state: CallState, name: String, modifier: Modifier) {
-    val ringing = state.phase == CallState.Phase.RINGING
+    val ringing = state.ringing
     val palette = LocalLilyPalette.current
     Column(
         modifier.fillMaxWidth().padding(horizontal = Space.xl),
@@ -518,7 +533,7 @@ private fun VoiceStage(
             Modifier.padding(horizontal = Space.xl),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // 舞台只有一个主角：她的头像和光环。听 / 想 / 说都靠光环的呼吸与明暗表达。
+            // 舞台只有一个主角：角色的头像和光环。听 / 想 / 说都靠光环的呼吸与明暗表达。
             Box(
                 Modifier.size(176.dp).then(interrupt),
                 contentAlignment = Alignment.Center,
@@ -590,7 +605,7 @@ private fun CallStatusLine(state: CallState, palette: LilyPalette) {
             modifier = Modifier.size(IconSize.sm),
             color = palette.ink2,
         )
-        state.active && state.connectedAt > 0 -> {
+        state.connected -> {
             var seconds by remember(state.connectedAt) { mutableStateOf(0L) }
             LaunchedEffect(state.connectedAt) {
                 while (true) {
@@ -809,7 +824,7 @@ internal fun rememberMicPermission(): MicPermission {
 
 internal class CameraPermission(val granted: Boolean, val request: () -> Unit)
 
-/** CAMERA 运行时权限；「给她看」要用 App 内取景，不能用系统相机。 */
+/** CAMERA 运行时权限；「给角色看」要用 App 内取景，不能用系统相机。 */
 @Composable
 internal fun rememberCameraPermission(onResult: (Boolean) -> Unit = {}): CameraPermission {
     val context = LocalContext.current

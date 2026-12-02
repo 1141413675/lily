@@ -24,7 +24,7 @@ import dev.lily.app.R
  * 「通话悬浮窗」的权限入口。
  *
  * 悬浮窗权限是系统管的，App 里没有开关可拨：这里只做两件事——
- * 告诉用户它是什么、没开的时候带他去系统页开。从系统页回来要刷新状态。
+ * 告诉用户它是什么、没开的时候带用户去系统页开。从系统页回来要刷新状态。
  */
 @Composable
 internal fun CallOverlayPermissionRow(modifier: Modifier = Modifier) {

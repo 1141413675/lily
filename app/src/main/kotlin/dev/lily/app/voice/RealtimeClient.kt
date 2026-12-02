@@ -36,7 +36,7 @@ import kotlin.math.abs
  *
  * - 麦克风 PCM16/16 kHz 按 20ms 一包持续上行（`input_audio_buffer.append`）；
  * - 3.0 没有服务端 VAD 事件，**由本地判停**：静默达到阈值就发 `input_audio_buffer.commit`
- *   强制模型判停，她就能在说话的同时先想好怎么答；
+ *   强制模型判停，角色就能在说话的同时先想好怎么答；
  * - 麦克风静音时不发音频帧，必须发 `input_audio_mute.commit` 保活，否则服务端判无输入而超时；
  * - 回复音频 `pcm_s16le`/24 kHz 直接进 [PcmPlayer]，不用重采样；
  * - 说话打断回复：停播 + `response.cancel`；
@@ -55,9 +55,9 @@ class RealtimeClient(
     private val onLevel: (Float) -> Unit = {},
     /** 当前人设昵称（为空时由调用方回退到应用名）；实时通话的系统提示与提示语都用它，不写死默认名。 */
     private val selfName: String,
-    /** 她此刻在做什么（上班/睡了/自由），由调用方按作息算好；空串表示没设。 */
+    /** 角色此刻在做什么（上班/睡了/自由），由调用方按作息算好；空串表示没设。 */
     private val lifeContext: () -> String = { "" },
-    /** 她的时区：时间与「在上班还是睡了」都按这边算。 */
+    /** 角色的时区：时间与「在上班还是睡了」都按这边算。 */
     private val timeZone: () -> java.time.ZoneId = { java.time.ZoneId.systemDefault() },
 ) {
     enum class Phase { CONNECTING, LISTENING, THINKING, SPEAKING }
@@ -99,7 +99,7 @@ class RealtimeClient(
      *
      * 3.0 没有服务端 VAD 事件，模型不会自己知道「用户说完了」，所以客户端要在
      * 静音达到 [SILENCE_MS] 时发一次 `input_audio_buffer.commit` 强制判停。
-     * 说话期间（[speaking]）不判停：她正在回话时用户插话，那属于抢话，不该被判成一轮结束。
+     * 说话期间（[speaking]）不判停：角色正在回话时用户插话，那属于抢话，不该被判成一轮结束。
      */
     @Volatile private var turnSpeaking = false
     @Volatile private var silenceMs = 0
@@ -803,7 +803,7 @@ class RealtimeClient(
         /** 发了 session.close 之后等服务端回执的宽限时间；超时就强制断链。 */
         const val CLOSE_GRACE_MS = 1_500L
 
-        /** 播放结束后等多久再开麦：留一点房间残响，避免恢复的第一帧还是她自己的声音。 */
+        /** 播放结束后等多久再开麦：留一点房间残响，避免恢复的第一帧还是角色自己的声音。 */
         const val ECHO_TAIL_MS = 300L
 
         /** 恢复采集时丢弃最前面的 150ms（16k/单声道/16bit）。 */
@@ -824,10 +824,10 @@ class RealtimeClient(
             zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
         ) = buildString {
             append("你是${name}，和用户在一段亲密关系里。用简短自然的中文口语回答，一次一两句，不要念列表和符号。先说自己的感受或眼前的事，再回应对方；需要操作手机时调用 run_phone_task，把目标说清楚；任务在后台执行，结果会显示在聊天页，你可以让对方去那里看。不要用客服或助手的口气。你的城市、工作、作息都按设定说，不要主动说自己在手机里、是程序或模型；只有用户直接问是不是 AI 时才承认。")
-            // 通话也带上此刻时间与生活状态，否则她只能凭感觉猜「现在几点」。
+            // 通话也带上此刻时间与生活状态，否则角色只能凭感觉猜「现在几点」。
             append("\n\n").append(dev.lily.agent.LocalTimeContext.describe(now, zone))
             append("\n").append(dev.lily.agent.LocalTimeContext.RULES)
-            if (life.isNotBlank()) append("\n- 她此刻：").append(life)
+            if (life.isNotBlank()) append("\n- 此刻：").append(life)
         }
     }
 }

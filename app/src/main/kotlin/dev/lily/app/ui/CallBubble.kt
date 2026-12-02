@@ -171,7 +171,7 @@ internal fun MinimizedCallBubble(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            callDuration(startAt = if (state.connectedAt > 0) state.connectedAt else state.startedAt),
+                            callDuration(startAt = state.since),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                             color = palette.ink,

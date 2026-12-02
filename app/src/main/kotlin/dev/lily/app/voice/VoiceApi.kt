@@ -6,6 +6,7 @@ import dev.lily.app.settings.AsrSettings
 import dev.lily.app.settings.VoiceProtocol
 import dev.lily.app.settings.VoiceSettings
 import dev.lily.app.settings.VoiceVendor
+import dev.lily.app.text.TextPolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -134,28 +135,48 @@ class VoiceApi {
 
     /**
      * Text to speech；返回可直接播放的音频字节。
-     * [instruction] 只用于 CosyVoice2 的自然语言情绪控制；其它家没有这个入口，正文里也绝不拼指令。
+     * [instruction] 只用于自然语言情绪控制（CosyVoice2 的 input、豆包 2.0 的 context_texts、
+     * 豆包 3.0 的 voice_settings.instructions）；正文里也绝不拼指令。
      */
     suspend fun speak(
         config: VoiceSettings,
         text: String,
         instruction: String? = null,
         fallback: VoiceSettings? = null,
-    ): ByteArray = withContext(Dispatchers.IO) {
+    ): ByteArray = speakDetailed(config, text, instruction, fallback).bytes
+
+    /** [speak] 的完整结果：除了音频，还告诉调用方这次有没有回落到别家、用的是哪家。 */
+    data class Speech(val bytes: ByteArray, val config: VoiceSettings, val fellBack: Boolean)
+
+    /**
+     * 合成一段并带上实际使用的配置。一家失败就换下一家：
+     * 豆包 3.0 失败先回落 2.0，2.0 再失败退硅基，保证通话不会整段没声音。
+     * 回退只用同一段文本，不改语气指令。
+     */
+    suspend fun speakDetailed(
+        config: VoiceSettings,
+        text: String,
+        instruction: String? = null,
+        fallback: VoiceSettings? = null,
+    ): Speech = withContext(Dispatchers.IO) {
         // 出口最后一道校验：正文里不允许残留表演说明（「语速稍慢」等），有就剔除并留痕。
-        val spoken = TtsScript.withoutDirection(text)
+        val spoken = TextPolicy.Speech.withoutDirection(text)
         if (spoken != text) {
-            Log.w("Lily", "tts: stripped direction wording <${TtsScript.directionLeak(text)}> from body")
+            Log.w("Lily", "tts: stripped direction wording <${TextPolicy.Speech.directionLeak(text)}> from body")
         }
-        // 一家失败就换下一家：DeepSeek 失败/超时先回豆包，豆包失败再回硅基，
-        // 保证通话不会整段没声音。回退只用同一段，不改语气指令。
         val alt = fallback?.takeIf { it.configured && it.vendor != config.vendor }
-        return@withContext try {
-            speakOnce(config, spoken, instruction)
+        try {
+            val bytes = speakOnce(config, spoken, instruction)
+            return@withContext Speech(bytes, config, fellBack = false)
         } catch (e: Exception) {
             if (alt == null) throw e
-            Log.w("Lily", "tts ${config.vendor} failed, fallback to ${alt.vendor}: ${e.message}")
-            speakOnce(alt, spoken, instruction)
+            // 回落要能在日志里一眼看出来：哪一代失败、退到了哪一代、原因是什么。
+            Log.w(
+                "Lily",
+                "tts 回落：${config.vendor.displayName} 失败（${e.message}）→ 改用 ${alt.vendor.displayName}",
+            )
+            val bytes = speakOnce(alt, spoken, instruction)
+            return@withContext Speech(bytes, alt, fellBack = true)
         }
     }
 
@@ -168,7 +189,7 @@ class VoiceApi {
                 VoiceProtocol.OPENAI_COMPATIBLE -> openAiSpeak(config, spoken, instruction)
                 VoiceProtocol.MINIMAX -> MiniMaxTts.speak(config, spoken)
                 VoiceProtocol.ELEVENLABS -> ElevenLabsTts.speak(config, spoken)
-                VoiceProtocol.DOUBAO_TTS3 -> DoubaoTts3.speak(config, spoken)
+                VoiceProtocol.DOUBAO_TTS3 -> DoubaoTts3.speak(config, spoken, instruction)
                 // 走到这里说明配置串了，按 OpenAI 兼容处理并留痕。
                 VoiceProtocol.DOUBAO, VoiceProtocol.DEEPSEEK -> {
                     Log.w("Lily", "tts: voice vendor reached openai path, vendor=${config.vendor}")
