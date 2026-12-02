@@ -1,5 +1,10 @@
 package dev.lily.app.ui
 
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -28,21 +34,25 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,6 +65,10 @@ import dev.lily.app.R
 import dev.lily.app.feed.FeedStore
 import dev.lily.app.persona.AgentDirectory
 import dev.lily.app.persona.PersonaSettings
+import dev.lily.app.portrait.AppearanceRefsStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -73,14 +87,26 @@ internal fun RoleHomeScreen(
     val palette = LocalLilyPalette.current
     val conversation = remember(conversationId) { graph.conversation(conversationId) }
     val isPrimary = conversationId == AgentDirectory.PRIMARY_ID
-    val settings by (conversation?.effectiveSettings ?: graph.settings.settings)
-        .collectAsStateWithLifecycle()
+    val settings by remember(conversationId, conversation) {
+        conversation?.effectiveSettings ?: graph.conversation(AgentDirectory.PRIMARY_ID)!!.effectiveSettings
+    }.collectAsStateWithLifecycle()
     val profile = settings.persona
     val posts by graph.feedStore.posts.collectAsStateWithLifecycle()
     // 主页也让人看到关系走到哪一步；只读，改关系仍在「陪伴与回忆 → 关系」里。
     val relationship = conversation?.relationship?.state?.collectAsStateWithLifecycle()?.value
-    val photos = remember(conversation) {
-        conversation?.photos?.list().orEmpty()
+    // 她的照片：她自己生成的图 + 她动态里的配图。
+    // 用户在聊天里发给她的图不属于她，不进这个相册。
+    val album = remember(posts, conversation) {
+        val generated = conversation?.imageStore?.listGenerated().orEmpty()
+            .map { it to File(it).lastModified() }
+        val fromFeed = posts.filter { it.author == FeedStore.AUTHOR_HER }
+            .sortedByDescending { it.at }
+            .flatMap { post -> post.images.map { it to post.at } }
+        (generated + fromFeed)
+            .distinctBy { it.first }
+            .filter { File(it.first).isFile }
+            .sortedByDescending { it.second }
+            .map { it.first }
     }
 
     // 动态目前是全局的一条流（主角色的）；这里只取她发的那些。
@@ -94,6 +120,7 @@ internal fun RoleHomeScreen(
         }.getOrDefault(0)
     }
     var viewingPhoto by remember { mutableStateOf<String?>(null) }
+    val refsStore = conversation?.appearanceRefs ?: graph.appearanceRefs
     var sheet by remember { mutableStateOf<HomeEditSheet?>(null) }
 
     // 小屏把头部收一档，避免三个数字和标签条被挤到屏幕外。
@@ -102,6 +129,11 @@ internal fun RoleHomeScreen(
     val haloSize = if (compact) 124.dp else 148.dp
 
     val name = profile.nickname.trim().ifBlank { stringResource(R.string.app_name) }
+    // 标准参考图只按人设文字生成；用户主动点才跑一次，之后一直复用同一组图。
+    val generateRefs: suspend ((Int, Int) -> Unit) -> Int = { progress ->
+        graph.generateAppearanceRefs(refsStore, name, profile.appearance, progress)
+    }
+    val refCost = remember(settings) { graph.appearanceRefCostLabel() }
     val secondLine = buildList {
         add(profile.gender.label)
         profile.ageAt()?.let { add("$it 岁") }
@@ -177,16 +209,17 @@ internal fun RoleHomeScreen(
                     color = palette.ink2,
                 )
             }
-            Spacer(Modifier.height(Space.lg))
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-            ) {
-                // 非主角色没有自己的动态流，隐藏动态数字，避免把主角色的动态当成她的。
-                if (isPrimary) HomeStat(herPosts.size.toString(), stringResource(R.string.home_stat_posts))
-                HomeStat(photos.size.toString(), stringResource(R.string.home_stat_photos))
-                HomeStat(memoryCount.toString(), stringResource(R.string.home_stat_memories))
-            }
+            Spacer(Modifier.height(Space.md))
+            // 数量只保留一行摘要：下面的标签条才是入口，不再用一排大数字重复一遍。
+            Text(
+                buildList {
+                    if (isPrimary) add("${herPosts.size} 条动态")
+                    add("${album.size} 张照片")
+                    add("记得 $memoryCount 件事")
+                }.joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.ink2,
+            )
         }
 
         HomeTabBar(
@@ -199,10 +232,18 @@ internal fun RoleHomeScreen(
             HomeTab.POSTS -> if (isPrimary) {
                 HomePosts(herPosts, name, Modifier.weight(1f))
             } else {
-                HomeProfileBlocks(profile, onEdit = { sheet = it }, modifier = Modifier.weight(1f))
+                HomeProfileBlocks(
+                    profile, refsStore,
+                    costLabel = refCost, onGenerateRefs = generateRefs,
+                    onEdit = { sheet = it }, onOpenRef = { viewingPhoto = it }, modifier = Modifier.weight(1f),
+                )
             }
-            HomeTab.PHOTOS -> HomePhotos(photos, onOpen = { viewingPhoto = it }, modifier = Modifier.weight(1f))
-            HomeTab.PROFILE -> HomeProfileBlocks(profile, onEdit = { sheet = it }, modifier = Modifier.weight(1f))
+            HomeTab.PHOTOS -> HomePhotos(album, onOpen = { viewingPhoto = it }, modifier = Modifier.weight(1f))
+            HomeTab.PROFILE -> HomeProfileBlocks(
+                profile, refsStore,
+                costLabel = refCost, onGenerateRefs = generateRefs,
+                onEdit = { sheet = it }, onOpenRef = { viewingPhoto = it }, modifier = Modifier.weight(1f),
+            )
         }
     }
 
@@ -228,21 +269,234 @@ internal fun RoleHomeScreen(
 
 private enum class HomeTab { POSTS, PHOTOS, PROFILE }
 
-/** 顶部的三个数字。 */
+private const val MAX_REF_EDGE = 1280
+
+/**
+ * 把相册里的一张图收进参考图：按长边 1280 缩放后压成 JPEG，再交给 store 复制入库。
+ * 任何一步失败都返回 false，不影响同批其余几张。
+ */
+private fun importReferenceImage(
+    context: android.content.Context,
+    uri: android.net.Uri,
+    store: AppearanceRefsStore,
+): Boolean = runCatching {
+    val tmp = File(context.cacheDir, "appearance-${System.currentTimeMillis()}-${uri.hashCode()}.jpg")
+    try {
+        val source = ImageDecoder.createSource(context.contentResolver, uri)
+        val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            val long = maxOf(info.size.width, info.size.height).coerceAtLeast(1)
+            if (long > MAX_REF_EDGE) {
+                val scale = MAX_REF_EDGE.toFloat() / long
+                decoder.setTargetSize(
+                    (info.size.width * scale).toInt().coerceAtLeast(1),
+                    (info.size.height * scale).toInt().coerceAtLeast(1),
+                )
+            }
+        }
+        tmp.outputStream().use { out -> bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out) }
+        store.add(tmp)
+    } finally {
+        tmp.delete()
+    }
+}.getOrDefault(false)
+
+/**
+ * 外貌参考图：锁住她长相的照片，属于角色资料。
+ *
+ * 没有参考图时可以由模型生成一套标准参考图（正脸/半身/全身/侧脸），生成前告知张数与花费；
+ * 生成一次就固定下来，只有用户主动点才会重来，避免每次生图都重算导致自引用漂移。
+ * 用户也可以自己上传覆盖或删除。只锁五官与脸型，发型、衣服、场景照常换。
+ */
 @Composable
-private fun HomeStat(value: String, label: String) {
+private fun AppearanceRefsBlock(
+    store: AppearanceRefsStore,
+    costLabel: String?,
+    onGenerate: suspend ((done: Int, total: Int) -> Unit) -> Int,
+    onOpen: (String) -> Unit,
+) {
     val palette = LocalLilyPalette.current
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val refs by store.refs.collectAsStateWithLifecycle()
+    var busy by remember { mutableStateOf(false) }
+    var confirming by remember { mutableStateOf(false) }
+    var generating by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var message by remember { mutableStateOf<String?>(null) }
+
+    val refCount = dev.lily.app.image.AppearanceRefPrompts.shots.size
+
+    fun launchGenerate() {
+        if (generating) return
+        val hadRefs = refs.isNotEmpty()
+        generating = true
+        message = null
+        scope.launch {
+            val saved = try {
+                onGenerate { done, total -> progress = done to total }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                0
+            } finally {
+                progress = null
+                generating = false
+            }
+            message = when {
+                saved > 0 && !hadRefs -> "已生成 $saved 张，之后的生图用它们锁脸。"
+                saved > 0 -> "已重新生成 $saved 张。"
+                else -> "这次没生成成功，先保留原来的参考图。"
+            }
+        }
+    }
+
+    val picker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(AppearanceRefsStore.MAX),
+    ) { uris ->
+        if (uris.isEmpty() || busy) return@rememberLauncherForActivityResult
+        busy = true
+        message = null
+        scope.launch {
+            // 一次可多选，但仍受总数上限：放不下的后面几张直接跳过，并告诉用户。
+            val added = withContext(Dispatchers.IO) {
+                var count = 0
+                for (uri in uris) {
+                    if (store.remaining <= 0) break
+                    if (importReferenceImage(context, uri, store)) count++
+                }
+                count
+            }
+            busy = false
+            message = when {
+                added == 0 -> "这些图没能读进来，换几张试试。"
+                added < uris.size -> "只收下了前 $added 张：最多 ${AppearanceRefsStore.MAX} 张。"
+                else -> "已添加 $added 张。"
+            }
+        }
+    }
+
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.md)) {
+        Text("外貌参考图", style = MaterialTheme.typography.titleSmall, color = palette.ink)
         Text(
-            value,
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = palette.ink,
-        )
-        Text(
-            label,
+            if (refs.isEmpty()) {
+                "还没有参考图，生图时用头像锁脸。"
+            } else {
+                "现在用这 ${refs.size} 张锁脸：五官和脸型来自它们，发型、衣服、场景照常换。"
+            },
             style = MaterialTheme.typography.bodySmall,
             color = palette.ink2,
+        )
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+            items(refs, key = { it.path }) { ref ->
+                Box(Modifier.size(84.dp)) {
+                    HomeThumb(
+                        ref.path,
+                        Modifier.fillMaxSize().clip(RoundedCornerShape(Radius.md)),
+                        onClick = { onOpen(ref.path) },
+                    )
+                    // 删除按钮压在右上角，热区仍按统一触控尺寸给。
+                    Box(
+                        Modifier.align(Alignment.TopEnd).size(SizeTokens.touchTarget),
+                        contentAlignment = Alignment.TopEnd,
+                    ) {
+                        Box(
+                            Modifier.size(26.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.45f))
+                                .clickable { store.remove(ref.path) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("×", style = MaterialTheme.typography.bodyMedium, color = Color.White)
+                        }
+                    }
+                }
+            }
+            // 入口一直保留：到上限时不隐藏，点一下明确告诉用户怎么换。
+            item {
+                val full = refs.size >= AppearanceRefsStore.MAX
+                Box(
+                    Modifier.size(84.dp)
+                        .clip(RoundedCornerShape(Radius.md))
+                        .border(SizeTokens.hairline, palette.line2, RoundedCornerShape(Radius.md))
+                        .clickable(enabled = !busy) {
+                            if (full) {
+                                message = "最多 ${AppearanceRefsStore.MAX} 张，想换请先删一张。"
+                            } else {
+                                picker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                                )
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        if (busy) "…" else "+",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = if (full) palette.ink3 else palette.ink2,
+                    )
+                }
+            }
+        }
+        Text(
+            "这是角色的照片，不是你自己的；最多 ${AppearanceRefsStore.MAX} 张，只存在这台手机上。",
+            style = MaterialTheme.typography.bodySmall,
+            color = palette.ink3,
+        )
+        // 没有参考图时给一个主动入口；有参考图时也能主动重来，但不会在生图时自动重算。
+        TextButton(
+            onClick = { confirming = true },
+            enabled = !generating && !busy,
+            modifier = Modifier.heightIn(min = SizeTokens.touchTarget),
+        ) {
+            Text(if (refs.isEmpty()) "生成标准参考图" else "重新生成参考图")
+        }
+        if (generating) {
+            progress?.let { (done, total) ->
+                Text(
+                    "正在生成 $done/$total…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.ink2,
+                )
+            }
+        } else {
+            Text(
+                if (refs.isEmpty()) {
+                    "一次生成 $$refCount 张（正脸特写、半身、全身、侧脸）" +
+                        (costLabel?.let { "，预计花费 $it" } ?: "，费用以账单为准") + "。"
+                } else {
+                    "不满意可以重新生成一套" +
+                        (costLabel?.let { "，预计花费 $it" } ?: "") + "；生成完会替换现在这组。"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.ink2,
+            )
+        }
+        message?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = palette.ink2)
+        }
+    }
+
+    if (confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text("生成标准参考图") },
+            text = {
+                Text(
+                    "会生成 $$refCount 张：正脸特写、半身、全身、侧脸。" +
+                        (costLabel?.let { "预计花费 $it。" } ?: "") +
+                        (if (refs.isEmpty()) "" else "生成完会替换现在这组参考图。") +
+                        "生成一次就固定下来，之后的生图都用它们锁脸。",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirming = false
+                    launchGenerate()
+                }) { Text("生成") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirming = false }) { Text("取消") }
+            },
         )
     }
 }
@@ -287,11 +541,15 @@ private fun HomeTabBar(current: HomeTab, showPosts: Boolean, onPick: (HomeTab) -
     }
 }
 
-/** 资料标签：简介 / 关于她 / 生活三块，每块一枚铅笔。 */
+/** 资料标签：简介 / 外貌参考图 / 关于 / 生活，前两块各有自己的编辑入口。 */
 @Composable
 private fun HomeProfileBlocks(
     profile: PersonaSettings,
+    refsStore: AppearanceRefsStore,
+    costLabel: String?,
+    onGenerateRefs: suspend ((Int, Int) -> Unit) -> Int,
     onEdit: (HomeEditSheet) -> Unit,
+    onOpenRef: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalLilyPalette.current
@@ -315,7 +573,11 @@ private fun HomeProfileBlocks(
             }
         }
 
-        HomeSection(title = "关于她", onEdit = { onEdit(HomeEditSheet.ABOUT) }) {
+        AppearanceRefsBlock(refsStore, costLabel, onGenerateRefs, onOpen = onOpenRef)
+
+        // 不写第三人称：有名字就用名字，没有就省略主语。
+        val aboutTitle = profile.nickname.trim().let { if (it.isEmpty()) "关于" else "关于$it" }
+        HomeSection(title = aboutTitle, onEdit = { onEdit(HomeEditSheet.ABOUT) }) {
             val rows = listOf(
                 "外貌" to profile.appearance,
                 "性格" to profile.personality,
@@ -442,8 +704,13 @@ private fun HomePosts(posts: List<FeedStore.Post>, herName: String, modifier: Mo
                     style = MaterialTheme.typography.bodyLarge,
                     color = LocalLilyPalette.current.ink,
                 )
+                // 配图统一进「照片」相册，这里不再摊开一遍，避免同一张图出现两次。
                 if (post.images.isNotEmpty()) {
-                    HomePostImages(post.images)
+                    Text(
+                        "配 ${post.images.size} 张照片",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = LocalLilyPalette.current.ink2,
+                    )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.lg)) {
                     Text(
@@ -459,20 +726,6 @@ private fun HomePosts(posts: List<FeedStore.Post>, herName: String, modifier: Mo
                         )
                     }
                 }
-            }
-        }
-    }
-}
-
-/** 动态里的图片：一张大图或多张横排。 */
-@Composable
-private fun HomePostImages(images: List<String>) {
-    if (images.size == 1) {
-        HomeThumb(images.first(), Modifier.fillMaxWidth().aspectRatio(4f / 3f))
-    } else {
-        Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-            images.take(3).forEach { path ->
-                HomeThumb(path, Modifier.weight(1f).aspectRatio(1f))
             }
         }
     }

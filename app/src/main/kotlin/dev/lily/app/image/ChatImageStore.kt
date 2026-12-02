@@ -39,6 +39,20 @@ class ChatImageStore(private val dir: File, private val now: () -> Long = System
         lastSharedPath = ""
     }
 
+    /**
+     * 生成过的图，最新的在前。主页相册用它——这些是她自己拍/自己生成的，
+     * 不包含用户在聊天里发给她的照片。
+     */
+    @Synchronized
+    fun listGenerated(): List<String> {
+        if (!dir.isDirectory) return emptyList()
+        return dir.listFiles()
+            ?.filter { it.isFile && it.name.startsWith("img-") && it.length() > 0 }
+            ?.sortedByDescending { it.lastModified() }
+            ?.map { it.absolutePath }
+            .orEmpty()
+    }
+
     /** 生成结果落盘；失败返回 null，调用方静默降级。 */
     @Synchronized
     fun save(bytes: ByteArray): File? {

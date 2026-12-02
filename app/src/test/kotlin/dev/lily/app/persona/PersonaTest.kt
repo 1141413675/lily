@@ -69,7 +69,7 @@ class PersonaTest {
         val changed = PersonaSettings(nickname = "阿岚", gender = Gender.MALE, tone = Tone.PLAYFUL, length = Length.LONG, voice = "v-1")
         val reset = PersonaSettings.reset(changed)
         assertEquals(PersonaSettings.DEFAULT_NICKNAME, reset.nickname)
-        assertEquals(Gender.FEMALE, reset.gender)
+        assertEquals(Gender.UNSPECIFIED, reset.gender)
         assertEquals(Tone.GENTLE, reset.tone)
         assertEquals(Length.SHORT, reset.length)
         assertEquals("v-1", reset.voice)

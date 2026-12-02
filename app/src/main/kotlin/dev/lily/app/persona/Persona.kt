@@ -7,7 +7,7 @@ import java.time.LocalDate
 import java.time.Period
 
 /**
- * 角色的昵称、性别（决定代词）、生日或年龄、音色，以及一段自由书写的人设文字。
+ * 角色的昵称、性别（只影响默认音色）、生日或年龄、音色，以及一段自由书写的人设文字。
  * 只影响之后生成的文本，不改写历史记录。
  */
 @Serializable
@@ -15,7 +15,8 @@ data class PersonaSettings(
     val nickname: String = DEFAULT_NICKNAME,
     val selfRef: SelfRef = SelfRef.ME,
     val customSelf: String = "",
-    val gender: Gender = Gender.FEMALE,
+    /** 没选过就是「不指定」，不按任何一种性别处理。 */
+    val gender: Gender = Gender.UNSPECIFIED,
     val tone: Tone = Tone.GENTLE,
     val length: Length = Length.SHORT,
     /** 表达尺度：只改措辞与距离感，不改内容实质。 */
@@ -48,9 +49,6 @@ data class PersonaSettings(
     fun nameOr(fallback: String): String = nickname.trim().ifBlank { fallback }
 
     val name: String get() = nameOr(DEFAULT_NICKNAME)
-
-    /** 称呼只用名字；不再按性别给第三人称代词。 */
-    val pronoun: String get() = gender.label
 
     /** 自称：我、昵称或自定义；昵称为空时同样回退调用方给的名字。 */
     fun selfNameOr(fallback: String): String = when (selfRef) {

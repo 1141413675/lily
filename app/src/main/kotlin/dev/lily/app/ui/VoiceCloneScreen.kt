@@ -43,7 +43,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.lily.app.settings.AppSettings
+import dev.lily.app.settings.RoleSettings
 import dev.lily.app.AppGraph
 import dev.lily.app.persona.Voices
 import dev.lily.app.voice.ClonedVoiceStore
@@ -68,8 +68,8 @@ import java.io.File
 @Composable
 internal fun VoiceCloneScreen(
     graph: AppGraph,
-    settings: AppSettings,
-    onSaveSettings: (AppSettings) -> Boolean,
+    settings: RoleSettings,
+    onSaveSettings: (RoleSettings) -> Boolean,
     isVoiceUsedElsewhere: (String) -> Boolean,
     onBack: () -> Unit,
 ) {
@@ -743,7 +743,7 @@ private const val SAMPLE_TEXT = "今天有点累，但我还是想听你说完�
  * App 里代劳不了，所以这里让用户自己填。
  */
 @Composable
-private fun VoiceDesignCard(graph: AppGraph, settings: AppSettings) {
+private fun VoiceDesignCard(graph: AppGraph, settings: RoleSettings) {
     val palette = LocalLilyPalette.current
     val scope = rememberCoroutineScope()
     val context = LocalContext.current

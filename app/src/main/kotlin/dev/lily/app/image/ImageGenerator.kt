@@ -8,38 +8,58 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.security.MessageDigest
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 
 /**
  * 方舟图片生成：沿用聊天模型的地址与 Key，模型由设置里的 `image.model` 决定。
  * 任何错误（无 Key、超时、限流、返回格式不符）都返回 null，由 [ChatImages] 静默降级。
+ *
+ * 参考图可以给多张：官方支持 2–10 张，多图能同时锁住正脸、体型和日常穿搭，
+ * 比只用一张头像 + 大段文字描述可靠得多。
  */
 class ImageGenerator(private val http: OkHttpClient = LlmClients.sharedHttp) {
+
+    /** 接口返回的 usage：按它记账，生图成本才统计得上。 */
+    data class Usage(
+        val generatedImages: Int,
+        val inputImages: Int,
+        val outputTokens: Int,
+        val totalTokens: Int,
+    )
+
+    /** 生成结果：图片字节 + 这一单的用量。 */
+    data class Output(val bytes: ByteArray, val usage: Usage)
 
     suspend fun generate(
         baseUrl: String,
         apiKey: String,
         model: String,
         prompt: String,
-        reference: File?,
-        /** "2K" 为方档；也可传具体像素，如 1536x1920（4:5）。 */
+        references: List<File> = emptyList(),
+        /** 分辨率档位（1K / 1.5K / 2K）或具体像素，如 1536x1920（4:5）。 */
         size: String = "2K",
-    ): ByteArray? = withContext(Dispatchers.IO) {
+        /** 哈希后的终端用户标识；只有支持的 Seedream 5.x 才会带上。 */
+        safetyIdentifier: String = "",
+    ): Output? = withContext(Dispatchers.IO) {
         if (baseUrl.isBlank() || apiKey.isBlank() || prompt.isBlank()) return@withContext null
         val client = http.newBuilder()
             .callTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .build()
         val url = baseUrl.trimEnd('/') + "/images/generations"
+        val usable = ImageReferences.usable(references)
         try {
             // 优先直接要 base64；个别部署不支持 b64 时用 URL 再试一次。
             for (format in listOf("b64_json", "url")) {
                 try {
-                    return@withContext post(client, url, apiKey, model, prompt, reference, format, size)
-                        ?.takeIf { it.isNotEmpty() }
+                    return@withContext post(
+                        client, url, apiKey, model, prompt, usable, format, size, safetyIdentifier,
+                    )?.takeIf { it.bytes.isNotEmpty() }
                 } catch (e: HttpResponseException) {
                     if (e.code != 400) break
                 }
@@ -56,14 +76,14 @@ class ImageGenerator(private val http: OkHttpClient = LlmClients.sharedHttp) {
         apiKey: String,
         model: String,
         prompt: String,
-        reference: File?,
+        references: List<File>,
         format: String,
         size: String,
-    ): ByteArray? {
+        safetyIdentifier: String,
+    ): Output? {
         val body = JSONObject().apply {
             put("model", model)
-            put("prompt", prompt.take(MAX_PROMPT))
-            // 方档 2K 由聊天发图沿用；动态按画面需要传具体像素（4:5 / 4:3）。
+            put("prompt", prompt.take(PhotoPrompt.MAX_LENGTH))
             put("size", size)
             put("response_format", format)
             put("watermark", false)
@@ -71,14 +91,19 @@ class ImageGenerator(private val http: OkHttpClient = LlmClients.sharedHttp) {
             if (model.startsWith("doubao-seedream") && !model.contains("seedream-5")) {
                 put("sequential_image_generation", "disabled")
             }
-            reference?.takeIf { it.isFile }?.let { file ->
+            // 单张传字符串、多张传数组，两种都是官方字段 `image`。
+            val encoded = references.map { file ->
                 val bytes = file.readBytes()
-                val mime = if (bytes.size >= 8 && bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte()) {
-                    "image/png"
-                } else {
-                    "image/jpeg"
-                }
-                put("image", "data:$mime;base64," + Base64.getEncoder().encodeToString(bytes))
+                "data:${mimeOf(bytes)};base64," + Base64.getEncoder().encodeToString(bytes)
+            }
+            when (encoded.size) {
+                0 -> Unit
+                1 -> put("image", encoded[0])
+                else -> put("image", JSONArray().apply { encoded.forEach { put(it) } })
+            }
+            // 只有列了该字段的模型才带，别的厂商 / 旧模型会因未知参数被拒。
+            if (safetyIdentifier.isNotBlank() && model.contains("seedream-5")) {
+                put("safety_identifier", safetyIdentifier.take(64))
             }
         }
         val request = Request.Builder()
@@ -95,27 +120,104 @@ class ImageGenerator(private val http: OkHttpClient = LlmClients.sharedHttp) {
             }
             val root = JSONObject(response.body?.string().orEmpty())
             val first = root.optJSONArray("data")?.optJSONObject(0) ?: return null
-            val encoded = first.optString("b64_json")
-            if (encoded.isNotBlank()) {
-                return runCatching { Base64.getDecoder().decode(encoded) }.getOrNull()
-            }
-            val link = first.optString("url")
-            if (link.isBlank()) return null
-            val download = Request.Builder().url(link).get().build()
-            client.newCall(download).execute().use { image ->
-                if (!image.isSuccessful) return null
-                return image.body?.bytes()
-            }
+            val bytes = first.optString("b64_json").takeIf { it.isNotBlank() }?.let {
+                runCatching { Base64.getDecoder().decode(it) }.getOrNull()
+            } ?: download(client, first.optString("url")) ?: return null
+            return Output(bytes, usageOf(root, references.size))
         }
+    }
+
+    private fun download(client: OkHttpClient, link: String): ByteArray? {
+        if (link.isBlank()) return null
+        val request = Request.Builder().url(link).get().build()
+        return client.newCall(request).execute().use { image ->
+            if (!image.isSuccessful) return null
+            image.body?.bytes()
+        }
+    }
+
+    /**
+     * 解析 `usage`。接口没给（别的厂商的 OpenAI 兼容实现）时按实际发出一张图来记，
+     * 宁可记一个保守数，也不要让生图花费从账上消失。
+     */
+    private fun usageOf(root: JSONObject, inputImages: Int): Usage {
+        val usage = root.optJSONObject("usage")
+        return Usage(
+            generatedImages = usage?.optInt("generated_images")?.takeIf { it > 0 } ?: 1,
+            inputImages = usage?.optInt("input_images") ?: inputImages,
+            outputTokens = usage?.optInt("output_tokens") ?: 0,
+            totalTokens = usage?.optInt("total_tokens") ?: 0,
+        )
+    }
+
+    private fun mimeOf(bytes: ByteArray): String {
+        val png = bytes.size >= 2 && bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte()
+        return if (png) "image/png" else "image/jpeg"
     }
 
     private class HttpResponseException(val code: Int) : Exception("HTTP $code")
 
     companion object {
         private const val TIMEOUT_SECONDS = 120L
-        private const val MAX_PROMPT = 1000
         private val JSON = "application/json; charset=utf-8".toMediaType()
     }
+}
+
+/**
+ * 参考图的取舍：外貌参考图优先，没有才用头像；两者都失效就跳过。
+ * 官方限制单张 ≤30MB；取不到或路径失效的直接跳过，剩一张也能工作。
+ */
+internal object ImageReferences {
+    /** 一次最多带几张。官方支持到 10，这里够锁脸与体型就行，别把请求撑大。 */
+    const val MAX = 4
+
+    private const val MAX_BYTES = 30L * 1024 * 1024
+
+    fun collect(portrait: File?, extras: Collection<File>): List<File> =
+        usable(listOfNotNull(portrait) + extras)
+
+    /** 去重、按顺序保留有效的图，最多 [MAX] 张。 */
+    fun usable(files: Collection<File>): List<File> {
+        val seen = HashSet<String>()
+        return files.mapNotNull { file ->
+            if (!file.isFile || file.length() <= 0 || file.length() > MAX_BYTES) return@mapNotNull null
+            val key = runCatching { file.canonicalPath }.getOrElse { file.absolutePath }
+            if (!seen.add(key)) null else file
+        }.take(MAX)
+    }
+}
+
+/**
+ * `safety_identifier`：本机随机生成一次的安装 ID，只把 SHA-256 摘要的前 32 位发出去。
+ *
+ * 不读设备标识、不含账号信息；方舟拿它按终端用户做政策检测，同一台设备上始终是同一个值。
+ */
+class ImageIdentityStore(private val file: File) {
+
+    private var cached: String? = null
+
+    @Synchronized
+    fun value(): String {
+        cached?.let { return it }
+        val seed = readSeed() ?: newSeed().also { fresh ->
+            runCatching {
+                file.parentFile?.mkdirs()
+                file.writeText(fresh)
+            }
+        }
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(seed.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+            .take(32)
+        cached = digest
+        return digest
+    }
+
+    private fun readSeed(): String? = runCatching {
+        file.takeIf { it.isFile }?.readText()?.trim()
+    }.getOrNull()?.takeIf { it.isNotBlank() }
+
+    private fun newSeed(): String = java.util.UUID.randomUUID().toString()
 }
 
 /**
@@ -129,6 +231,7 @@ object ImagePrompt {
         name: String,
         life: LifeSettings,
         at: java.time.LocalDateTime = java.time.LocalDateTime.now(),
+        referenceCount: Int = 0,
     ): String {
         val hint = context.lineSequence()
             .map { it.trim() }
@@ -140,7 +243,7 @@ object ImagePrompt {
             .filter { it.isNotBlank() }
             .joinToString("，")
         val scene = if (details.isBlank()) "角色的日常生活里" else details
-        val anchor = "画面必须对应对话里提到的动作、饮品、物件与地点，不要把随机生活场景套进来。"
+        val anchor = "画面要对应对话里的动作、饮品、物件与地点。"
         return PhotoPrompt.build(
             shot = if (selfie) PhotoShot.SELFIE else PhotoShot.OBJECT,
             name = name,
@@ -150,6 +253,7 @@ object ImagePrompt {
             context = hint,
             extra = anchor,
             frame = if (selfie) "竖构图，" else "",
+            referenceCount = referenceCount,
         )
     }
 
@@ -164,11 +268,11 @@ object ImagePrompt {
     }
 
     internal fun lightOf(hour: Int): String = when (hour) {
-        in 6..8 -> "柔和的晨光从侧面进来"
-        in 9..15 -> "明亮的自然日光"
-        in 16..18 -> "偏暖的低角度夕光"
-        in 19..22 -> "室内暖灯与窗外夜色"
-        else -> "只开着一盏小灯的室内"
+        in 6..8 -> "晨光斜照"
+        in 9..15 -> "明亮日光"
+        in 16..18 -> "偏暖夕光"
+        in 19..22 -> "室内暖灯，窗外夜色"
+        else -> "只开一盏小灯"
     }
 }
 
@@ -199,6 +303,7 @@ object FeedImagePrompt {
         name: String,
         life: LifeSettings,
         at: java.time.LocalDateTime = java.time.LocalDateTime.now(),
+        referenceCount: Int = 0,
     ): String {
         val detail = description.lineSequence().map { it.trim() }.filter { it.isNotBlank() }
             .joinToString(" ").take(80)
@@ -224,7 +329,7 @@ object FeedImagePrompt {
             life = lifeText,
             context = detail,
             frame = if (kind == FeedPhotoKind.SCENE) "横构图 4:3，" else "竖构图 4:5，",
+            referenceCount = referenceCount,
         )
     }
 }
-

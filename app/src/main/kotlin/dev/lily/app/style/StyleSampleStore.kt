@@ -3,6 +3,8 @@ package dev.lily.app.style
 import dev.lily.agent.StyleSample
 import dev.lily.agent.StyleSamplePicker
 import dev.lily.agent.StyleSamplePicker.isUsable
+import dev.lily.app.storage.AtomicFile
+import dev.lily.app.storage.Persistence
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -12,16 +14,17 @@ import kotlinx.serialization.json.Json
 import java.io.File
 
 /**
- * 少样本示例库：她过去说过的话。
+ * 少样本示例库：角色过去说过的话。
  *
- * 存在本机，一个 JSON 文件。每条是「用户说了什么 / 她怎么回的」。
+ * 存在本机，一个 JSON 文件。每条是「用户说了什么 / 角色怎么回的」。
  *
- * 采样的来源是**她自己刚说出口的回复**——不是从别处抄来的模板，
- * 所以示范出来的语气就是她自己的语气。
+ * 采样的来源是**角色自己刚说出口的回复**——不是从别处抄来的模板，
+ * 所以示范出来的语气就是角色自己的语气。
  */
 class StyleSampleStore(private val file: File) {
 
     private val json = Json { ignoreUnknownKeys = true }
+    private val issueKey = "style-samples:${file.absolutePath}"
 
     /** 候选池：所有收集到的、还没被选中的回复。 */
     private val _candidates = MutableStateFlow<List<StyleSample>>(emptyList())
@@ -56,8 +59,7 @@ class StyleSampleStore(private val file: File) {
         val list = _candidates.value
         if (list.any { it.reply == sample.reply }) return false
         _candidates.value = (list + sample).takeLast(MAX_CANDIDATES)
-        save()
-        return true
+        return save()
     }
 
     /** 钉住 / 取消钉住。 */
@@ -93,15 +95,20 @@ class StyleSampleStore(private val file: File) {
         }
     }
 
-    private fun save() {
-        runCatching {
-            file.parentFile?.mkdirs()
+    private fun save(): Boolean {
+        val payload = runCatching {
             val data = Stored(
                 candidates = _candidates.value.map { StoredSample(it.user, it.reply) },
                 pinned = _pinned.value.map { StoredSample(it.user, it.reply) },
             )
-            file.writeText(json.encodeToString(data))
+            json.encodeToString(data)
+        }.getOrNull()
+        if (payload == null || !AtomicFile.write(file, payload)) {
+            Persistence.failed(issueKey, "风格示例保存", retry = { save() })
+            return false
         }
+        Persistence.resolved(issueKey)
+        return true
     }
 
     @Serializable

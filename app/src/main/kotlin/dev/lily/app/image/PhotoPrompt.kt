@@ -18,35 +18,34 @@ internal enum class PhotoShot {
 /**
  * 所有生图入口共用的一套提示词模板。
  *
- * 公共规则只写一份：锁脸、禁镜面自拍、禁手机入画、真实摄影风格。
- * 各拍摄方式只挂一小段差异（镜头几何、第三人称、正常视角、凑近拍物件）。
+ * 官方建议中文提示词不超过 300 字：堆到五百多字时模型只抓重点、丢细节，
+ * 锁脸写在里面也会被其他规则稀释。所以模板只保留核心约束（锁脸、禁镜面、禁手机入画、
+ * 真实摄影），其余额度按「这一张拍什么 → 生活设定 → 额外锚点」的顺序分配，放不下就截断。
  * 聊天发图与动态配图都从这里取，改一次两个入口同时生效。
  */
 internal object PhotoPrompt {
-    private const val MAX_LENGTH = 1000
+    const val MAX_LENGTH = 300
 
-    private const val FACE_LOCK =
-        "脸必须和参考图完全一致：同一张脸、同样的五官、脸型、发型、肤色与年龄，" +
-            "不许换脸、不许美化成另一个人；只换衣服、场景和动作。"
+    /** 放不下的尾巴至少留这么多字才值得写，否则整段跳过。 */
+    private const val MIN_SEGMENT = 8
 
-    private const val NO_MIRROR =
-        "不要对镜自拍：画面里不要出现镜子、镜面、玻璃或橱窗里的反射影像，" +
-            "不要伸着胳膊举手机对着镜子拍。"
+    private const val RULES =
+        "脸必须和参考图是同一个人：五官、脸型、年龄、气质一致，不换脸不美颜；" +
+            "发型、衣服、姿态、场景都随这一张变；" +
+            "不要对镜自拍，不要镜子玻璃反光，手机不入画；" +
+            "真实手机照，自然光，轻微噪点，非插画非CG，无滤镜无文字水印。"
 
-    private const val NO_PHONE = "手机本体在画框外，不要把手机拍进画面。"
-
-    private const val REAL_PHOTO =
-        "真实手机照片，纪实摄影，自然光，轻微手持感与手机噪点，" +
-            "非插画、非二次元、非3D渲染、非CG、非AI绘画风；不过度美颜，不加滤镜；" +
-            "画面里不要出现文字、水印、logo。"
+    /** 多参考图时说明每张图的关系，避免模型把不同的人拼在一起。 */
+    private const val MULTI_REF = "几张参考图是同一个人，只用它们的五官与脸型。"
 
     /**
-     * @param name 角色名；空串时用「她」。
+     * @param name 角色名；空串时用「角色」。
      * @param moment / [light] 由调用方按本机时间算好。
      * @param life 生活设定摘要，可空。
      * @param context 这一张具体拍什么（动态的画面描述 / 聊天里的动作与物件）。
      * @param extra 调用方额外的锚点句（聊天用来锁对话细节），可空。
      * @param frame 画幅前缀，如「竖构图 4:5，」「横构图 4:3，」；聊天不指定时传空。
+     * @param referenceCount 随请求一起传的参考图张数；大于 1 时补一句多图关系说明。
      */
     fun build(
         shot: PhotoShot,
@@ -57,48 +56,47 @@ internal object PhotoPrompt {
         context: String,
         extra: String = "",
         frame: String = "",
+        referenceCount: Int = 0,
     ): String {
         val who = name.ifBlank { "角色" }
-        val body = buildString {
-            append(lead(shot, who, frame))
-            if (context.isNotBlank()) append("画面内容：$context。")
-            if (shot == PhotoShot.SELFIE || shot == PhotoShot.CANDID) {
-                append(FACE_LOCK)
-                append(NO_MIRROR)
-                append(NO_PHONE)
-            }
-            if (moment.isNotBlank() || light.isNotBlank()) {
-                append("此刻是$moment")
-                if (light.isNotBlank()) append("，$light")
-                append("。")
-            }
-            if (life.isNotBlank()) append("你的生活：$life。")
-            if (extra.isNotBlank()) append(extra)
-            append(REAL_PHOTO)
+        val body = StringBuilder()
+        body.append(lead(shot, who, frame))
+        if (shot == PhotoShot.SELFIE || shot == PhotoShot.CANDID) {
+            body.append(RULES)
+            if (referenceCount > 1) body.append(MULTI_REF)
         }
-        return body.take(MAX_LENGTH)
+        if (moment.isNotBlank() || light.isNotBlank()) {
+            body.append("此刻").append(moment)
+            if (light.isNotBlank()) body.append("，").append(light)
+            body.append("。")
+        }
+        // 剩余额度先给这一张的具体内容，再给生活设定，最后才是额外锚点。
+        appendSegment(body, "画面：", context)
+        appendSegment(body, "生活：", life)
+        appendSegment(body, "", extra)
+        return body.toString().take(MAX_LENGTH)
+    }
+
+    /** 在总字数上限内补一段；超了就截断，不够 [MIN_SEGMENT] 就不写。 */
+    private fun appendSegment(body: StringBuilder, label: String, text: String) {
+        val clean = text.trim().trimEnd('。', '；', '，', '、')
+        if (clean.isBlank()) return
+        val room = MAX_LENGTH - body.length - label.length - 1
+        if (room < MIN_SEGMENT) return
+        body.append(label).append(clean.take(room)).append("。")
     }
 
     /** 每种拍摄方式只在这里写一小段差异。 */
     private fun lead(shot: PhotoShot, who: String, frame: String): String = when (shot) {
         PhotoShot.SELFIE ->
-            "手机前置摄像头自拍：${who}自己举着手机前摄拍的，不是别人拍的，也不是对镜自拍。" +
-                "镜头就是${who}手里那台手机：离脸 40–60 厘米，镜头与眼睛同高或高 5–10 厘米；" +
-                "脸离镜头最近，肩膀和胸口后缩，近大远小、轻微广角。" +
-                "${frame}画面一侧下角只露出一小截伸向镜头的前臂和手腕，肩线一高一低，身体略侧。" +
-                "构图可以略歪，不端坐、不摆拍，不像写真或证件照；" +
-                "背景在你身后自然退开，桌面最多在画面最下缘露一点，不要横在镜头和你之间。" +
-                "头部完整。不要第三人称视角、不要摄影师站在对面、不要双手对称端坐。"
+            "${frame}${who}用手机前置摄像头自拍：离脸半米，脸离镜头最近，肩胸后退，" +
+                "画面下角露一截前臂，构图略歪，背景自然退开，不要第三人称视角。"
         PhotoShot.CANDID ->
-            "别人用手机替${who}拍的日常照片：第三人称视角，摄影师站在一两米外，" +
-                "${frame}半身或全身，画面里是${who}本人。" +
-                "画面要能看出是当时在场的另一个人拍的（背景里可以带一点对方的手、影子或半个身位），" +
-                "不摆拍、不看镜头也可以；头顶留一点空间，手脚不要切出画外。"
+            "${frame}别人用手机替${who}拍：第三人称，一米外，半身或全身，" +
+                "不摆拍，头顶留空，手脚不出画。"
         PhotoShot.SCENE ->
-            "${frame}正常的手机随手拍视角（平视或稍俯视），像站在现场用手机拍了一张，" +
-                "画面里没有人物正脸（最多出现手或背影的一角）。"
+            "${frame}平视手机随手拍，像站在现场拍下，画面里没有人物正脸。"
         PhotoShot.OBJECT ->
-            "第一人称近距离拍摄：像${who}拿着手机凑近拍下眼前的东西，镜头离物件很近，" +
-                "日常随手拍，${who}本人不出镜。"
+            "第一人称凑近拍眼前物件，${who}本人不出镜。"
     }
 }

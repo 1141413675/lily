@@ -63,7 +63,7 @@ fun PortraitAvatar(
     graph: AppGraph,
     size: Dp,
     modifier: Modifier = Modifier,
-    /** 默认是她的头像；「我的」页传入 [AppGraph.myAvatar]。 */
+    /** 默认是角色的头像；「我的」页传入 [AppGraph.myAvatar]。 */
     store: PortraitStore = graph.portrait,
     fallback: @Composable () -> Unit = {
         // 没有头像时统一用设计稿的渐变剪影，不出现字母或星形图标。

@@ -45,7 +45,7 @@ import java.io.File
  * 设计稿暂无这一屏，按设置页现有区块样式实现（见报告）。
  */
 @Composable
-internal fun ScenerySection(store: dev.lily.app.media.SceneryStore, pronoun: String = "角色") {
+internal fun ScenerySection(store: dev.lily.app.media.SceneryStore, name: String = "角色") {
     val palette = LocalLilyPalette.current
     val items by store.items.collectAsStateWithLifecycle()
     val city by store.city.collectAsStateWithLifecycle()
@@ -123,7 +123,7 @@ internal fun ScenerySection(store: dev.lily.app.media.SceneryStore, pronoun: Str
         LilyTextField(
             value = city,
             onValueChange = { store.setCity(it) },
-            label = { Text("${pronoun}在哪座城市（可选）") },
+            label = { Text("${name}在哪座城市（可选）") },
             singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
         )

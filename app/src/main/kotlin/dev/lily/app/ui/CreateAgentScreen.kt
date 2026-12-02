@@ -89,10 +89,10 @@ internal fun CreateAgentScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings by graph.settings.settings.collectAsStateWithLifecycle()
-    val provider = settings.tts.vendor
+    val provider = dev.lily.app.settings.RuntimeCapabilities(settings).voiceVendor
 
     var name by rememberSaveable { mutableStateOf("") }
-    var gender by rememberSaveable { mutableStateOf(Gender.FEMALE) }
+    var gender by rememberSaveable { mutableStateOf(Gender.UNSPECIFIED) }
     var voiceId by rememberSaveable { mutableStateOf("") }
     var voiceChosen by rememberSaveable { mutableStateOf(false) }
     var bio by rememberSaveable { mutableStateOf("") }
@@ -142,7 +142,7 @@ internal fun CreateAgentScreen(
 
     val trimmedName = name.trim()
     val duplicate = trimmedName.isNotEmpty() && existingNames.any { it == trimmedName }
-    val dirty = trimmedName.isNotEmpty() || gender != Gender.FEMALE || voiceId.isNotBlank() ||
+    val dirty = trimmedName.isNotEmpty() || gender != Gender.UNSPECIFIED || voiceId.isNotBlank() ||
         bio.isNotBlank() || avatarPath != null
 
     fun cleanupTemp() {
@@ -241,7 +241,7 @@ internal fun CreateAgentScreen(
                     currentName = voiceName,
                     currentSub = voiceSub,
                     previewing = previewVoice,
-                    configured = settings.tts.configured,
+                    configured = dev.lily.app.settings.RuntimeCapabilities(settings).tts(voiceId, gender).configured,
                     onSelect = {
                         voiceId = it
                         voiceChosen = true
@@ -255,7 +255,7 @@ internal fun CreateAgentScreen(
                         } else {
                             voiceHint = null
                             previewVoice = id
-                            val voice = settings.tts.request(id, gender)
+                            val voice = dev.lily.app.settings.RuntimeCapabilities(settings).tts(id, gender)
                             scope.launch {
                                 try {
                                     val audio = withContext(Dispatchers.IO) { api.speak(voice, PREVIEW_LINE_CREATE) }
@@ -322,7 +322,7 @@ internal fun CreateAgentScreen(
                     name = raw.replace('\n', ' ').replace('\r', ' ').take(PersonaSettings.MAX_NAME)
                     saveError = false
                 },
-                placeholder = { Text("她叫什么", style = MaterialTheme.typography.bodyLarge, color = palette.ink3) },
+                placeholder = { Text("叫什么名字", style = MaterialTheme.typography.bodyLarge, color = palette.ink3) },
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodyLarge,
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
@@ -361,7 +361,7 @@ internal fun CreateAgentScreen(
                 }
             }
             Text(
-                "决定用「她」「他」还是「TA」",
+                "只影响默认音色，称呼一律用名字",
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.ink2,
             )
@@ -376,21 +376,21 @@ internal fun CreateAgentScreen(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
                     Text("声音", style = MaterialTheme.typography.bodyLarge, color = palette.ink)
                     Text(
-                        if (settings.tts.configured) "$voiceName · $voiceSub" else "还没配好声音",
+                        if (dev.lily.app.settings.RuntimeCapabilities(settings).tts(voiceId, gender).configured) "$voiceName · $voiceSub" else "还没配好声音",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.ink2,
                     )
                 }
                 Box(
                     Modifier.size(SizeTokens.touchTarget).clickable {
-                        if (!settings.tts.configured) return@clickable
+                        if (!dev.lily.app.settings.RuntimeCapabilities(settings).tts(voiceId, gender).configured) return@clickable
                         if (previewVoice != null) {
                             speaker.stop()
                             previewVoice = null
                             return@clickable
                         }
                         previewVoice = effectiveVoice
-                        val voice = settings.tts.request(effectiveVoice, gender)
+                        val voice = dev.lily.app.settings.RuntimeCapabilities(settings).tts(effectiveVoice, gender)
                         scope.launch {
                             try {
                                 val audio = withContext(Dispatchers.IO) { api.speak(voice, PREVIEW_LINE_CREATE) }
@@ -423,15 +423,15 @@ internal fun CreateAgentScreen(
             }
 
             // ── 人设 ──
-            FieldLabel("她是谁")
+            FieldLabel("人设")
             LilyTextField(
                 value = bio,
                 onValueChange = { bio = it.take(PersonaSettings.MAX_BIO) },
                 placeholder = {
                     Text(
-                        "写她是谁、怎么说话。可以留空。",
+                        "写性格、说话方式、经历。可以留空。",
                         style = MaterialTheme.typography.bodyLarge,
-                        color = palette.ink3,
+                        color = palette.ink2,
                     )
                 },
                 textStyle = MaterialTheme.typography.bodyLarge,
@@ -461,16 +461,17 @@ internal fun CreateAgentScreen(
                 colors = ButtonDefaults.buttonColors(
                     containerColor = palette.accent,
                     contentColor = palette.accentInk,
-                    disabledContainerColor = palette.accent.copy(alpha = 0.3f),
+                    disabledContainerColor = palette.surface2,
                     disabledContentColor = palette.ink3,
                 ),
-                modifier = Modifier.fillMaxWidth().height(52.dp),
+                modifier = Modifier.fillMaxWidth().height(SizeTokens.rowSingle),
             ) {
                 if (creating) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
+                    SpinningArc(
+                        modifier = Modifier.size(IconSize.sm),
+                        strokeWidth = SizeTokens.hairline,
                         color = palette.accentInk,
+                        description = "正在创建角色",
                     )
                 } else {
                     Text("创建", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)

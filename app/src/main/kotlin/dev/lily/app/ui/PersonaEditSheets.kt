@@ -95,7 +95,7 @@ internal fun PersonaEditSheet(
     val title = when (target) {
         HomeEditSheet.BASIC -> "基本资料"
         HomeEditSheet.BIO -> "简介"
-        HomeEditSheet.ABOUT -> "关于她"
+        HomeEditSheet.ABOUT -> "其它资料"
         HomeEditSheet.LIFE -> "生活"
     }
     val nameValid = draft.nickname.trim().isNotEmpty() && draft.nickname.trim().length <= PersonaSettings.MAX_NAME
@@ -204,7 +204,7 @@ internal fun PersonaEditSheet(
                         modifier = Modifier.focusRequester(bioFocus),
                     ) { draft = draft.copy(bio = it) }
                     Text(
-                        "这段话会作为她的人设",
+                        "这段话会作为人设",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.ink2,
                     )

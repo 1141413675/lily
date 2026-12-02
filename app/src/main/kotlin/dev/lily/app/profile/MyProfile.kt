@@ -4,8 +4,8 @@ import java.time.LocalDate
 import java.time.Period
 
 /**
- * 用户本人的档案。与她的 [dev.lily.app.persona.PersonaSettings] 完全分开：
- * 这里只描述「用户是谁、希望怎么被对待」，不参与她的身份、口吻与安全规则。
+ * 用户本人的档案。与角色的 [dev.lily.app.persona.PersonaSettings] 完全分开：
+ * 这里只描述「用户是谁、希望怎么被对待」，不参与角色的身份、口吻与安全规则。
  */
 data class MyProfile(
     val nickname: String = "",
@@ -21,7 +21,7 @@ data class MyProfile(
     val relationship: String = "",
     val appearance: String = "",
     val personality: String = "",
-    /** 用户希望她怎么说话；只调称呼与直接度，不覆盖她自己的口吻。 */
+    /** 用户希望角色怎么说话；只调称呼与直接度，不覆盖角色自己的口吻。 */
     val tone: String = "",
     val lifestyle: String = "",
     val background: String = "",
@@ -63,10 +63,10 @@ enum class ProfileGender(val label: String) {
 }
 
 /**
- * 用户档案进入她系统提示的易变段。
+ * 用户档案进入角色系统提示的易变段。
  *
- * 优先级：稳定段里的人设（她的身份、口吻、说话方式）和安全规则优先；
- * 这里的「性格设定 / 语气设定」只帮助她理解用户、调整称呼与直接度，不覆盖她自己的口吻。
+ * 优先级：稳定段里的人设（角色的身份、口吻、说话方式）和安全规则优先；
+ * 这里的「性格设定 / 语气设定」只帮助角色理解用户、调整称呼与直接度，不覆盖角色自己的口吻。
  * 只拼非空字段；整段（含标题）不超过 [MAX_CHARS] 字，空档案返回空串，不占 token。
  */
 object MyProfilePrompt {

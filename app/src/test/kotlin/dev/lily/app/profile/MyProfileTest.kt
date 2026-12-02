@@ -1,10 +1,12 @@
 package dev.lily.app.profile
 
+import dev.lily.app.storage.Persistence
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.time.LocalDate
 import kotlin.io.path.createTempDirectory
 
@@ -111,5 +113,19 @@ class MyProfileTest {
         store.save(sample)
         val reloaded = MyProfileStore(file).state.value
         assertEquals(sample, reloaded)
+    }
+
+    @Test
+    fun failedWriteReturnsFalseAndReportsIt() {
+        Persistence.clearForTest()
+        val dir = createTempDirectory("me-blocked").toFile()
+        // 目标路径先被目录占住，写文件必然失败。
+        val target = File(dir, "me.json").apply { mkdirs() }
+        val store = MyProfileStore(target)
+
+        assertFalse(store.save(sample))
+        assertEquals("内存里仍显示用户刚填的内容", sample, store.state.value)
+        assertEquals("我的档案保存", Persistence.current?.label)
+        Persistence.clearForTest()
     }
 }

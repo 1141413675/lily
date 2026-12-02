@@ -25,10 +25,7 @@ internal fun AgentBackgroundScreen(
     conversationId: String,
     onBack: () -> Unit,
 ) {
-    val isPrimary = conversationId == AgentDirectory.PRIMARY_ID
-    val primary by graph.agentDirectory.primary.collectAsStateWithLifecycle()
-    val agents by graph.agentDirectory.agents.collectAsStateWithLifecycle()
-    val override = if (isPrimary) primary.chatBackground else agents.firstOrNull { it.id == conversationId }?.chatBackground
+    val override = graph.agentDirectory.find(conversationId)?.chatBackground
     val global = graph.settings.current.appearance.background
 
     SettingsSubpage(stringResource(R.string.settings_agent_background_title), onBack) {

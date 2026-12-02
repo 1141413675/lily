@@ -9,11 +9,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -55,7 +59,7 @@ import dev.lily.app.persona.VoiceOption
 import dev.lily.app.persona.Doubao3Voices
 import dev.lily.app.persona.Voices
 import dev.lily.app.portrait.PortraitStore
-import dev.lily.app.settings.AppSettings
+import dev.lily.app.settings.RoleSettings
 import dev.lily.app.voice.Speaker
 import dev.lily.app.voice.VoiceApi
 import kotlinx.coroutines.Dispatchers
@@ -73,10 +77,10 @@ private const val PREVIEW_LINE = "今天有点累，不过看到你就好了。"
 @Composable
 fun PersonaScreen(
     graph: AppGraph,
-    settings: AppSettings,
+    settings: RoleSettings,
     portraitStore: PortraitStore,
     sceneryStore: SceneryStore,
-    onSaveSettings: (AppSettings) -> Boolean,
+    onSaveSettings: (RoleSettings) -> Boolean,
     onBack: () -> Unit,
     isPrimary: Boolean = false,
     onOpenVoiceClone: (() -> Unit)? = null,
@@ -90,6 +94,7 @@ fun PersonaScreen(
     var resetConfirm by remember { mutableStateOf(false) }
     var clearLifeConfirm by remember { mutableStateOf(false) }
     var previewVoice by remember { mutableStateOf<String?>(null) }
+    var choosingVoice3 by remember { mutableStateOf(false) }
     var hint by remember { mutableStateOf<String?>(null) }
     var saveError by remember { mutableStateOf(false) }
     var speed by remember(settings.tts.speed) { mutableStateOf(settings.tts.speed) }
@@ -98,7 +103,7 @@ fun PersonaScreen(
     val speaker = remember { Speaker(File(context.cacheDir, "voice").apply { mkdirs() }) }
     val api = remember { VoiceApi() }
 
-    fun save(next: AppSettings): Boolean {
+    fun save(next: RoleSettings): Boolean {
         if (onSaveSettings(next)) {
             saveError = false
             return true
@@ -116,7 +121,7 @@ fun PersonaScreen(
     val today = LocalDate.now()
     SettingsSubpage("更多设置", onBack) {
         if (saveError) InlineError("保存失败，请重试。")
-        // 头像、名字、性别、生日、家乡、简介、关于她、生活已经搬到主页就地改；
+        // 头像、名字、性别、生日、家乡、简介、其它资料、生活已经搬到主页就地改；
         // 这里只留主页不展示的行为配置。
         ProfileGroup("相处方式") {
             ChoiceRow(
@@ -174,10 +179,10 @@ fun PersonaScreen(
         PersonaCard(stringResource(R.string.settings_emoji)) {
             Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                 EmojiStyle.entries.forEach { style ->
-                    FilterChip(
+                    LilyChip(
                         selected = settings.emojiStyle == style,
                         onClick = { save(settings.copy(emojiStyle = style)) },
-                        label = { Text(style.label) },
+                        label = style.label,
                     )
                 }
             }
@@ -209,7 +214,7 @@ fun PersonaScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            ScenerySection(sceneryStore, pronoun = persona.nameOr(stringResource(R.string.app_name)))
+            ScenerySection(sceneryStore, name = persona.nameOr(stringResource(R.string.app_name)))
             TextButton(
                 enabled = !settings.life.isEmpty,
                 onClick = { clearLifeConfirm = true },
@@ -218,8 +223,9 @@ fun PersonaScreen(
 
         PersonaCard(stringResource(R.string.persona_voice)) {
             val clones by graph.clones.voices.collectAsStateWithLifecycle()
-            // 实际音色只看这个角色自己的选择；不属于当前引擎就按性别取该引擎默认，不借全局值。
-            val provider = settings.tts.vendor
+            // 实际音色只看这个角色自己的选择；引擎由运行时按整包解析。
+            val runtime = settings.runtime
+            val provider = runtime.voiceVendor
             val picked = persona.voice.trim()
             val current = when (provider) {
                 // 人设里存的音色只有确实属于这家引擎时才用；
@@ -279,6 +285,10 @@ fun PersonaScreen(
                 append(" · ")
                 append(provider.displayName)
             }
+            // 2.0 的音色在 3.0 没有同名款时会被换成默认音色：必须说出来，并给一个改选入口。
+            runtime.voiceNotice(picked)?.let { notice ->
+                VoiceNoticeCard(notice) { choosingVoice3 = true }
+            }
             VoicePicker(
                 female = femaleVoices,
                 male = maleVoices,
@@ -287,7 +297,7 @@ fun PersonaScreen(
                 currentName = currentName,
                 currentSub = currentSub,
                 previewing = previewVoice,
-                configured = settings.tts.configured,
+                configured = runtime.tts(current, persona.gender).configured,
                 onSelect = { update(persona.copy(voice = it, voiceChosen = true)) },
                 onNeedTts = { hint = context.getString(R.string.persona_voice_preview_need_tts) },
                 onPreview = { id ->
@@ -298,7 +308,7 @@ fun PersonaScreen(
                         hint = null
                         previewVoice = id
                         // 试听同样走当前引擎，音色按供应商换算，切到豆包后不会再把硅基 id 发过去。
-                        val voice = settings.tts.request(id, persona.gender)
+                        val voice = runtime.tts(id, persona.gender)
                         scope.launch {
                             try {
                                 val audio = withContext(Dispatchers.IO) { api.speak(voice, PREVIEW_LINE) }
@@ -312,6 +322,17 @@ fun PersonaScreen(
                 },
                 avatar = { PortraitAvatar(graph, SizeTokens.avatarRow, store = portraitStore) },
             )
+            if (choosingVoice3) {
+                Voice3PickerDialog(
+                    voices = femaleVoices + maleVoices,
+                    current = picked,
+                    onPick = { id ->
+                        choosingVoice3 = false
+                        update(persona.copy(voice = id, voiceChosen = true))
+                    },
+                    onDismiss = { choosingVoice3 = false },
+                )
+            }
             Column(Modifier.fillMaxWidth().padding(top = Space.sm)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("语速", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
@@ -329,8 +350,8 @@ fun PersonaScreen(
                     onValueChangeFinished = {
                         if (settings.tts.speed != speed) {
                             // 语速两套引擎共用：保存时同时写进硅基与豆包 的配置。
-                            if (!save(settings.copy(tts = settings.tts.withSpeed(speed)))) {
-                                speed = settings.tts.speed
+                            if (!save(settings.copy(speechSpeed = speed))) {
+                                speed = settings.speechSpeed
                             }
                         }
                     },
@@ -372,7 +393,7 @@ fun PersonaScreen(
         ProfileTextEditDialog(
             title = "自定义称呼",
             initial = persona.customSelf,
-            hint = "她怎么称呼自己",
+            hint = "怎么称呼自己",
             maxLength = PersonaSettings.MAX_SELF,
             onDismiss = { editingCustomSelf = false },
             onConfirm = { value ->
@@ -434,7 +455,7 @@ private fun PersonaCard(title: String, content: @Composable () -> Unit) {
 @Composable
 private fun AgentProfileRow(
     field: AgentProfileField,
-    settings: AppSettings,
+    settings: RoleSettings,
     onEdit: (AgentProfileField) -> Unit,
 ) {
     ProfileRow(field.label, field.value(settings).takeIf(String::isNotBlank), onClick = { onEdit(field) })
@@ -443,10 +464,10 @@ private fun AgentProfileRow(
 @Composable
 private fun AgentProfileEditDialog(
     field: AgentProfileField,
-    settings: AppSettings,
+    settings: RoleSettings,
     today: LocalDate,
     onDismiss: () -> Unit,
-    onSave: (AppSettings) -> Unit,
+    onSave: (RoleSettings) -> Unit,
 ) {
     val current = field.value(settings)
     fun submit(value: String) {
@@ -515,7 +536,7 @@ private enum class AgentProfileField(
     MEDIA("在读 / 在追", "比如：在读《夜航西飞》", maxLength = LifeSettings.MAX_MEDIA),
     LIFE_BIO("一句自述", "比如：不太会安慰人，但会一直听", maxLength = LifeSettings.MAX_BIO);
 
-    fun value(settings: AppSettings): String {
+    fun value(settings: RoleSettings): String {
         val persona = settings.persona
         val life = settings.life
         return when (this) {
@@ -566,7 +587,7 @@ private enum class AgentProfileField(
         }
     }
 
-    fun withText(settings: AppSettings, value: String): AppSettings {
+    fun withText(settings: RoleSettings, value: String): RoleSettings {
         val persona = settings.persona
         val life = settings.life
         return when (this) {
@@ -637,4 +658,63 @@ private fun SelfRef.choiceLabel(): String = when (this) {
     SelfRef.ME -> "我"
     SelfRef.NAME -> "昵称"
     SelfRef.CUSTOM -> "自定义"
+}
+
+/** 音色被 3.0 换成默认款时的说明；按钮直接打开 3.0 音色列表。 */
+@Composable
+private fun VoiceNoticeCard(text: String, onChoose: () -> Unit) {
+    val palette = LocalLilyPalette.current
+    Surface(color = palette.accentSoft, shape = RoundedCornerShape(Radius.lg)) {
+        Column(
+            Modifier.fillMaxWidth().padding(Space.md),
+            verticalArrangement = Arrangement.spacedBy(Space.xs),
+        ) {
+            Text(
+                "音色已换成 3.0 的默认款",
+                style = MaterialTheme.typography.titleSmall,
+                color = palette.accentOnSoft,
+            )
+            Text(text, style = MaterialTheme.typography.bodySmall, color = palette.accentOnSoft)
+            TextButton(onClick = onChoose) { Text("换一个 3.0 音色") }
+        }
+    }
+}
+
+/** 只列当前引擎的 3.0 音色，点一下直接换上。 */
+@Composable
+private fun Voice3PickerDialog(
+    voices: List<VoiceOption>,
+    current: String,
+    onPick: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalLilyPalette.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("换一个 3.0 音色") },
+        text = {
+            Column(
+                Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+            ) {
+                voices.distinctBy { it.id }.forEach { voice ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { onPick(voice.id) }
+                            .padding(vertical = Space.sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            voice.label.substringBeforeLast(" "),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.ink,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (voice.id == current) {
+                            Icon(Icons.Filled.Check, contentDescription = "当前", tint = palette.accent)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
 }

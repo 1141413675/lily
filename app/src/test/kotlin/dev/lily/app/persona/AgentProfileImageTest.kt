@@ -22,35 +22,35 @@ class AgentProfileImageTest {
     @Test
     fun `没单独定过时跟随全局`() {
         val profile = AgentProfile(id = "a", persona = PersonaSettings())
-        assertTrue(profile.effectiveSettings(shared).image.enabled)
+        assertTrue(profile.effective(shared).image.enabled)
     }
 
     @Test
     fun `全局关掉时没定的角色也跟着关`() {
         val sharedOff = shared.copy(image = ImageSettings(enabled = false))
         val profile = AgentProfile(id = "a", persona = PersonaSettings())
-        assertFalse(profile.effectiveSettings(sharedOff).image.enabled)
+        assertFalse(profile.effective(sharedOff).image.enabled)
     }
 
     @Test
     fun `单独关了就是关`() {
         val profile = AgentProfile(id = "a", persona = PersonaSettings(), imagesEnabled = false)
-        assertFalse(profile.effectiveSettings(shared).image.enabled)
+        assertFalse(profile.effective(shared).image.enabled)
     }
 
     @Test
     fun `全局关掉但这个角色单独开着就是开`() {
         val sharedOff = shared.copy(image = ImageSettings(enabled = false))
         val profile = AgentProfile(id = "a", persona = PersonaSettings(), imagesEnabled = true)
-        assertTrue(profile.effectiveSettings(sharedOff).image.enabled)
+        assertTrue(profile.effective(sharedOff).image.enabled)
     }
 
     @Test
     fun `只影响自己不影响别人`() {
         val off = AgentProfile(id = "a", persona = PersonaSettings(), imagesEnabled = false)
         val on = AgentProfile(id = "b", persona = PersonaSettings(), imagesEnabled = true)
-        assertFalse(off.effectiveSettings(shared).image.enabled)
-        assertTrue(on.effectiveSettings(shared).image.enabled)
+        assertFalse(off.effective(shared).image.enabled)
+        assertTrue(on.effective(shared).image.enabled)
     }
 
     @Test
@@ -70,7 +70,7 @@ class AgentProfileImageTest {
                 backdrop = dev.lily.app.appearance.ChatBackdrop.XIAOMAN,
             ),
         )
-        val effective = profile.effectiveSettings(shared)
+        val effective = profile.effective(shared)
         assertEquals(
             dev.lily.app.appearance.ChatBackdrop.XIAOMAN,
             effective.appearance.backdrop,
@@ -79,7 +79,7 @@ class AgentProfileImageTest {
         val other = AgentProfile(id = "b", persona = PersonaSettings())
         assertEquals(
             dev.lily.app.appearance.ChatBackdrop.GLOW,
-            other.effectiveSettings(shared).appearance.backdrop,
+            other.effective(shared).appearance.backdrop,
         )
     }
 
@@ -95,7 +95,7 @@ class AgentProfileImageTest {
             persona = PersonaSettings(),
             chatBackground = dev.lily.app.appearance.ChatBackground(),
         )
-        val effective = profile.effectiveSettings(shared)
+        val effective = profile.effective(shared)
         assertEquals(
             dev.lily.app.appearance.ThemeMode.DARK,
             effective.appearance.mode,
@@ -105,7 +105,7 @@ class AgentProfileImageTest {
     @Test
     fun `发图之外的设置不受影响`() {
         val profile = AgentProfile(id = "a", persona = PersonaSettings(), imagesEnabled = false)
-        val effective = profile.effectiveSettings(shared)
+        val effective = profile.effective(shared)
         assertEquals(shared.chat.model, effective.chat.model)
         assertEquals(shared.tts.vendor, effective.tts.vendor)
     }

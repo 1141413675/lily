@@ -9,7 +9,7 @@ import java.io.File
 import java.util.UUID
 
 /**
- * 景区/生活图库：用户自己放图并按地点打标签，她按聊天里出现的地点挑一张发。
+ * 景区/生活图库：用户自己放图并按地点打标签，角色按聊天里出现的地点挑一张发。
  * 只存本机，不联网；图库为空时调用方静默跳过（不报错、不发明理由）。
  */
 class SceneryStore(private val dir: File) {
@@ -26,7 +26,7 @@ class SceneryStore(private val dir: File) {
     val items: StateFlow<List<Scenery>> = _items.asStateFlow()
 
     private val _city = MutableStateFlow("")
-    /** 她生活设定里的城市；只作为挑图的补充线索。 */
+    /** 角色生活设定里的城市；只作为挑图的补充线索。 */
     val city: StateFlow<String> = _city.asStateFlow()
 
     private var lastShareAt = 0L

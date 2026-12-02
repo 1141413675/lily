@@ -34,15 +34,17 @@ sealed interface ImageRequestFeedback {
  */
 class ChatImages(
     private val scope: CoroutineScope,
-    private val settings: () -> dev.lily.app.settings.AppSettings,
+    private val settings: () -> dev.lily.app.settings.RoleSettings,
     private val items: () -> List<ChatItem>,
     private val portraitFile: () -> File?,
+    /** 角色的外貌参考图：有就优先用它们锁脸；为空才退回头像。 */
+    private val appearanceRefs: () -> List<File> = { emptyList() },
     private val store: ChatImageStore,
     private val scenery: SceneryStore,
     private val post: (String) -> Unit,
     /** 生成链路：返回图片字节；null 表示未配置或失败，调用方继续降级。 */
-    private val generate: (suspend (prompt: String, reference: File?) -> ByteArray?)? = null,
-    private val promptFor: (selfie: Boolean, context: String) -> String = { _, _ -> "" },
+    private val generate: (suspend (prompt: String, references: List<File>) -> ByteArray?)? = null,
+    private val promptFor: (selfie: Boolean, context: String, referenceCount: Int) -> String = { _, _, _ -> "" },
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     private val sharing = Mutex()
@@ -81,17 +83,18 @@ class ChatImages(
                 return@launch
             }
             try {
-                val portrait = portraitFile()
-                val selfie = image.includeSelfie && portrait != null &&
+                val selfie = image.includeSelfie && hasFaceReference() &&
                     SELFIE_CUE.containsMatchIn(expected) && !SCENE_OBJECT.containsMatchIn(expected)
-                val prompt = promptFor(selfie, expected)
+                // 参考图：有角色外貌参考图就用它们，没有才用头像。
+                val references = if (selfie) referenceImages() else emptyList()
+                val prompt = promptFor(selfie, expected, references.size)
                 if (prompt.isBlank() || generate == null) {
                     result.complete(null)
                     return@launch
                 }
                 feedbackState.value = ImageRequestFeedback.Generating
                 val bytes = try {
-                    generate.invoke(prompt, if (selfie) portrait else null)
+                    generate.invoke(prompt, references)
                 } catch (e: CancellationException) {
                     result.complete(null)
                     throw e
@@ -178,14 +181,15 @@ class ChatImages(
         if (!store.canShare(SHARE_COOLDOWN_MS)) return "刚发过一张，等一会儿再发。"
         if (!sharing.tryLock()) return "正在发上一张，这次没发出去。"
         try {
-            val portrait = portraitFile()
-            val wantSelfie = selfie ?: (image.includeSelfie && portrait != null)
-            val useSelfie = wantSelfie && portrait != null
+            val canLockFace = hasFaceReference()
+            val wantSelfie = selfie ?: (image.includeSelfie && canLockFace)
+            val useSelfie = wantSelfie && canLockFace
             val context = description.ifBlank { recentContext() }
-            val prompt = promptFor(useSelfie, context)
+            val references = if (useSelfie) referenceImages() else emptyList()
+            val prompt = promptFor(useSelfie, context, references.size)
             if (prompt.isBlank()) return "这次没想好拍什么，没发出去。"
             val bytes = try {
-                generate.invoke(prompt, if (useSelfie) portrait else null)
+                generate.invoke(prompt, references)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -209,6 +213,21 @@ class ChatImages(
             else -> null
         }
     }.joinToString("\n").takeLast(400)
+
+    /**
+     * 人像照的参考图：有角色外貌参考图就以它们为准（可多张），没有才用头像。
+     *
+     * 外貌参考图是用户给角色准备的照片，属于角色资料；用户自己在聊天里发的图不参与，
+     * 免得把角色锁成另一个人的长相。去重、体积、数量限制由 [ImageReferences] 统一处理。
+     */
+    private fun referenceImages(): List<File> {
+        val appearance = ImageReferences.usable(appearanceRefs())
+        if (appearance.isNotEmpty()) return appearance
+        return ImageReferences.usable(listOfNotNull(portraitFile()))
+    }
+
+    /** 有没有能锁脸的参考图；只看真实存在的图，索引里残留的失效路径不算。 */
+    private fun hasFaceReference(): Boolean = referenceImages().isNotEmpty()
 
     private fun launchShare(userText: String, replyText: String, explicit: Boolean, allowGenerate: Boolean = true) {
         scope.launch(Dispatchers.IO) {
@@ -267,14 +286,15 @@ class ChatImages(
         if (!wantsToSee) return ShareResult.IGNORED
 
         if (allowGenerate) {
-            val portrait = portraitFile()
-            val selfie = image.includeSelfie && portrait != null &&
+            val canLockFace = hasFaceReference()
+            val selfie = image.includeSelfie && canLockFace &&
                 SELFIE_CUE.containsMatchIn(userText) && !SCENE_OBJECT.containsMatchIn(userText)
-            val prompt = promptFor(selfie, context)
+            val references = if (selfie) referenceImages() else emptyList()
+            val prompt = promptFor(selfie, context, references.size)
             val bytes = if (prompt.isBlank() || generate == null) null else {
                 onGenerating()
                 try {
-                    generate.invoke(prompt, if (selfie) portrait else null)
+                    generate.invoke(prompt, references)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

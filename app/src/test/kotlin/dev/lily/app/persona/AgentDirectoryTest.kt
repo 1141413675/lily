@@ -7,6 +7,7 @@ import dev.lily.app.settings.RelationSettings
 import dev.lily.app.settings.TtsSettings
 import dev.lily.app.settings.VoiceSettings
 import dev.lily.app.settings.VoiceVendor
+import dev.lily.app.storage.Persistence
 import java.io.File
 import org.junit.Rule
 import org.junit.Test
@@ -34,7 +35,6 @@ class AgentDirectoryTest {
         val secret = "key-kept-in-shared-settings"
         val shared = defaults.copy(
             chat = defaults.chat.copy(model = "test-model", apiKey = secret),
-            persona = PersonaSettings(nickname = "小鱼", voice = "Jane"),
             realtime = defaults.realtime.copy(voice = "Jane"),
             personaVoiceNotice = true,
         )
@@ -46,16 +46,23 @@ class AgentDirectoryTest {
             lifestyle = "散步", background = "写过诗",
         )
         val life = LifeSettings(city = "杭州", doing = "写作")
-        assertTrue(directory.update(added.id, added.effectiveSettings(shared).copy(
-            persona = persona, life = life, emojiStyle = EmojiStyle.RICH, tts = shared.tts.withSpeed(1.2f),
-        )))
-        assertFalse(directory.update(AgentDirectory.PRIMARY_ID, shared))
+        assertTrue(directory.update(added.id) {
+            it.copy(
+                persona = persona,
+                life = life,
+                emojiStyle = EmojiStyle.RICH,
+                speechSpeed = 1.2f,
+            )
+        })
+        // 主角色也是一条普通档案，但不能从索引里摘掉。
+        assertNotNull(directory.find(AgentDirectory.PRIMARY_ID))
+        assertFalse(directory.remove(AgentDirectory.PRIMARY_ID))
         assertFalse(secret in file.readText())
 
         val restored = AgentDirectory(file)
         assertEquals(listOf(added.id, other.id), restored.agents.value.map { it.id })
         assertEquals(other, restored.find(other.id))
-        val effective = assertNotNull(restored.find(added.id)).effectiveSettings(shared)
+        val effective = assertNotNull(restored.find(added.id)).effective(shared)
         assertEquals(persona, effective.persona)
         assertEquals(life, effective.life)
         assertEquals(EmojiStyle.RICH, effective.emojiStyle)
@@ -64,10 +71,10 @@ class AgentDirectoryTest {
         assertEquals(cloneVoice, effective.persona.voice)
         assertEquals(defaults.tts.active.voice, effective.tts.active.voice)
         assertEquals(cloneVoice, effective.ttsRequest.voice)
-        assertEquals(defaults.realtime.voice, effective.realtime.voice)
+        // 实时通道的音色是全局基础设施，角色档案不再改写它。
+        assertEquals(shared.realtime, effective.realtime)
         assertEquals(shared.chat, effective.chat)
         assertFalse(effective.personaVoiceNotice)
-        assertEquals("小鱼", shared.persona.nickname)
     }
 
     @Test fun `broken snapshots are preserved and never replaced by new roles`() {
@@ -90,7 +97,7 @@ class AgentDirectoryTest {
     }
 
     @Test fun `primary trash restore and block survive a reload`() {
-        val file = temporary.newFile("agent-directory.json")
+        val file = File(temporary.root, "agent-directory.json")
         val directory = AgentDirectory(file)
         assertNull(directory.primaryState().deletedAt)
 
@@ -116,17 +123,16 @@ class AgentDirectoryTest {
         val second = assertNotNull(directory.create(PersonaSettings(nickname = "新角色")))
         assertTrue(second.relation.proactive)
 
-        val shared = AppSettings(relation = RelationSettings(proactive = true, maxPerDay = 3))
-        val staleEditor = legacy.effectiveSettings(shared)
+        val shared = AppSettings()
+        val staleEditor = legacy.effective(shared)
         assertTrue(staleEditor.relation.proactive)
         val optedIn = legacy.relation.copy(proactive = true, maxPerDay = 2, quietStart = "21:00")
         assertTrue(directory.updateRelation(oldId, optedIn))
-        assertTrue(directory.update(oldId, staleEditor.copy(persona = legacy.persona.copy(background = "编辑后的经历"))))
+        assertTrue(directory.update(oldId) { it.copy(persona = it.persona.copy(background = "编辑后的经历")) })
         val restored = AgentDirectory(file)
-        assertEquals(optedIn, assertNotNull(restored.find(oldId)).effectiveSettings(shared).relation)
+        assertEquals(optedIn, assertNotNull(restored.find(oldId)).effective(shared).relation)
         // 另一个角色仍用自己的默认值，没有被上面那次关系修改带走。
-        assertEquals(RelationSettings(), assertNotNull(restored.find(second.id)).effectiveSettings(shared).relation)
-        assertEquals(3, shared.relation.maxPerDay)
+        assertEquals(RelationSettings(), assertNotNull(restored.find(second.id)).effective(shared).relation)
     }
 
     @Test fun `two agents keep their own voices and fall back by gender after switching engines`() {
@@ -153,16 +159,36 @@ class AgentDirectoryTest {
                 ),
             ),
         )
-        assertEquals(firstVoice, first.effectiveSettings(doubao).ttsRequest.voice)
-        assertEquals(secondVoice, second.effectiveSettings(doubao).ttsRequest.voice)
+        assertEquals(firstVoice, first.effective(doubao).ttsRequest.voice)
+        assertEquals(secondVoice, second.effective(doubao).ttsRequest.voice)
 
         // 全局里放一把别的音色，不影响已经选过的角色；没选过的按性别取默认。
         val blank = assertNotNull(directory.create(PersonaSettings(nickname = "丙", gender = Gender.MALE)))
-        assertEquals(Voices.doubaoDefault(Gender.MALE), blank.effectiveSettings(doubao).ttsRequest.voice)
+        assertEquals(Voices.doubaoDefault(Gender.MALE), blank.effective(doubao).ttsRequest.voice)
 
         // 切到硅基：两个 Agent 的豆包音色都不通用，各自按性别回退，互不影响。
         val silicon = AppSettings(tts = TtsSettings(vendor = VoiceVendor.SILICONFLOW))
-        assertEquals(Voices.defaultVoice(Gender.FEMALE), first.effectiveSettings(silicon).ttsRequest.voice)
-        assertEquals(Voices.defaultVoice(Gender.MALE), second.effectiveSettings(silicon).ttsRequest.voice)
+        assertEquals(Voices.defaultVoice(Gender.FEMALE), first.effective(silicon).ttsRequest.voice)
+        assertEquals(Voices.defaultVoice(Gender.MALE), second.effective(silicon).ttsRequest.voice)
+    }
+
+    @Test fun `failed archive write keeps the old profile and can retry`() {
+        Persistence.clearForTest()
+        val file = File(temporary.root, "agents.json")
+        val directory = AgentDirectory(file)
+        val added = assertNotNull(directory.create(PersonaSettings(nickname = "小满")))
+
+        // 把目标路径换成目录，下一次保存必然失败。
+        assertTrue(file.delete())
+        assertTrue(file.mkdirs())
+        assertFalse(directory.update(added.id) { it.copy(starred = true) })
+        assertFalse(assertNotNull(directory.find(added.id)).starred, "内存保持旧档案")
+        assertEquals("角色档案保存", Persistence.current?.label)
+
+        assertTrue(file.delete())
+        Persistence.retryAll()
+        assertTrue(assertNotNull(directory.find(added.id)).starred, "重试把同一份快照写进去")
+        assertNull(Persistence.current)
+        Persistence.clearForTest()
     }
 }
