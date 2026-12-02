@@ -5,7 +5,7 @@ import kotlinx.coroutines.delay
 data class WatchResult(val frames: Int, val descriptions: Int, val failed: Boolean)
 
 /**
- * 一次「给她看」的采样循环：按预算取帧、按节奏请模型描述、把描述交给通话去念。
+ * 一次「给角色看」的采样循环：按预算取帧、按节奏请模型描述、把描述交给通话去念。
  * 纯协程，不绑定 Android；相机和模型都以函数传入，方便单测与替换。
  */
 class VisionWatcher(

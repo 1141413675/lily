@@ -1,7 +1,7 @@
 package dev.lily.app.vision
 
 /**
- * 一次「给她看」的成本上限：只在用户主动开启时采样，单次最多拍几张、最多看多久、
+ * 一次「给角色看」的成本上限：只在用户主动开启时采样，单次最多拍几张、最多看多久、
  * 最多请模型描述几次。全部用完就自动停，不需要用户再操作。
  */
 data class VisionBudget(
@@ -13,7 +13,7 @@ data class VisionBudget(
     val maxFrames: Int = 8,
     /** 每取几张才送一次模型：不是每一帧都上传，控制调用次数。 */
     val describeEveryFrames: Int = 2,
-    /** 一次会话最多描述几次，避免她一直碎碎念。 */
+    /** 一次会话最多描述几次，避免角色一直碎碎念。 */
     val maxDescriptions: Int = 3,
 )
 

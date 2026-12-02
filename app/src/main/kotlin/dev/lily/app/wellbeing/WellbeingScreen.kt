@@ -5,11 +5,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -34,20 +37,24 @@ import dev.lily.app.ui.SettingsGroup
 import dev.lily.app.ui.SettingsNote
 import dev.lily.app.ui.SettingsRow
 import dev.lily.app.ui.SettingsSubpage
+import dev.lily.app.ui.SizeTokens
 import dev.lily.app.ui.Space
+import dev.lily.app.ui.pressClick
 
 /**
  * 使用与陪伴：时长概览、两条提醒开关、未成年人模式、数据导出与彻底删除。
  *
  * 这一页先独立存在，入口由设置页那边统一协调后再加——现在只保证自己完整、能编译。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun WellbeingScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val store = WellbeingRuntime.store
     if (store == null) {
         SettingsSubpage("使用与陪伴", onBack) {
-            SettingsNote("时长统计还没接上：LilyApp 里要调用 WellbeingRuntime.install(this)。")
+            // 用户只需要知道「现在用不了」，不需要看到安装入口和类名。
+            SettingsNote("时长统计暂时不可用，稍后再试。")
         }
         return
     }
@@ -126,7 +133,11 @@ internal fun WellbeingScreen(onBack: () -> Unit) {
                     color = palette.ink,
                     modifier = Modifier.padding(top = Space.sm),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                // 5 个选项在 320/390 屏上一行放不下，换行而不是被裁掉。
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                    verticalArrangement = Arrangement.spacedBy(Space.sm),
+                ) {
                     listOf(20, 30, 40, 60, 90).forEach { option ->
                         LimitChip(
                             minutes = option,
@@ -192,7 +203,7 @@ internal fun WellbeingScreen(onBack: () -> Unit) {
                 message = if (result.ok) {
                     "已删除 ${result.removed} 项数据"
                 } else {
-                    "已删除 ${result.removed} 项，${result.failed.size} 项没删掉（${result.failed.joinToString("、")}）"
+                    "已删除 ${result.removed} 项，还有 ${result.remaining.size} 项没删掉（${result.remaining.joinToString("、")}）"
                 }
             },
             onDismiss = { confirmWipe = false },
@@ -210,7 +221,8 @@ private fun LimitChip(minutes: Int, selected: Boolean, onClick: () -> Unit) {
         modifier = Modifier
             .clip(RoundedCornerShape(Radius.sm))
             .background(if (selected) palette.accentSoft else palette.surface2)
-            .clickable(onClick = onClick)
+            .heightIn(min = SizeTokens.touchTarget)
+            .pressClick(pressedScale = 0.96f, onClick = onClick)
             .padding(horizontal = Space.lg, vertical = Space.sm),
     )
 }
@@ -249,7 +261,8 @@ internal fun MinorModeLock(onExit: () -> Unit) {
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(Radius.lg))
                 .background(palette.accentSoft)
-                .clickable(onClick = onExit)
+                .heightIn(min = SizeTokens.touchTarget)
+                .pressClick(pressedScale = 0.98f, onClick = onExit)
                 .padding(vertical = Space.lg),
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )

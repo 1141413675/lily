@@ -4,17 +4,18 @@ import dev.lily.api.ChatMessage
 import dev.lily.api.ChatRequest
 import dev.lily.api.ChatRole
 import dev.lily.api.ContentPart
+import dev.lily.api.ImageDetail
 import dev.lily.api.LlmClient
 import dev.lily.api.ModelConfig
 import dev.lily.app.settings.ModelTuning
 import dev.lily.llm.LlmClients
-import dev.lily.app.session.ReplyGuard
+import dev.lily.app.text.TextPolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * 「给她看」的视觉链路：一张压缩静帧 + 用户想问的话 → 一句她自己口吻的描述。
+ * 「给角色看」的视觉链路：一张压缩静帧 + 用户想问的话 → 一句角色自己口吻的描述。
  *
  * 独立于聊天/通话的 Agent 回合，不写记忆、不调工具；失败一律返回 null，
  * 调用方据此静默降级成文字回复，绝不抛异常卡住通话。
@@ -26,15 +27,27 @@ class VisionDescriber(
     /** 人设前缀，由界面层从当前设置里取；为空时只用通用说明。 */
     private val systemPrompt: () -> String = { "" },
 ) {
-    suspend fun describe(jpeg: ByteArray, question: String, previous: String? = null): String? {
+    /**
+     * 看一张图并回一句。
+     *
+     * [detail] 默认只看大意：通话里的镜头、随手拍都以省 token 为先；
+     * 需要读小字（菜单、聊天截图）时由界面传 [ImageDetail.HIGH]。
+     * 不支持图片精细度的厂商会由能力表忽略这个意图，不会报错。
+     */
+    suspend fun describe(
+        jpeg: ByteArray,
+        question: String,
+        previous: String? = null,
+        detail: ImageDetail = ImageDetail.LOW,
+    ): String? {
         val model = config() ?: return null
-        val line = ask(model, sightInstructions(previous), question, jpeg)
+        val line = ask(model, sightInstructions(previous), question, jpeg, detail)
         return line
     }
 
     /**
      * 降级：图像没能送出去时，只用文字回一句。
-     * 提示词里不写「图片没了」，避免她把内部状态说给用户听。
+     * 提示词里不写「图片没了」，避免角色把内部状态说给用户听。
      */
     suspend fun answerTextOnly(question: String): String? {
         val model = config() ?: return null
@@ -46,6 +59,7 @@ class VisionDescriber(
         system: String,
         question: String,
         jpeg: ByteArray?,
+        detail: ImageDetail = ImageDetail.LOW,
     ): String? = withContext(Dispatchers.IO) {
         val text = withTimeoutOrNull(timeoutMs) {
             runCatching {
@@ -65,6 +79,7 @@ class VisionDescriber(
                                 ChatMessage(ChatRole.SYSTEM, listOf(ContentPart.Text(system))),
                                 ChatMessage(ChatRole.USER, parts),
                             ),
+                            imageDetail = detail,
                         ),
                     ).text
             }.getOrNull()
@@ -96,13 +111,13 @@ class VisionDescriber(
     }
 
     private fun clean(raw: String): String? {
-        val text = ReplyGuard.sanitize(raw.trim()).take(MAX_CHARS).trim()
-        return text.takeIf { it.isNotEmpty() && ReplyGuard.readable(it) }
+        val text = TextPolicy.display(raw.trim()).take(MAX_CHARS).trim()
+        return text.takeIf { it.isNotEmpty() && TextPolicy.readableDisplay(it) }
     }
 
-    private companion object {
-        const val MAX_TOKENS = 220
-        const val MAX_CHARS = 500
+    companion object {
+        private const val MAX_TOKENS = 220
+        private const val MAX_CHARS = 500
         const val DEFAULT_QUESTION = "看看这个，跟我说说你看到了什么。"
 
         val HEAD = """

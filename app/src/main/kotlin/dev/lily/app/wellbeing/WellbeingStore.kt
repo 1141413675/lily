@@ -1,5 +1,7 @@
 package dev.lily.app.wellbeing
 
+import dev.lily.app.storage.AtomicFile
+import dev.lily.app.storage.Persistence
 import dev.lily.app.usage.UsageStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -53,6 +55,7 @@ class WellbeingStore(
 
     private val _state = MutableStateFlow(read())
     val state: StateFlow<State> = _state.asStateFlow()
+    private val issueKey = "wellbeing:${file.absolutePath}"
 
     @Synchronized
     fun setSettings(settings: Settings) {
@@ -179,10 +182,9 @@ class WellbeingStore(
         }.getOrDefault(fallback)
     }
 
-    private fun persist() {
+    private fun persist(): Boolean {
         val state = _state.value
-        runCatching {
-            file.parentFile?.takeIf { !it.exists() }?.mkdirs()
+        val payload = runCatching {
             val root = JSONObject()
                 .put(
                     "settings",
@@ -208,13 +210,14 @@ class WellbeingStore(
                         .put("ms", state.sessionMs)
                         .put("lastSeenAt", state.lastSeenAt),
                 )
-            val temp = File(file.parentFile, "${file.name}.tmp")
-            temp.writeText(root.toString())
-            if (!temp.renameTo(file)) {
-                file.writeText(root.toString())
-                temp.delete()
-            }
+            root.toString()
+        }.getOrNull()
+        if (payload == null || !AtomicFile.write(file, payload)) {
+            Persistence.failed(issueKey, "陪伴时长保存", retry = { persist() })
+            return false
         }
+        Persistence.resolved(issueKey)
+        return true
     }
 
     companion object {

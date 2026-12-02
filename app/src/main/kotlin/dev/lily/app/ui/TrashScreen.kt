@@ -37,11 +37,11 @@ import kotlinx.coroutines.withContext
 /** 保留期，与 LilyRoot 里的清理口径一致。 */
 private const val TRASH_KEEP_MS = 15L * 24L * 60L * 60L * 1000L
 
-private data class TrashEntry(val id: String, val name: String, val deletedAt: Long, val pronoun: String)
+private data class TrashEntry(val id: String, val name: String, val deletedAt: Long)
 
 /**
  * 「最近删除」：删掉的人先住在这儿。
- * 这期间她的对话、照片、记忆一个字节都没动，恢复就是把时间戳抹掉；
+ * 这期间对话、照片、记忆一个字节都没动，恢复就是把时间戳抹掉；
  * 过了保留期，启动时会被真正清空 —— 清空之后不可逆。
  */
 @Composable
@@ -52,15 +52,14 @@ internal fun TrashScreen(
     val palette = LocalLilyPalette.current
     val agents by graph.agentDirectory.agents.collectAsStateWithLifecycle()
     val primaryState by graph.agentDirectory.primary.collectAsStateWithLifecycle()
-    val primarySettings by graph.settings.settings.collectAsStateWithLifecycle()
     val appName = stringResource(R.string.app_name)
-    val trash = remember(agents, primaryState, primarySettings.persona.nickname) {
+    val trash = remember(agents, primaryState) {
         buildList {
             primaryState.deletedAt?.let { since ->
-                add(TrashEntry(AgentDirectory.PRIMARY_ID, primarySettings.persona.nameOr(appName), since, primarySettings.persona.nameOr(appName)))
+                add(TrashEntry(AgentDirectory.PRIMARY_ID, primaryState.persona.nameOr(appName), since))
             }
             agents.filter { it.deletedAt != null }.forEach { profile ->
-                add(TrashEntry(profile.id, profile.persona.nameOr(appName), profile.deletedAt ?: 0L, profile.persona.nameOr(appName)))
+                add(TrashEntry(profile.id, profile.persona.nameOr(appName), profile.deletedAt ?: 0L))
             }
         }.sortedByDescending { it.deletedAt }
     }
@@ -128,7 +127,7 @@ internal fun TrashScreen(
     purging?.let { entry ->
         ConfirmDangerDialog(
             title = "彻底删除${entry.name}？",
-            text = "${entry.pronoun}的对话记录、照片、记忆、关系档案、通话记录会立刻清空，这一次没有后悔的余地。",
+            text = "${entry.name}的对话记录、照片、记忆、关系档案、通话记录会立刻清空，这一次没有后悔的余地。",
             confirmLabel = "彻底删除",
             onConfirm = {
                 val id = entry.id

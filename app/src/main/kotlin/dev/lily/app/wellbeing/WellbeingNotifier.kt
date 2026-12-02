@@ -16,7 +16,7 @@ import dev.lily.app.R
 /**
  * 时长提醒的独立通知渠道。
  *
- * 不复用 [dev.lily.app.Notifier] 的渠道：那几条是「她找你」，属于陪伴内容；
+ * 不复用 [dev.lily.app.Notifier] 的渠道：那几条是「角色找你」，属于陪伴内容；
  * 这条是「提醒你歇会儿」，优先级和文案都该分开，用户也能单独关掉。
  */
 class WellbeingNotifier(private val context: Context) {

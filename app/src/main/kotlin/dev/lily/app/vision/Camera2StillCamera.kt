@@ -20,7 +20,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * 通话里「给她看」的相机：只取静帧，不录像、不录音。
+ * 通话里「给角色看」的相机：只取静帧，不录像、不录音。
  *
  * 用 Camera2 直接取 JPEG，不引入额外依赖；预览只用于让用户对准。
  * 相机开关、拍照、压缩都在独立线程上，任何一步失败都返回 null，交给上层静默降级。
@@ -39,6 +39,7 @@ class Camera2StillCamera(private val context: Context) : StillFrameSource {
     @Volatile
     private var reader: ImageReader? = null
     private var preview: TextureView? = null
+    private var previewSurface: Surface? = null
     @Volatile
     private var previewSize: Size = Size(1280, 720)
     private var lensFacing = CameraCharacteristics.LENS_FACING_BACK
@@ -77,6 +78,8 @@ class Camera2StillCamera(private val context: Context) : StillFrameSource {
 
             override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
         }
+        // 复用的 TextureView 可能已经有 SurfaceTexture，这时不会再回调 available，得主动开一次。
+        if (view.isAvailable) handler.post { openInternal() }
     }
 
     fun clearPreview() {
@@ -108,7 +111,7 @@ class Camera2StillCamera(private val context: Context) : StillFrameSource {
     }
 
     override fun release() {
-        // 一次「给她看」结束时只关相机，不销毁对象：用户随时可以再按一次。
+        // 一次「给角色看」结束时只关相机，不销毁对象：用户随时可以再按一次。
         preview = null
         handler.post { closeInternal() }
     }
@@ -146,7 +149,12 @@ class Camera2StillCamera(private val context: Context) : StillFrameSource {
                 ?.toList()
                 .orEmpty()
             val jpegSize = chooseJpegSize(sizes)
-            previewSize = jpegSize
+            val previewSizes = characteristics
+                .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                ?.getOutputSizes(SurfaceTexture::class.java)
+                ?.toList()
+                .orEmpty()
+            previewSize = choosePreviewSize(previewSizes, jpegSize)
             val jpegReader = ImageReader.newInstance(jpegSize.width, jpegSize.height, ImageFormat.JPEG, 2)
             jpegReader.setOnImageAvailableListener(::onImageAvailable, handler)
             reader = jpegReader
@@ -190,7 +198,9 @@ class Camera2StillCamera(private val context: Context) : StillFrameSource {
                 add(jpegReader.surface)
                 if (surfaceTexture != null) {
                     surfaceTexture.setDefaultBufferSize(previewSize.width, previewSize.height)
-                    add(Surface(surfaceTexture))
+                    val surface = Surface(surfaceTexture)
+                    previewSurface = surface
+                    add(surface)
                 }
             }
             camera.createCaptureSession(
@@ -203,6 +213,7 @@ class Camera2StillCamera(private val context: Context) : StillFrameSource {
                         }
                         session = configured
                         preview?.let { applyCenterCrop(it, it.width, it.height) }
+                        startPreview(configured, camera)
                         sessionReady.complete(Unit)
                     }
 
@@ -215,6 +226,21 @@ class Camera2StillCamera(private val context: Context) : StillFrameSource {
             )
         } catch (e: Exception) {
             sessionReady.complete(Unit)
+        }
+    }
+
+    /**
+     * 取景框不是自动亮的：会话里必须有持续请求把帧送到预览 Surface。
+     * 之前只发了拍照请求，所以采集正常、屏幕全黑。
+     */
+    private fun startPreview(session: CameraCaptureSession, camera: CameraDevice) {
+        val surface = previewSurface ?: return
+        runCatching {
+            val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                addTarget(surface)
+                set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+            }.build()
+            session.setRepeatingRequest(request, null, handler)
         }
     }
 
@@ -241,6 +267,8 @@ class Camera2StillCamera(private val context: Context) : StillFrameSource {
         device = null
         runCatching { reader?.close() }
         reader = null
+        runCatching { previewSurface?.release() }
+        previewSurface = null
         pending?.let { if (!it.isCompleted) it.complete(null) }
         pending = null
     }
@@ -260,6 +288,25 @@ class Camera2StillCamera(private val context: Context) : StillFrameSource {
         } ?: usable.first()
     }
 
+    /**
+     * 预览只用来看清有没有对准，跟拍照帧保持同一宽高比即可；
+     * 尺寸别太大，省带宽也省 GPU（有些机器对超大 preview buffer 会直接出黑帧）。
+     */
+    private fun choosePreviewSize(sizes: List<Size>, jpegSize: Size): Size {
+        val usable = sizes.filter { it.width > 0 && it.height > 0 }
+        if (usable.isEmpty()) return jpegSize
+        val ratio = jpegSize.width.toFloat() / jpegSize.height
+        val sameRatio = usable.filter { candidate ->
+            val r = candidate.width.toFloat() / candidate.height
+            kotlin.math.abs(r - ratio) <= ratio * 0.02f
+        }
+        val pool = sameRatio.ifEmpty { usable }
+        return pool.minByOrNull { size ->
+            val longEdge = maxOf(size.width, size.height)
+            (longEdge - PREVIEW_LONG_EDGE).let { if (it >= 0) it else -it + 10_000 }
+        } ?: jpegSize
+    }
+
     private fun jpegOrientation(): Int {
         val degrees = when (context.getSystemService(WindowManager::class.java)?.defaultDisplay?.rotation) {
             Surface.ROTATION_90 -> 90
@@ -274,26 +321,46 @@ class Camera2StillCamera(private val context: Context) : StillFrameSource {
         }
     }
 
-    /** 预览按中心裁切铺满，避免 16:9 的画面在竖屏浮层里被拉扁。 */
+    /**
+     * 预览变换：先按传感器朝向旋转，再对前置做镜像，最后等比放大到铺满并居中裁切。
+     * 只缩放不拉伸，竖屏下不会把 4:3 的画面拉变长。
+     */
     private fun applyCenterCrop(view: TextureView, viewWidth: Int, viewHeight: Int) {
         if (viewWidth <= 0 || viewHeight <= 0) return
-        val scale = maxOf(
-            viewWidth.toFloat() / previewSize.width,
-            viewHeight.toFloat() / previewSize.height,
-        )
+        val degrees = displayDegrees(view)
+        val rotation = if (lensFacing == CameraCharacteristics.LENS_FACING_FRONT) {
+            (sensorOrientation + degrees) % 360
+        } else {
+            (sensorOrientation - degrees + 360) % 360
+        }
+        val centerX = viewWidth / 2f
+        val centerY = viewHeight / 2f
         val matrix = Matrix().apply {
-            setScale(scale, scale)
-            postTranslate(
-                (viewWidth - previewSize.width * scale) / 2f,
-                (viewHeight - previewSize.height * scale) / 2f,
-            )
+            postRotate(rotation.toFloat(), centerX, centerY)
+            if (lensFacing == CameraCharacteristics.LENS_FACING_FRONT) {
+                postScale(-1f, 1f, centerX, centerY)
+            }
+            // 旋转 90°/270° 后，缓冲区在屏幕坐标系里的宽高互换。
+            val bufferWidth = if (rotation % 180 == 90) previewSize.height else previewSize.width
+            val bufferHeight = if (rotation % 180 == 90) previewSize.width else previewSize.height
+            val scale = maxOf(viewWidth.toFloat() / bufferWidth, viewHeight.toFloat() / bufferHeight)
+            postScale(scale, scale, centerX, centerY)
         }
         view.setTransform(matrix)
     }
+
+    private fun displayDegrees(view: TextureView): Int =
+        when (view.display?.rotation ?: Surface.ROTATION_0) {
+            Surface.ROTATION_90 -> 90
+            Surface.ROTATION_180 -> 180
+            Surface.ROTATION_270 -> 270
+            else -> 0
+        }
 
     private companion object {
         const val OPEN_TIMEOUT_MS = 4_000L
         const val CAPTURE_TIMEOUT_MS = 4_000L
         const val RELEASE_DELAY_MS = 600L
+        const val PREVIEW_LONG_EDGE = 1280
     }
 }

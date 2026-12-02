@@ -41,27 +41,42 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.lily.app.ui.LocalLilyPalette
 import dev.lily.app.ui.Radius
 import dev.lily.app.ui.Space
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * 这一次进程里的解锁账：冷启动要锁一次，退到后台超过宽限再回来也要锁一次。
+ * 这一次进程里的锁闩。
+ *
+ * 锁是「扣上就不再自己弹开」的：回到前台按 [AppLockPolicy] 判断要不要扣上，
+ * 扣上之后只有 [onUnlocked]（系统验证通过）能解开。时间窗口只决定「锁不锁」，
+ * 不决定「解不解」——取消验证、20 秒内切回来这些都不该把锁放掉。
  *
  * 放在进程级而不是 Composable 里，屏幕旋转、页面切换都不会把「刚解锁过」弄丢。
  * 进程被杀之后就清零，等于冷启动重新验证。
  */
-object AppLockSession {
+class AppLockState {
 
     private var lastUnlockedAt = 0L
     private var backgroundedAt = 0L
 
-    private val _locked = kotlinx.coroutines.flow.MutableStateFlow(false)
-    val locked: kotlinx.coroutines.flow.StateFlow<Boolean> = _locked
+    private val _locked = MutableStateFlow(false)
+    val locked: StateFlow<Boolean> = _locked.asStateFlow()
 
     @Synchronized
     fun onForeground(enabled: Boolean, deviceSecure: Boolean, now: Long) {
-        val require = AppLockPolicy.shouldRequireUnlock(enabled, deviceSecure, lastUnlockedAt, backgroundedAt, now)
-        _locked.value = require
-        // 短时间切回来不算离开：把时间往前推，避免下一次真的离开时被旧时间误伤。
-        if (!require && enabled && deviceSecure) lastUnlockedAt = now
+        // 开关关掉、或手机没有锁屏密码：锁必须放行，否则用户会被自己的开关困住。
+        if (!enabled || !deviceSecure) {
+            lastUnlockedAt = 0L
+            backgroundedAt = 0L
+            _locked.value = false
+            return
+        }
+        // 已经扣上了就什么都不做——这里没有「顺便解开」的分支。
+        if (_locked.value) return
+        if (AppLockPolicy.shouldLock(enabled, deviceSecure, lastUnlockedAt, backgroundedAt, now)) {
+            _locked.value = true
+        }
     }
 
     @Synchronized
@@ -69,11 +84,26 @@ object AppLockSession {
         backgroundedAt = now
     }
 
+    /** 唯一能解开的入口：系统验证通过。 */
     @Synchronized
     fun onUnlocked(now: Long) {
         lastUnlockedAt = now
         _locked.value = false
     }
+}
+
+/** 进程级的那一把锁；界面与生命周期的观察都从这里读。 */
+object AppLockSession {
+    private val state = AppLockState()
+
+    val locked: StateFlow<Boolean> get() = state.locked
+
+    fun onForeground(enabled: Boolean, deviceSecure: Boolean, now: Long) =
+        state.onForeground(enabled, deviceSecure, now)
+
+    fun onBackground(now: Long) = state.onBackground(now)
+
+    fun onUnlocked(now: Long) = state.onUnlocked(now)
 }
 
 /**
@@ -98,8 +128,8 @@ fun AppLockGate() {
 
     fun prompt() {
         val intent = keyguard?.createConfirmDeviceCredentialIntent("解锁", "验证后继续") ?: return
+        // 起不来验证页就保持锁定：失败不是「验证通过」，不能放行。
         runCatching { launcher.launch(intent) }
-            .onFailure { AppLockSession.onUnlocked(System.currentTimeMillis()) }
     }
 
     DisposableEffect(owner, state.appLock, secure) {

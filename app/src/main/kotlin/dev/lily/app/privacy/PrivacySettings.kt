@@ -65,19 +65,22 @@ object Privacy {
 }
 
 /**
- * 什么时候需要重新解锁。
+ * 什么时候把锁扣上。
  *
- * 只做纯判断，时间从外面传进来，方便单测：
- * - 开关没开、或手机根本没设锁屏密码 → 永远不拦；
- * - 这一次进程里还没解锁过（冷启动）→ 拦；
- * - 退到后台超过 [BACKGROUND_GRACE_MS] 才回来 → 拦。
+ * 这里只回答「要不要锁」，从不回答「能不能解开」——锁一旦扣上，只有验证成功
+ * 才能清除（见 [AppLockState.onUnlocked]）。时间窗口只参与「还没扣锁时，这次离开
+ * 够不够久」的判断，绝不会把已经扣上的锁放开。
+ *
+ * - 开关没开、或手机根本没设锁屏密码 → 永远不锁；
+ * - 这一次进程里还没验证过（冷启动）→ 锁；
+ * - 验证过之后离开超过 [BACKGROUND_GRACE_MS] 才回来 → 锁。
  * 相册、相机、系统授权页都会让 App 短暂 onStop，20 秒内回来不打断用户正在做的事。
  */
 object AppLockPolicy {
 
     const val BACKGROUND_GRACE_MS = 20_000L
 
-    fun shouldRequireUnlock(
+    fun shouldLock(
         enabled: Boolean,
         deviceSecure: Boolean,
         lastUnlockedAt: Long,

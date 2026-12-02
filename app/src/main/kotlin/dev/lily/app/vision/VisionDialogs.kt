@@ -6,7 +6,7 @@ import androidx.compose.runtime.Composable
 import dev.lily.app.ui.LilyConfirmDialog
 import dev.lily.app.ui.LilyInputDialog
 
-/** 第一次开启「给她看」时的说明；确认后才开相机。 */
+/** 第一次开启「给角色看」时的说明；确认后才开相机。 */
 @Composable
 fun VisionDisclosureDialog(
     onConfirm: () -> Unit,
@@ -24,7 +24,7 @@ fun VisionDisclosureDialog(
 }
 
 /**
- * 聊天里拍完一张后问她想看什么；默认问题就是「这是什么」。
+ * 聊天里拍完一张后问角色想看什么；默认问题就是「这是什么」。
  * 隐私说明直接放在输入框下面，不另开一层说明页。
  */
 @Composable
