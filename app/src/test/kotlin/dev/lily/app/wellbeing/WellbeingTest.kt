@@ -4,6 +4,9 @@ import dev.lily.app.storage.Persistence
 import dev.lily.app.usage.UsageStore
 import java.io.File
 import java.util.Calendar
+import java.util.TimeZone
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -17,7 +20,22 @@ import kotlin.test.assertTrue
  */
 class WellbeingTest {
 
-    private class FakeClock(var t: Long = 1_700_000_000_000L)
+    private val previousDefault = TimeZone.getDefault()
+
+    @BeforeTest
+    fun pinTimezone() {
+        // 日切判断走 Calendar.getInstance()，用的是运行环境默认时区：CI（UTC）与本机
+        // （Asia/Shanghai）如果不固定，同一个假时钟会得到不同的一天，跨零点用例必红一例。
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+    }
+
+    @AfterTest
+    fun restoreTimezone() {
+        TimeZone.setDefault(previousDefault)
+    }
+
+    /** 假时钟从 UTC 午间起步：120/180 分钟的窗口在任何时区都不会跨零点。 */
+    private class FakeClock(var t: Long = 1_768_478_400_000L)
 
     private fun tempDir(): File = kotlin.io.path.createTempDirectory("wellbeing").toFile()
 
@@ -54,7 +72,7 @@ class WellbeingTest {
         Persistence.clearForTest()
         // 目标路径先被目录占住，写文件必然失败。
         val file = File(tempDir(), "wellbeing.json").apply { mkdirs() }
-        val store = WellbeingStore(file) { 1_700_000_000_000L }
+        val store = WellbeingStore(file) { 1_768_478_400_000L }
         store.setSettings(WellbeingStore.Settings(minorMode = true))
         assertEquals("陪伴时长保存", Persistence.current?.label)
         Persistence.clearForTest()
