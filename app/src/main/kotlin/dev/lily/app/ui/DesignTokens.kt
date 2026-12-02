@@ -36,7 +36,7 @@ data class LilyPalette(
     val accentOnSoft: Color,
     val bubbleUser: Color,
     val bubbleUserInk: Color,
-    /** 透明表示不要气泡底色（A 稿的她的消息直接落在页面上）。 */
+    /** 透明表示不要气泡底色（A 稿里角色的消息直接落在页面上）。 */
     val bubbleAgent: Color,
     val bubbleAgentInk: Color,
     val online: Color,
@@ -73,7 +73,7 @@ object DesignTokens {
         accentInk = Color(0xFFFFFFFF),
         accentSoft = Color(0xFFF3ECFA),
         accentOnSoft = Color(0xFF5A3D78),
-        // 我的气泡是唯一一块常驻浅紫；她的气泡走中性灰，靠明度区分。
+        // 我的气泡是唯一一块常驻浅紫；角色的气泡走中性灰，靠明度区分。
         bubbleUser = Color(0xFFF3ECFA),
         bubbleUserInk = Color(0xFF121212),
         bubbleAgent = Color(0xFFF5F5F5),
@@ -220,6 +220,13 @@ object SizeTokens {
     val navHeight = 54.dp
     /** 顶栏高度：LilyTopBar 与二级页顶栏统一 56。 */
     val topBar = 56.dp
+    /** 一级页（会话、动态、我的）的大标题栏：display 36 行高 + 上下留白，固定 64。 */
+    val pageHeader = 64.dp
+    /** 行内转圈：只用于紧贴文字的小号忙碌提示，比 IconSize.sm 再小一档。 */
+    val inlineSpinner = 14.dp
+    /** 未读角标：一位数 18、两位数 22，和字高成对。 */
+    val badge = 18.dp
+    val badgeWide = 22.dp
     /** 选择器里的格子最小高：音色、供应商这类带说明的选项。 */
     val optionCard = 72.dp
     /** 底部选择器内容的最大高：超过后内部滚动。 */

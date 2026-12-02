@@ -9,7 +9,7 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- 通话页：按住说话时录音，上传给设置里配置的识别服务。 -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <!-- 通话里「给她看」用 App 内取景取静帧；只拍单张，不录像。 -->
+    <!-- 通话里「给角色看」用 App 内取景取静帧；只拍单张，不录像。 -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <!-- 通话期间切 MODE_IN_COMMUNICATION 并保持外放，让播放走通信路径参与系统回声消除。 -->
@@ -28,7 +28,7 @@
          每个数据类型一条，声明在下面。 -->
     <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
 
-    <!-- 日历：让她知道你的日程。只读，不写入。 -->
+    <!-- 日历：让角色知道你的日程。只读，不写入。 -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.health.READ_STEPS" />
     <uses-permission android:name="android.permission.health.READ_HEART_RATE" />
@@ -138,7 +138,7 @@
             </intent-filter>
         </receiver>
 
-        <!-- 她过一会儿才来看用户发的动态：到点把点赞/评论补上。 -->
+        <!-- 角色过一会儿才来看用户发的动态：到点把点赞/评论补上。 -->
         <receiver
             android:name=".feed.FeedReactionReceiver"
             android:exported="false" />

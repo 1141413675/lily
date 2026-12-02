@@ -19,6 +19,7 @@ import dev.lily.app.dream.DreamScheduler
 import dev.lily.app.dream.DreamStore
 import dev.lily.app.dream.RuleStore
 import dev.lily.app.persona.AgentDirectory
+import dev.lily.app.persona.AgentProfile
 import dev.lily.app.memory.HybridMemoryStore
 import dev.lily.app.relationship.ProactiveEngine
 import dev.lily.app.relationship.ProactiveScheduler
@@ -31,11 +32,17 @@ import dev.lily.app.settings.AppSettings
 import dev.lily.app.settings.MemoryEmbeddingSettings
 import dev.lily.app.settings.ModelTuning
 import dev.lily.app.settings.RelationSettings
+import dev.lily.app.settings.RoleSettings
+import dev.lily.app.settings.RuntimeCapabilities
 import dev.lily.app.settings.SettingsStore
+import dev.lily.app.settings.VendorCapability
+import dev.lily.app.settings.runtime
 import dev.lily.app.trace.RecordingDevice
 import dev.lily.app.trace.TraceWriter
 import dev.lily.app.voice.CallController
 import dev.lily.app.voice.VoiceMessages
+import dev.lily.app.wellbeing.OrphanData
+import dev.lily.app.wellbeing.UserData
 import dev.lily.hands.AccessibilityDevice
 import dev.lily.hands.MutableStopSignal
 import dev.lily.hands.LilyAccessibilityService
@@ -91,9 +98,19 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
     val tracesDir = File(externalRoot, "traces")
     val bundledSkillsDir = File(app.filesDir, "bundled-skills")
     val mcpFile = File(externalRoot, "mcp.json")
-
     val settings: SettingsStore by lazy { SettingsStore.create(app) }
-    internal val agentDirectory by lazy { AgentDirectory.create(app) }
+    /**
+     * 所有角色（含主角色）的档案。主角色只是 id=primary 的那一条；
+     * 升级时把旧版本住在全局设置里的她读成档案，之后只认这一份。
+     */
+    internal val agentDirectory by lazy {
+        AgentDirectory.create(app) {
+            // 旧版本的主角色住在全局设置里。密钥库不可用时（例如单元测试环境）
+            // 读不到也不要拖垮整台 App：先用空白档案起来，用户重新填即可。
+            runCatching { settings.legacyProfile }
+                .getOrElse { AgentProfile(AgentDirectory.PRIMARY_ID, dev.lily.app.persona.PersonaSettings()) }
+        }
+    }
 
     /**
      * 用量记账：只存在本机，用来回答「这个 App 花了多少」。
@@ -103,6 +120,19 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
      */
     val usageStore by lazy { dev.lily.app.usage.UsageStore(File(app.filesDir, "usage.json")) }
 
+    /**
+     * 模型能力目录：内置表兜底，配置了方舟 Key 时用 `GET /api/v3/models` 刷新。
+     *
+     * 构造时先读盘上的缓存，再安装到 [ModelDirectoryRegistry]；
+     * 这样所有通过 `settings.runtime.chatModel()` 拿配置的地方都能看到真实能力。
+     * 刷新失败/离线只会继续用内置表，不影响任何现有流程。
+     */
+    val modelDirectory: dev.lily.app.settings.ArkModelDirectory =
+        dev.lily.app.settings.ArkModelDirectory(
+            cacheFile = File(app.filesDir, "model-directory/ark-models.json"),
+            builtin = dev.lily.app.settings.ArkCatalog.toModelInfos(),
+        ).also { dev.lily.app.settings.ModelDirectoryRegistry.current = it }
+
     /** 包一层记用量；记账出问题也不该影响对话。 */
     private val llm: LlmClientFactory = LlmClientFactory { config ->
         dev.lily.app.usage.UsageRecordingClient(baseLlm.create(config)) { model, input, output, cached ->
@@ -110,7 +140,8 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
         }
     }
 
-    val memory by lazy { FileMemoryStore(memoryDir) }
+    /** 主角色的记忆库；和 [Conversation.memory] 是同一个实例，不另开一份。 */
+    val memory: MemoryStore get() = checkNotNull(conversation(AgentDirectory.PRIMARY_ID)).memory
 
     /**
      * 健康数据。
@@ -183,8 +214,7 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
     internal fun resolveRoleId(name: String): String? {
         val wanted = name.trim()
         if (wanted.isEmpty()) return null
-        if (wanted == settings.current.persona.nickname.trim()) return AgentDirectory.PRIMARY_ID
-        return agentDirectory.agents.value
+        return agentDirectory.profiles.value
             .firstOrNull { it.deletedAt == null && !it.blocked && it.persona.nickname.trim() == wanted }
             ?.id
     }
@@ -219,11 +249,12 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
 
     /** 主角色的记忆库；健康规律往这里记。 */
     fun primaryMemory(): MemoryStore = memory
+
     private val embeddingClient by lazy { EmbeddingClient() }
 
     val skills by lazy { DirectorySkillRepository(listOf(bundledSkillsDir, skillsDir)) }
 
-    val notifier by lazy { Notifier(app) { settings.current.persona.nameOr(app.getString(R.string.app_name)) } }
+    val notifier by lazy { Notifier(app) { agentName(AgentDirectory.PRIMARY_ID) } }
 
     val reminderScheduler by lazy { AlarmReminderScheduler(app) }
 
@@ -294,24 +325,22 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
             file = File(File(externalRoot, "safety"), "refusals.jsonl"),
             info = {
                 val s = settings.current
+                val chat = RuntimeCapabilities(s).chat()
                 dev.lily.app.safety.RefusalStore.Info(
-                    provider = android.net.Uri.parse(s.chat.baseUrl).host ?: s.chat.baseUrl,
-                    model = s.chat.model,
-                    style = s.persona.expression.label,
+                    provider = android.net.Uri.parse(chat.baseUrl).host ?: chat.baseUrl,
+                    model = chat.model,
+                    style = agentDirectory.primary.value.persona.expression.label,
                 )
             },
         )
     }
 
-    val sentinel by lazy {
-        newSentinel(session)
-    }
+    val sentinel get() = checkNotNull(conversation(AgentDirectory.PRIMARY_ID)).sentinel
 
-    val session: AgentSession by lazy {
-        newSession(::agent, { sentinel }, chatHistoryFile(AgentDirectory.PRIMARY_ID))
-    }
+    /** 主角色的会话；和 [Conversation.session] 是同一个实例。 */
+    val session: AgentSession get() = checkNotNull(conversation(AgentDirectory.PRIMARY_ID)).session
 
-    /** 聊天记录文件：主角色放 files/chat，附属角色跟着各自的 agents 目录走。 */
+    /** 聊天记录文件：主角色放 files/chat，其余角色跟着各自的 agents 目录走。 */
     private fun chatHistoryFile(id: String) = File(File(app.filesDir, "chat"), "$id.json")
 
     private fun newSentinel(session: AgentSession) = PolicySentinel(
@@ -351,14 +380,9 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
         )
 
     /** 通话页的语音层：录音、识别、朗读；只调用 [AgentSession.submit]，不改变 agent 行为。 */
-    val callLogs by lazy { dev.lily.app.voice.CallLogStore(File(app.filesDir, "calls")) }
+    val callLogs get() = checkNotNull(conversation(AgentDirectory.PRIMARY_ID)).callLogs
 
-    private val primaryCall = lazy {
-        CallController(app, session, { settings.current }, scope, relationship, callLogs,
-            canStart = { activeCallAgentId() == null })
-            .also { watchCall(AgentDirectory.PRIMARY_ID, it) }
-    }
-    val call get() = primaryCall.value
+    val call get() = checkNotNull(conversation(AgentDirectory.PRIMARY_ID)).call
 
     /**
      * 正在通话的那个会话；没有通话就是 null。
@@ -395,7 +419,7 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
                             agentId = conversation.id,
                             name = settings.persona.nameOr(app.getString(R.string.app_name)),
                             avatar = conversation.portrait.displayFile(),
-                            since = if (state.connectedAt > 0) state.connectedAt else state.startedAt,
+                            since = state.since,
                             muted = state.muted,
                         )
                     }
@@ -406,9 +430,7 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
     /**
      * 消息层的语音：聊天里的语音消息与语音回复。音频落在 `<files>/audio`，聊天行只存路径。
      */
-    val voice by lazy {
-        VoiceMessages(app, session, { settings.current }, scope, { call }, { openCall.value = AgentDirectory.PRIMARY_ID })
-    }
+    val voice get() = checkNotNull(conversation(AgentDirectory.PRIMARY_ID)).voice
 
     /** 带上发起来电的角色 ID，避免切换会话时打开错的人。 */
     val openCall = MutableStateFlow<String?>(null)
@@ -417,64 +439,125 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
     val openChat = MutableStateFlow<String?>(null)
 
     /** 关系档案：现有 Markdown 记忆里的 `relationship/profile.md`，不新开存储。 */
-    val relationship by lazy { RelationshipStore(memory, scope) }
+    val relationship get() = checkNotNull(conversation(AgentDirectory.PRIMARY_ID)).relationship
 
     /** 表情素材库：`<files>/stickers`，只存本机。 */
     val stickers by lazy { dev.lily.app.media.StickerStore(File(externalRoot, "stickers")) }
 
-    /** 聊天照片：`<files>/photos`，只存本机。 */
-    val photos by lazy { dev.lily.app.media.PhotoStore(File(app.filesDir, "photos")) }
+    /** 聊天照片：主角色那一份；别的角色各用自己的目录。 */
+    val photos get() = checkNotNull(conversation(AgentDirectory.PRIMARY_ID)).photos
 
     /** 生活分享图库：用户自建、按地点标签，她按聊天上下文挑图。 */
-    val scenery by lazy { dev.lily.app.media.SceneryStore(File(externalRoot, "scenery")) }
+    val scenery get() = checkNotNull(conversation(AgentDirectory.PRIMARY_ID)).scenery
 
     /** 她主动发图：生成图只落应用私有目录 `<files>/images`；复用与图库只引用原文件。 */
-    val chatImageStore by lazy { dev.lily.app.image.ChatImageStore(File(app.filesDir, "images")) }
+    val chatImageStore get() = checkNotNull(conversation(AgentDirectory.PRIMARY_ID)).imageStore
 
     /** 方舟图片生成；无 Key、网络或额度失败都返回 null，由发图逻辑静默降级。 */
     private val imageGenerator by lazy { dev.lily.app.image.ImageGenerator() }
+
+    /** 生图请求里的终端用户标识：本机生成一次、哈希后发出去，不读设备标识。 */
+    private val imageIdentity by lazy {
+        dev.lily.app.image.ImageIdentityStore(File(app.filesDir, "image/safety-id.txt"))
+    }
 
     /**
      * 按「发图」页的设置生成一张图。聊天发图与动态配图共用这一条链路。
      *
      * 生图用哪家由「发图」页决定；只有**发图厂商就是聊天厂商**时，
      * 才沿用聊天那家的 Key——否则会把别家的 Key 发到不认的接口上。
+     *
+     * 聊天默认 1K：手机屏幕上与 2K 看不出差别，单张成本低四成以上；
+     * 动态配图仍按画面需要传高清像素。
      */
-    private suspend fun generateImage(prompt: String, reference: File?, size: String = "2K"): ByteArray? {
-        val current = settings.current
-        val key = imageApiKey(current)
-        if (key.isBlank()) return null
-        return imageGenerator.generate(
-            baseUrl = current.image.effectiveBaseUrl,
-            apiKey = key,
-            model = current.image.effectiveModel,
+    private suspend fun generateImage(
+        prompt: String,
+        references: List<File>,
+        size: String = "1K",
+    ): ByteArray? {
+        val image = RuntimeCapabilities(settings.current).of(VendorCapability.IMAGE)
+        if (!image.available) return null
+        val result = imageGenerator.generate(
+            baseUrl = image.baseUrl,
+            apiKey = image.apiKey,
+            model = image.model,
             prompt = prompt,
-            reference = reference,
+            references = references,
             size = size,
+            safetyIdentifier = imageIdentity.value(),
+        ) ?: return null
+        // 接口返回的 usage 接进本机用量账，生图成本也能按月统计。
+        usageStore.recordImage(
+            model = image.model,
+            generatedImages = result.usage.generatedImages,
+            inputImages = result.usage.inputImages,
+            outputTokens = result.usage.outputTokens,
         )
+        return result.bytes
+    }
+
+    /** 一套标准参考图共几张。 */
+    val appearanceRefCount: Int get() = dev.lily.app.image.AppearanceRefPrompts.shots.size
+
+    /** 生成一套标准参考图的预计花费；价格表里没有当前生图模型时返回 null。 */
+    fun appearanceRefCostLabel(): String? {
+        val model = RuntimeCapabilities(settings.current).of(VendorCapability.IMAGE).model
+        val perImage = dev.lily.app.settings.ArkCatalog.byId(model)?.perImage ?: return null
+        return "约 ¥%.2f".format(perImage * appearanceRefCount)
     }
 
     /**
-     * 生图用的 Key：优先用「发图」里单独填的那把；
-     * 没填时只在同一家时借聊天密钥，或借这家以前存档的密钥。
-     * DeepSeek 没有生图接口，绝不可能拿 DeepSeek 的 Key 去调 Seedream。
+     * 生成一套标准参考图（正脸特写 / 半身 / 全身 / 侧脸），直接写进角色的外貌参考图。
+     *
+     * 只按人设文字生成，不拿已有参考图当参考——用上一轮参考图再生成会自引用漂移，
+     * 越生成越不像。四张全部成功才替换旧的一组；只成一部分时保留旧图，避免越换越少。
+     * 返回最终保存的张数，0 表示这次没有改动。
      */
-    private fun imageApiKey(current: AppSettings): String {
-        val own = current.image.apiKey.trim()
-        if (own.isNotBlank()) return own
-        if (current.image.vendor == current.chat.vendor) return current.chat.apiKey.trim()
-        return current.chatVendors[current.image.vendor]?.apiKey?.trim().orEmpty()
+    suspend fun generateAppearanceRefs(
+        store: dev.lily.app.portrait.AppearanceRefsStore,
+        name: String,
+        appearance: String,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+    ): Int {
+        val shots = dev.lily.app.image.AppearanceRefPrompts.shots
+        val dir = File(app.cacheDir, "refgen")
+        dir.mkdirs()
+        val created = mutableListOf<File>()
+        shots.forEachIndexed { index, shot ->
+            val bytes = generateImage(
+                prompt = dev.lily.app.image.AppearanceRefPrompts.prompt(shot, name, appearance),
+                references = emptyList(),
+                // 参考图会被反复用，给一档更清晰的尺寸；成本在生成前已告知用户。
+                size = "2K",
+            )
+            if (bytes != null) {
+                val file = File(dir, "ref-${shot.name.lowercase()}-${System.currentTimeMillis()}.jpg")
+                if (runCatching { file.writeBytes(bytes) }.isSuccess && file.length() > 0) {
+                    created += file
+                }
+            }
+            onProgress(index + 1, shots.size)
+        }
+        val complete = created.size == shots.size
+        val saved = if (complete || store.refs.value.isEmpty()) {
+            if (complete) store.refs.value.forEach { store.remove(it.path) }
+            created.forEach { store.add(it) }
+            store.refs.value.size
+        } else {
+            0
+        }
+        created.forEach { runCatching { it.delete() } }
+        return saved
     }
 
     /** 发图：回忆语境复用旧图；想看此刻按对话细节生成；失败或没 Key 时图库静默兜底。 */
-    val chatImages by lazy {
-        newChatImages(session, { settings.current }, portrait, chatImageStore, scenery)
-    }
+    val chatImages get() = checkNotNull(conversation(AgentDirectory.PRIMARY_ID)).chatImages
 
     private fun newChatImages(
         session: AgentSession,
-        settings: () -> AppSettings,
+        settings: () -> RoleSettings,
         portrait: dev.lily.app.portrait.PortraitStore,
+        appearanceRefs: dev.lily.app.portrait.AppearanceRefsStore,
         images: dev.lily.app.image.ChatImageStore,
         scenery: dev.lily.app.media.SceneryStore,
     ) = dev.lily.app.image.ChatImages(
@@ -482,18 +565,28 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
             settings = settings,
             items = { session.items.value },
             portraitFile = { portrait.displayFile() },
+            appearanceRefs = { appearanceRefs.files() },
             store = images,
             scenery = scenery,
             post = { session.postAssistantImage(it) },
-            generate = { prompt, reference -> generateImage(prompt, reference) },
-            promptFor = { selfie, context ->
+            generate = { prompt, references -> generateImage(prompt, references) },
+            promptFor = { selfie, context, referenceCount ->
                 val current = settings()
-                dev.lily.app.image.ImagePrompt.build(selfie, context, current.persona.nameOr(app.getString(R.string.app_name)), current.life)
+                dev.lily.app.image.ImagePrompt.build(
+                    selfie,
+                    context,
+                    current.persona.nameOr(app.getString(R.string.app_name)),
+                    current.life,
+                    referenceCount = referenceCount,
+                )
             },
         )
 
-    /** 头像：从相册选的图存在 `<files>/portrait`，只落本机。 */
-    val portrait by lazy { dev.lily.app.portrait.PortraitStore(File(app.filesDir, "portrait")) }
+    /** 头像：主角色那一份；别的角色各用自己的目录。 */
+    val portrait get() = checkNotNull(conversation(AgentDirectory.PRIMARY_ID)).portrait
+
+    /** 角色外貌参考图：主角色那一份；生图时优先用它们锁脸，没有才用头像。 */
+    val appearanceRefs get() = checkNotNull(conversation(AgentDirectory.PRIMARY_ID)).appearanceRefs
 
     /** 用户本人档案：`<files>/profile/me.json`，不碰她的人设键。 */
     val myProfile by lazy { dev.lily.app.profile.MyProfileStore(File(app.filesDir, "profile/me.json")) }
@@ -507,17 +600,21 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
     /** 她自己的动态：`<files>/feed`，只存本机；生成见 [feed]。 */
     val feedStore by lazy { dev.lily.app.feed.FeedStore(File(externalRoot, "feed")) }
 
+    /** 动态是整台设备的，但由主角色来写：读她那一份设置。 */
+    private fun primaryRole(): RoleSettings = checkNotNull(conversation(AgentDirectory.PRIMARY_ID)).current()
+
     /** 动态生成：模型可用就写，不行退回模板；时间按本机时区。 */
     val feed by lazy {
         dev.lily.app.feed.FeedEngine(
             store = feedStore,
-            settings = { settings.current },
+            settings = ::primaryRole,
             llm = llm,
             scope = scope,
             appName = app.getString(R.string.app_name),
-            // 自拍/他拍拿头像当参考图：只锁长相与体型，衣服、场景、动作可以变。
+            // 外貌参考图优先；没有才用头像当身份锚点。
             portraitFile = { portrait.displayFile() },
-            generate = { prompt, reference, size -> generateImage(prompt, reference, size) },
+            appearanceRefs = { appearanceRefs.files() },
+            generate = { prompt, references, size -> generateImage(prompt, references, size) },
         )
     }
 
@@ -527,12 +624,25 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
     /** 动态收藏：本机单独一个文件，不动动态库与记忆。 */
     val savedPosts by lazy { dev.lily.app.feed.SavedPostsStore(File(app.filesDir, "saved_posts.json")) }
 
+    /** 发一条用户动态：附件复制、落库、失败清理都在这里，界面只管调用与展示结果。 */
+    val feedPublisher by lazy {
+        dev.lily.app.feed.FeedPublisher(
+            store = feedStore,
+            photos = feedPhotos,
+            onPublished = { post ->
+                // 不立刻回应：先记下「过一会儿再来看看」。
+                feedReactions.schedule(post.id)
+                feedMemory.extract(post.id)
+            },
+        )
+    }
+
     /** 动态 → 记忆自动抽取；情绪只更新关系心情。 */
     val feedMemory by lazy {
         dev.lily.app.feed.FeedMemory(
             store = feedStore,
             memory = memory,
-            settings = { settings.current },
+            settings = ::primaryRole,
             llm = llm,
             scope = scope,
             onMood = { mood, basis -> relationship.setMood(mood, basis, System.currentTimeMillis()) },
@@ -543,7 +653,7 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
     val feedReactions by lazy {
         dev.lily.app.feed.FeedReactions(
             store = feedStore,
-            settings = { settings.current },
+            settings = ::primaryRole,
             llm = llm,
             scope = scope,
             session = session,
@@ -579,7 +689,7 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
 
     val proactiveScheduler by lazy {
         ProactiveScheduler(app, nextAt = {
-            val on = settings.current.relation.proactive || agentDirectory.agents.value.any { it.relation.proactive }
+            val on = agentDirectory.profiles.value.any { it.deletedAt == null && !it.blocked && it.relation.proactive }
             if (on) System.currentTimeMillis() + ProactiveScheduler.PROACTIVE_INTERVAL_MS else null
         })
     }
@@ -614,33 +724,7 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
     }
 
     /** 主动开口：频率上限、免打扰、话术守卫都在这里；失败只写日志。 */
-    val proactive by lazy {
-        ProactiveEngine(
-            store = relationship,
-            settings = { settings.current },
-            session = session,
-            notify = {
-                notifier.showProactive(
-                    it,
-                    agentId = AgentDirectory.PRIMARY_ID,
-                    agentName = settings.current.persona.nameOr(app.getString(R.string.app_name)),
-                )
-            },
-            llm = llm,
-            scope = scope,
-            uiVisible = uiVisible,
-            appName = app.getString(R.string.app_name),
-            decisionFile = File(app.filesDir, "proactive/last-decision.json"),
-            // 你的生日：当天她要主动开口。
-            myBirthday = { myProfile.state.value.birthday },
-            // 主动开口时她也能顺手发一张图或一条动态。
-            sendImage = { description, selfie -> chatImages.generateAndPost(description, selfie) },
-            postDynamic = { text -> postDynamic(text) },
-            // 她记着要回头问的事：到期了就兑现。
-            hooks = hookStoreFor(AgentDirectory.PRIMARY_ID),
-            hookContext = { hook -> dreamStore.contextText(hook.anchorLineId) },
-        )
-    }
+    val proactive get() = checkNotNull(conversation(AgentDirectory.PRIMARY_ID)).proactive
 
     /**
      * 她发一条动态。
@@ -692,18 +776,7 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
 
     private val dreamScheduler by lazy { DreamScheduler(app) { dreamStore.config() } }
 
-    val dream by lazy {
-        DreamEngine(
-            memory = memory,
-            settings = { settings.current },
-            llm = llm,
-            store = dreamStore,
-            rules = rules,
-            scope = scope,
-            appName = app.getString(R.string.app_name),
-            onSchedule = dreamScheduler::schedule,
-        )
-    }
+    val dream get() = checkNotNull(conversation(AgentDirectory.PRIMARY_ID)).dream
 
     /** 充电 + 息屏时补做梦；进程在时有效，其余情况靠每晚的闹钟。 */
     private val idleReceiver = object : BroadcastReceiver() {
@@ -726,19 +799,8 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
     lateinit var startup: Deferred<Unit>
         private set
 
-    private var cachedAgent: Pair<Pair<AppSettings, McpSelection>, Agent>? = null
-
-    /** The agent for the current settings, rebuilt when they change; null until both models are configured. */
-    @Synchronized
-    fun agent(): Agent? {
-        val current = settings.current
-        if (!current.configured) return null
-        val key = current.copy(memoryEmbedding = MemoryEmbeddingSettings()) to mcpSettings.current
-        cachedAgent?.let { (k, agent) -> if (k == key) return agent }
-        val agent = newAgent(current, session, checkNotNull(conversation(AgentDirectory.PRIMARY_ID)).memorySearch, relationship, sentinel, mcpFor(key.second), AgentDirectory.PRIMARY_ID, primary = true)
-        cachedAgent = key to agent
-        return agent
-    }
+    /** 主角色的 agent；和其它角色走同一段装配，只是 id 是 primary。 */
+    fun agent(): Agent? = conversation(AgentDirectory.PRIMARY_ID)?.agent()
 
     /** 她可用表情的精简目录；空库返回空串，不占提示词。 */
     private fun stickerCatalogNote(): String {
@@ -753,39 +815,48 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
     }
 
     private fun newAgent(
-        current: AppSettings,
+        current: RoleSettings,
         session: AgentSession,
         memory: MemoryStore,
         relationship: RelationshipStore,
         sentinel: PolicySentinel,
         tools: McpToolProvider?,
         agentId: String,
-        primary: Boolean,
     ): Agent {
         // 少样本池是这个角色自己的：她的示范里只有她说过的话。
         val samples = styleSamplesFor(agentId)
         // 联网与读链接跟着整包走；没接这一项就不给工具，她也就不会假装查得到。
-        val webCapability = dev.lily.app.web.WebCapabilityFactory.of(current)
+        val runtime = RuntimeCapabilities(current.base, current.persona)
+        val webCapability = dev.lily.app.web.WebCapabilityFactory.of(runtime)
         val webSearch: (suspend (String) -> String)? =
-            if (webCapability == null) null else { query: String -> webCapability.search(query) }
+            if (webCapability == null || !runtime.of(VendorCapability.WEB_SEARCH).available) {
+                null
+            } else {
+                { query: String -> webCapability.search(query) }
+            }
         val readUrl: (suspend (String) -> String)? =
-            if (webCapability == null) null else { url: String -> webCapability.read(url) }
+            if (webCapability == null || !runtime.of(VendorCapability.READ_URL).available) {
+                null
+            } else {
+                { url: String -> webCapability.read(url) }
+            }
         return LilyAgent(
             chat = llm.create(
-                current.chat.toModelConfig(ModelRole.CHAT).copy(
+                runtime.chatModel(ModelRole.CHAT).copy(
                     // 按人设长度收紧硬上限：偏短句 350、偏细腻 700；正常回复远低于上限，只挡超长输出。
                     maxTokens = if (current.persona.length == dev.lily.app.persona.Length.SHORT) 350 else 700,
                 ),
             ),
             // 操作模型只用来读屏、点按钮：温度按用途压到 0，不跟聊天那个可调值走。
-            operator = llm.create(current.operator.toModelConfig(ModelRole.OPERATOR).copy(temperature = ModelTuning.OPERATOR)),
+            operator = llm.create(runtime.operatorModel().copy(temperature = ModelTuning.OPERATOR)),
             device = device,
             memory = memory,
             skills = skills,
             sentinel = sentinel,
             users = session,
             reminders = reminderScheduler,
-            config = current.agentConfig().copy(phoneTasks = primary),
+            // 只有主角色能替用户操作手机：这是能力边界，不是身份分支。
+            config = current.agentConfig().copy(phoneTasks = agentId == AgentDirectory.PRIMARY_ID),
             persona = dev.lily.app.persona.PersonaPrompt.rewrite(
                 dev.lily.agent.Prompts.DEFAULT_PERSONA,
                 current.persona,
@@ -798,8 +869,8 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
             ),
             idFactory = runIds::next,
             lastInteraction = { relationship.state.value.previousContactAt.takeIf { it > 0 } },
-            // 时间按她所在的城市算（临时所在地优先），认不出城市才退回设备时区。
-            zone = { dev.lily.app.life.CharacterTime.zone(settings.current.life) },
+            // 时间按这个角色对应的城市算；她的作息、问候都以这条为唯一来源。
+            zone = { dev.lily.app.life.CharacterTime.zone(current.life) },
             // 易变段：关系状态 + 用户本人档案。用户档案只读 StateFlow，改完下一次回复就生效，
             // 不需要重建 Agent，也不会动到稳定前缀的缓存。
             contextNotes = {
@@ -821,7 +892,8 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
             // 「她的身体」：设备给不了就不给她这个工具，她也就不会假装能做到。
             // 一体化时还要求整包真的有生图这一项：DeepSeek 包没有，就不接管发图。
             sendImage = if (current.image.enabled && imageCapabilityAvailable(current)) {
-                { description, selfie -> chatImages.generateAndPost(description, selfie) }
+                val images = checkNotNull(conversation(agentId)).chatImages
+                { description, selfie -> images.generateAndPost(description, selfie) }
             } else {
                 null
             },
@@ -868,6 +940,8 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
                     dev.lily.app.device.DeviceNarrator.nowPlayingSection(now.title, now.artist, now.playing)
                 }
             },
+            // 同一会话固定缓存键：长人设、长记忆都在前缀里，稳定键更容易命中缓存。
+            cacheKey = "agent:$agentId",
         )
     }
 
@@ -877,8 +951,8 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
      * 生图是整包里唯一可以单独指定的一项：不因为 DeepSeek 没有生图接口就关掉，
      * 只看「发图」那套有没有可用的 Key。自定义模式同理。
      */
-    private fun imageCapabilityAvailable(current: AppSettings): Boolean =
-        current.image.enabled && imageApiKey(current).isNotBlank()
+    private fun imageCapabilityAvailable(current: RoleSettings): Boolean =
+        current.image.enabled && current.runtime.of(VendorCapability.IMAGE).available
 
     /** 把 agent 的日程查询翻译成一句能直接读的答案。 */
     private suspend fun calendarQueryText(scope: String): String {
@@ -953,18 +1027,13 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
         }
     }
 
-    /** 默认角色的会话外壳；彻底删除后可丢弃重建，让记忆索引与缓存一起换新。 */
-    private var primaryConversation: Conversation? = null
-
-    private val otherConversations = mutableMapOf<String, Conversation>()
+    /** 所有会话，主角色也在里面；主角色只是 id=primary。 */
+    private val conversations = mutableMapOf<String, Conversation>()
 
     @Synchronized
-    internal fun conversation(id: String): Conversation? = when {
-        id == AgentDirectory.PRIMARY_ID ->
-            primaryConversation ?: Conversation(id).also { primaryConversation = it }
-        agentDirectory.find(id) != null -> otherConversations.getOrPut(id) { Conversation(id) }
-        else -> null
-    }
+    internal fun conversation(id: String): Conversation? =
+        if (id != AgentDirectory.PRIMARY_ID && agentDirectory.find(id) == null) null
+        else conversations.getOrPut(id) { Conversation(id) }
 
     /** 发送那一下的「呼」。短音走 SoundPool，按下就响。 */
     internal val chatSounds by lazy { dev.lily.app.ChatSounds(app) }
@@ -990,7 +1059,11 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
                 stickerFile = { id -> stickers.stickers.value.firstOrNull { it.id == id }?.file },
                 stickerNote = { stickerCatalogNote() },
                 historyFile = groupHistoryFile(id),
-                zone = { dev.lily.app.life.CharacterTime.zone(settings.current.life) },
+                // 群里的时区按**正在说话的那个人**取；每个人有自己的城市。
+                zone = { agentId -> dev.lily.app.life.CharacterTime.zone(
+                    conversation(agentId)?.profile()?.life
+                        ?: agentDirectory.primary.value.life,
+                ) },
             )
         }
     }
@@ -1007,17 +1080,12 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
     }
 
     /** 界面上显示的名字：平时用她的昵称，没设就用应用名。 */
-    internal fun agentName(id: String): String = when (id) {
-        AgentDirectory.PRIMARY_ID -> settings.current.persona.nameOr(app.getString(R.string.app_name))
-        else -> agentDirectory.find(id)?.persona?.nameOr(app.getString(R.string.app_name)).orEmpty()
-    }
+    internal fun agentName(id: String): String =
+        agentDirectory.find(id)?.persona?.nameOr(app.getString(R.string.app_name)).orEmpty()
 
     /** 这个人还在不在。删进最近删除、或已经彻底删掉，都算不在 —— 通知不该把她拉出来。 */
-    internal fun isAgentAvailable(id: String): Boolean {
-        if (id == AgentDirectory.PRIMARY_ID) return agentDirectory.primaryState().deletedAt == null
-        // 档案已经不在了（彻底删除）或进了最近删除，都算不可用。
-        return agentDirectory.find(id)?.let { it.deletedAt == null } ?: false
-    }
+    internal fun isAgentAvailable(id: String): Boolean =
+        agentDirectory.find(id)?.deletedAt == null
 
     /** 删除的第一段：移入「最近删除」，只打时间戳，一个字节都不删。 */
     internal fun trashAgent(id: String): Boolean = agentDirectory.trash(id)
@@ -1036,123 +1104,68 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
      */
     @Synchronized
     internal fun purgeAgent(id: String): Boolean {
-        if (id == AgentDirectory.PRIMARY_ID) return purgePrimary()
-        if (!agentDirectory.remove(id)) return false
-        otherConversations.remove(id)
+        val old = conversations.remove(id)
+        if (id == AgentDirectory.PRIMARY_ID) {
+            // 主角色不能从索引里摘掉：档案回到出厂，数据全清。
+            if (!agentDirectory.resetPrimary()) return false
+        } else if (!agentDirectory.remove(id)) {
+            return false
+        }
         // 她的示例池也跟着走：人没了，语气也不该留着。
         styleSampleStores.remove(id)
         // 记着要问的那件事也不留：人没了，没人去问。
         hookStores.remove(id)
         dreamStores.remove(id)
-        runCatching { File(app.filesDir, "agents/$id").deleteRecursively() }
-        runCatching { File(externalRoot, "agents/$id").deleteRecursively() }
-        // 万一以后聊天记录挪出 agents/ 目录，这里兜底一起删。
-        runCatching { chatHistoryFile(id).delete() }
-        runCatching { File(app.filesDir, "memory-vectors/$id.bin").delete() }
+        // 数据按清单里的每角色位置清：主角色在根目录，其余在 agents/<id>，技能与配置不在其中。
+        UserData.rolePaths(id, app.filesDir, externalRoot).forEach { runCatching { it.deleteRecursively() } }
+        if (id == AgentDirectory.PRIMARY_ID) {
+            // 动态（含配图）与收藏也属于她；这是整台设备唯一的一条流。
+            runCatching { File(externalRoot, "feed").deleteRecursively() }
+            runCatching { File(app.filesDir, "saved_posts.json").delete() }
+            feedStore.reset()
+            savedPosts.reset()
+        }
         forgetAgentInGroups(id)
+
+        // 会话外壳丢弃：内存里的消息行、关系、头像、发图配额与 Agent 缓存一起换新，
+        // 下次取用时按空档案重建，不会挂着她删之前的记录。
+        runCatching { old?.session?.resetConversation() }
+        scope.launch(Dispatchers.IO) { runCatching { old?.relationship?.reset() } }
         return true
     }
 
-    /**
-     * 默认角色也可以被彻底删掉：她的会话、相册、记忆、头像都清，
-     * 设定回到出厂 —— 否则"删了"只是从列表里藏起来，她还会被再次创建出来。
-     */
-    @Synchronized
-    private fun purgePrimary(): Boolean {
-        // 默认角色的数据不在 agents/primary：记忆、照片、生成图、通话、做梦都在各自的根目录。
-        runCatching { memoryDir.deleteRecursively() }
-        runCatching { File(app.filesDir, "agents/${AgentDirectory.PRIMARY_ID}").deleteRecursively() }
-        runCatching { File(externalRoot, "agents/${AgentDirectory.PRIMARY_ID}").deleteRecursively() }
-        runCatching { File(app.filesDir, "memory-vectors/${AgentDirectory.PRIMARY_ID}.bin").delete() }
-        styleSampleStores.remove(AgentDirectory.PRIMARY_ID)
-        hookStores.remove(AgentDirectory.PRIMARY_ID)
-        dreamStores.remove(AgentDirectory.PRIMARY_ID)
-        runCatching { File(app.filesDir, "photos").deleteRecursively() }
-        runCatching { File(app.filesDir, "images").deleteRecursively() }
-        runCatching { File(app.filesDir, "calls").deleteRecursively() }
-        runCatching { File(externalRoot, "dream").deleteRecursively() }
-        runCatching { File(app.filesDir, "portrait").deleteRecursively() }
-        // 动态（含配图）、生活图库、语音录音与动态收藏也属于她。
-        runCatching { File(externalRoot, "feed").deleteRecursively() }
-        runCatching { File(externalRoot, "scenery").deleteRecursively() }
-        runCatching { File(app.filesDir, "audio").deleteRecursively() }
-        runCatching { File(app.filesDir, "saved_posts.json").delete() }
-        // 聊天记录也不留：主角色的历史不在 agents/ 目录下，要单独删。
-        runCatching { chatHistoryFile(AgentDirectory.PRIMARY_ID).delete() }
-        forgetAgentInGroups(AgentDirectory.PRIMARY_ID)
-
-        // 磁盘清完还要清内存：消息行、关系、头像、发图配额与 Agent 缓存；
-        // 会话外壳一并丢弃，下次取用时按空记忆重建，不会挂着她删之前的记录。
-        session.resetConversation()
-        portrait.reset()
-        chatImageStore.reset()
-        chatImages.reset()
-        scenery.reset()
-        feedStore.reset()
-        savedPosts.reset()
-        cachedAgent = null
-        primaryConversation = null
-        scope.launch(Dispatchers.IO) { runCatching { relationship.reset() } }
-
-        // 设定回到出厂，她以空白档案重新出现，而不是带着旧记忆「重生」。
-        runCatching { settings.save(settings.current.copy(persona = AppSettings().persona)) }
-        return agentDirectory.clearPrimary()
-    }
-
-    /** 启动时清掉已经过了保留期的她。 */
+    /** 启动时清掉已经过了保留期的她，再按引用关系清一次孤儿目录。 */
     internal fun purgeExpiredAgents(keepDays: Int) {
         val keep = keepDays * 24L * 60L * 60L * 1000L
         agentDirectory.expiredIds(keep).forEach { runCatching { purgeAgent(it) } }
+        // 档案读不出来（列表为空）时清扫函数会自行跳过，避免把所有人删光。
+        val known = agentDirectory.profiles.value.map { it.id }.toSet()
+        runCatching { OrphanData.sweepRoleDirs(app.filesDir, externalRoot, known) }
     }
 
     @Synchronized
     internal fun activeCallAgentId(): String? =
-        if (primaryCall.isInitialized() && call.state.value.active) AgentDirectory.PRIMARY_ID
-        else otherConversations.values.firstOrNull { it.hasActiveCall() }?.id
+        conversations.values.firstOrNull { it.hasActiveCall() }?.id
 
     internal fun isVoiceUsedByAnotherAgent(voice: String, currentId: String): Boolean =
-        (currentId != AgentDirectory.PRIMARY_ID && settings.current.persona.voice == voice) ||
-            agentDirectory.agents.value.any { it.id != currentId && it.persona.voice == voice }
+        agentDirectory.profiles.value.any { it.id != currentId && it.persona.voice == voice }
 
     internal inner class Conversation(val id: String) {
-        val isPrimary = id == AgentDirectory.PRIMARY_ID
-        private val files = File(app.filesDir, "agents/$id")
-        private val external = File(externalRoot, "agents/$id")
-        private fun current(): AppSettings {
-            val shared = settings.current
-            return if (isPrimary) {
-                // 主角色也能单独定发图与背景；没定过就跟随全局默认。
-                val primary = agentDirectory.primaryState()
-                shared.copy(
-                    image = shared.image.copy(
-                        enabled = primary.imagesEnabled ?: shared.image.enabled,
-                    ),
-                    appearance = primary.chatBackground?.let { local ->
-                        shared.appearance.copy(background = local)
-                    } ?: shared.appearance,
-                )
-            } else {
-                checkNotNull(agentDirectory.find(id)).effectiveSettings(shared)
-            }
-        }
+        /** 只用于界面分组：动态只有主角色那一条流。装配逻辑不看它。 */
+        val isPrimary get() = id == AgentDirectory.PRIMARY_ID
+        private val storage = RoleStorage(id)
 
-        val effectiveSettings by lazy {
-            if (isPrimary) {
-                combine(settings.settings, agentDirectory.primary) { shared, primary ->
-                    shared.copy(
-                        image = shared.image.copy(
-                            enabled = primary.imagesEnabled ?: shared.image.enabled,
-                        ),
-                        appearance = primary.chatBackground?.let { local ->
-                            shared.appearance.copy(background = local)
-                        } ?: shared.appearance,
-                    )
-                }.stateIn(scope, SharingStarted.Eagerly, current())
-            } else {
-                combine(settings.settings, agentDirectory.agents) { shared, agents ->
-                    agents.first { it.id == id }.effectiveSettings(shared)
-                }.stateIn(scope, SharingStarted.Eagerly, current())
-            }
+        /** 这个角色当前那一份档案；主角色也是普通一条。 */
+        fun profile(): AgentProfile = agentDirectory.find(id)
+            ?: AgentProfile(id = id, persona = dev.lily.app.persona.PersonaSettings())
+
+        /** 这一刻生效的设置：全局基础设施 + 这个角色自己的档案。 */
+        fun current(): RoleSettings = RoleSettings(settings.current, profile())
+
+        val effectiveSettings: StateFlow<RoleSettings> by lazy {
+            combine(settings.settings, agentDirectory.profiles) { shared, profiles ->
+                RoleSettings(shared, profiles.firstOrNull { it.id == id } ?: profile())
+            }.stateIn(scope, SharingStarted.Eagerly, current())
         }
 
         /**
@@ -1161,11 +1174,7 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
          * null 表示「跟随全局默认」——三态开关（开 / 关 / 跟随），
          * 这样全局改一次默认不会把所有角色单独定过的都抹掉。
          */
-        fun imagesEnabledOverride(): Boolean? {
-            val profile = agentDirectory.find(id)
-            return if (isPrimary) agentDirectory.primaryState().imagesEnabled
-            else profile?.imagesEnabled
-        }
+        fun imagesEnabledOverride(): Boolean? = agentDirectory.find(id)?.imagesEnabled
 
         /** 设置这个角色能不能发图；null 表示回到跟随默认。 */
         fun setImagesEnabled(enabled: Boolean?): Boolean =
@@ -1174,24 +1183,18 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
         /** 群聊里借她一句话；她的发布/来电/私聊记录都不受影响。 */
         internal suspend fun sayInGroup(prompt: String): String? = session.sayOnce(prompt)
 
-        fun saveSettings(value: AppSettings): Boolean {
-            if (!isPrimary) return agentDirectory.update(id, value)
-            val global = settings.current
-            return settings.save(global.copy(
-                persona = value.persona,
-                emojiStyle = value.emojiStyle,
+        /** 保存这个角色自己的设定；整台设备的基础设施不动。 */
+        fun saveSettings(value: RoleSettings): Boolean = agentDirectory.update(id) {
+            it.copy(
+                persona = value.persona.copy(nickname = value.persona.nickname.trim()),
                 life = value.life,
-                // 语速两套朗读引擎共用：只改速度，供应商与两边的 Key/音色都保留。
-                tts = global.tts.withSpeed(value.tts.speed),
-            ))
+                emojiStyle = value.emojiStyle,
+                speechSpeed = value.speechSpeed,
+            )
         }
 
         fun saveRelation(relation: RelationSettings): Boolean {
-            val saved = if (isPrimary) {
-                settings.save(settings.current.copy(relation = relation))
-            } else {
-                agentDirectory.updateRelation(id, relation)
-            }
+            val saved = agentDirectory.updateRelation(id, relation)
             if (saved) {
                 proactiveScheduler.schedule()
                 // 开关一开，答应过的事也该有人去问。
@@ -1201,17 +1204,21 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
         }
 
         val portrait by lazy {
-            if (isPrimary) this@AppGraph.portrait else dev.lily.app.portrait.PortraitStore(File(files, "portrait"))
+            dev.lily.app.portrait.PortraitStore(File(storage.files, "portrait"))
+        }
+        /** 角色外貌参考图：生图时优先用它们锁脸。 */
+        val appearanceRefs by lazy {
+            dev.lily.app.portrait.AppearanceRefsStore(File(storage.files, "appearance"))
         }
         val photos by lazy {
-            if (isPrimary) this@AppGraph.photos else dev.lily.app.media.PhotoStore(File(files, "photos"))
+            dev.lily.app.media.PhotoStore(File(storage.files, "photos"))
         }
         val scenery by lazy {
-            if (isPrimary) this@AppGraph.scenery else dev.lily.app.media.SceneryStore(File(external, "scenery"))
+            dev.lily.app.media.SceneryStore(File(storage.external, "scenery"))
         }
 
         val memory by lazy {
-            if (isPrimary) this@AppGraph.memory else FileMemoryStore(File(external, "memory"))
+            FileMemoryStore(File(storage.external, "memory"))
         }
         val memorySearch by lazy {
             HybridMemoryStore(
@@ -1224,15 +1231,13 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
                 },
             )
         }
-        val relationship by lazy {
-            if (isPrimary) this@AppGraph.relationship else RelationshipStore(memory, scope)
-        }
+        val relationship by lazy { RelationshipStore(memory, scope) }
         val dreamStore by lazy {
             dreamStoreFor(id)
         }
         private val dreamScheduler by lazy { DreamScheduler(app, id, dreamStore::config) }
         val dream by lazy {
-            if (isPrimary) this@AppGraph.dream else DreamEngine(
+            DreamEngine(
                 memory = memory,
                 settings = ::current,
                 llm = llm,
@@ -1244,19 +1249,25 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
             )
         }
         val proactive by lazy {
-            if (isPrimary) this@AppGraph.proactive else ProactiveEngine(
+            ProactiveEngine(
                 store = relationship,
                 settings = ::current,
                 session = session,
-                notify = { text -> notifier.showProactive(text, agentId = id, agentName = current().persona.nameOr(app.getString(R.string.app_name))) },
+                notify = { text ->
+                    notifier.showProactive(
+                        text,
+                        agentId = id,
+                        agentName = profile().persona.nameOr(app.getString(R.string.app_name)),
+                    )
+                },
                 llm = llm,
                 scope = scope,
                 uiVisible = uiVisible,
                 appName = app.getString(R.string.app_name),
-                decisionFile = File(files, "proactive/last-decision.json"),
+                decisionFile = File(storage.files, "proactive/last-decision.json"),
                 myBirthday = { myProfile.state.value.birthday },
-                // 和主 Agent 一样：发图关着就不给她这个工具。
-                sendImage = if (current().image.enabled) {
+                // 发图关着、或整包没有可用的生图通道，就不给她这个工具。
+                sendImage = if (imageCapabilityAvailable(current())) {
                     { description, selfie -> chatImages.generateAndPost(description, selfie) }
                 } else {
                     null
@@ -1268,71 +1279,62 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
             )
         }
 
-        private val sentinel by lazy { newSentinel(session) }
-        private var cached: Pair<AppSettings, Agent>? = null
+        val sentinel by lazy { newSentinel(session) }
+        private var cached: Pair<RoleSettings, Agent>? = null
 
         @Synchronized
-        private fun agent(): Agent? {
+        internal fun agent(): Agent? {
             val current = current()
             if (!current.configured) return null
-            val key = current.copy(memoryEmbedding = MemoryEmbeddingSettings())
+            val key = current.copy(base = current.base.copy(memoryEmbedding = MemoryEmbeddingSettings()))
             cached?.let { (previous, agent) -> if (previous == key) return agent }
-            return newAgent(current, session, memorySearch, relationship, sentinel, tools = null, agentId = id, primary = false).also {
+            return newAgent(current, session, memorySearch, relationship, sentinel, tools = null, agentId = id).also {
                 cached = key to it
             }
         }
 
         val session: AgentSession by lazy {
-            if (isPrimary) {
-                this@AppGraph.session
-            } else {
-                newSession(::agent, { sentinel }, File(File(files, "chat"), "history.json")).apply {
-                    renderReply = { text, itemId -> voice.onReply(text, itemId) }
-                    onUtterance = { role, text, source ->
-                        dream.record(role, text, source)
-                        relationship.record(role, text)
-                        // 明确要图时先开始生成，和模型回复并行，缩短等待；被删/被拉黑的人不再发图。
-                        if (role == "user" && isAgentAvailable(id)) chatImages.prefetch(text)
-                    }
-                    onReply = { text, reply -> if (this@AppGraph.isAgentAvailable(id)) chatImages.afterReply(text, reply) }
-                    onRecall = { text ->
-                        val current = agent()
-                        if (current is LilyAgent) scope.launch(Dispatchers.IO) { runCatching { current.forget(text) } }
-                        dreamStore.forget("user", text)
-                    }
-                    onEdit = { old, new ->
-                        val current = agent()
-                        if (current is LilyAgent) scope.launch(Dispatchers.IO) { runCatching { current.reviseUser(old, new) } }
-                    }
-                    scope.launch(Dispatchers.IO) {
-                        runCatching { relationship.load() }
-                        runCatching { dreamStore.cleanup() }
-                    }
+            newSession(::agent, { sentinel }, storage.history).apply {
+                // 用 lambda 而不是绑定引用：这里的 session 还在懒初始化，
+                // 立刻取 voice 会反过来触发 session，形成递归。
+                renderReply = { parts, itemId -> voice.onReply(parts, itemId) }
+                onUtterance = { role, text, source ->
+                    dream.record(role, text, source)
+                    relationship.record(role, text)
+                    // 明确要图时先开始生成，和模型回复并行，缩短等待；被删/被拉黑的人不再发图。
+                    if (role == "user" && isAgentAvailable(id)) chatImages.prefetch(text)
+                }
+                onReply = { text, reply -> if (this@AppGraph.isAgentAvailable(id)) chatImages.afterReply(text, reply) }
+                onRecall = { text ->
+                    val current = agent()
+                    if (current is LilyAgent) scope.launch(Dispatchers.IO) { runCatching { current.forget(text) } }
+                    dreamStore.forget("user", text)
+                }
+                onEdit = { old, new ->
+                    val current = agent()
+                    if (current is LilyAgent) scope.launch(Dispatchers.IO) { runCatching { current.reviseUser(old, new) } }
+                }
+                scope.launch(Dispatchers.IO) {
+                    runCatching { relationship.load() }
+                    runCatching { dreamStore.cleanup() }
                 }
             }
         }
 
         val callLogs by lazy {
-            if (isPrimary) this@AppGraph.callLogs else dev.lily.app.voice.CallLogStore(File(files, "calls"))
+            dev.lily.app.voice.CallLogStore(File(storage.files, "calls"))
         }
         private val localCall = lazy {
             CallController(app, session, ::current, scope, relationship, callLogs,
                 canStart = { activeCallAgentId() == null })
                 .also { watchCall(id, it) }
         }
-        val call get() = if (isPrimary) this@AppGraph.call else localCall.value
+        val call get() = localCall.value
         fun hasActiveCall(): Boolean = localCall.isInitialized() && localCall.value.state.value.active
 
-        /** 拉黑或已进最近删除的人，不再主动找上来。默认角色走同一套判断。 */
-        private fun silenced(): Boolean {
-            val profile = this@AppGraph.agentDirectory.find(id)
-            if (profile != null) return profile.blocked || profile.deletedAt != null
-            if (id == AgentDirectory.PRIMARY_ID) {
-                val state = this@AppGraph.agentDirectory.primaryState()
-                return state.blocked || state.deletedAt != null
-            }
-            return false
-        }
+        /** 拉黑或已进最近删除的人，不再主动找上来。 */
+        private fun silenced(): Boolean =
+            profile().let { it.blocked || it.deletedAt != null }
 
         fun ringIncoming() {
             if (silenced()) return
@@ -1340,12 +1342,26 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
         }
 
         val voice by lazy {
-            if (isPrimary) this@AppGraph.voice
-            else VoiceMessages(app, session, ::current, scope, { call }, { openCall.value = id }, File(files, "audio"))
+            VoiceMessages(app, session, ::current, scope, { call }, { openCall.value = id }, File(storage.files, "audio"))
+        }
+
+        /** 生成图的唯一实例：本角色的目录。 */
+        val imageStore by lazy {
+            dev.lily.app.image.ChatImageStore(File(storage.files, "images"))
         }
         val chatImages by lazy {
-            if (isPrimary) this@AppGraph.chatImages
-            else newChatImages(session, ::current, portrait, dev.lily.app.image.ChatImageStore(File(files, "images")), scenery)
+            newChatImages(session, ::current, portrait, appearanceRefs, imageStore, scenery)
+        }
+    }
+
+    /** 一个角色的数据落在哪：主角色沿用升级前的根目录，其余各自一个文件夹。 */
+    private inner class RoleStorage(id: String) {
+        val files: File = if (id == AgentDirectory.PRIMARY_ID) app.filesDir else File(app.filesDir, "agents/$id")
+        val external: File = if (id == AgentDirectory.PRIMARY_ID) externalRoot else File(externalRoot, "agents/$id")
+        val history: File = if (id == AgentDirectory.PRIMARY_ID) {
+            File(File(app.filesDir, "chat"), "$id.json")
+        } else {
+            File(File(files, "chat"), "history.json")
         }
     }
 
@@ -1353,12 +1369,9 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
         // 到点该回应的动态也在这趟里补：她刷到别人动态不必等下一次打开 App。
         feedReactions.processDue()
         // 被拉黑的人都先摘出去：她的主动消息不该在拉黑之后还发进来。
-        val spoken = agentDirectory.agents.value.filter { it.deletedAt == null && !it.blocked }
-        val primary = agentDirectory.primaryState()
-        if (settings.current.relation.proactive && primary.deletedAt == null && !primary.blocked) proactive.check()
-        spoken.filter { it.relation.proactive }.forEach { added ->
-            conversation(added.id)?.proactive?.check()
-        }
+        agentDirectory.profiles.value
+            .filter { it.deletedAt == null && !it.blocked && it.relation.proactive }
+            .forEach { profile -> conversation(profile.id)?.proactive?.check() }
     }
 
     /**
@@ -1370,12 +1383,9 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
      * 更晚——重排时看到的是「问完之后的账」，不是「正要问的账」。
      */
     internal fun checkHooks() {
-        val primary = agentDirectory.primaryState()
-        val engines = mutableListOf<dev.lily.app.relationship.ProactiveEngine>()
-        if (primary.deletedAt == null && !primary.blocked) engines += proactive
-        agentDirectory.agents.value
+        val engines = agentDirectory.profiles.value
             .filter { it.deletedAt == null && !it.blocked }
-            .forEach { added -> conversation(added.id)?.proactive?.let { engines += it } }
+            .mapNotNull { profile -> conversation(profile.id)?.proactive }
         if (engines.isEmpty()) {
             runCatching { hookScheduler.schedule() }
             return
@@ -1399,42 +1409,32 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
      */
     private fun nextHookDueAt(): Long? {
         val now = System.currentTimeMillis()
-        val primary = agentDirectory.primaryState()
-        val mine = if (primary.deletedAt == null && !primary.blocked && settings.current.relation.proactive) {
-            hookStoreFor(AgentDirectory.PRIMARY_ID).pending().map { it.effectiveDueAt() }
-        } else {
-            emptyList()
-        }
-        val others = agentDirectory.agents.value
+        val due = agentDirectory.profiles.value
             .filter { it.deletedAt == null && !it.blocked && it.relation.proactive }
-            .flatMap { hookStoreFor(it.id).pending().map { hook -> hook.effectiveDueAt() } }
-        val earliest = (mine + others).minOrNull() ?: return null
+            .flatMap { profile -> hookStoreFor(profile.id).pending().map { it.effectiveDueAt() } }
+        val earliest = due.minOrNull() ?: return null
         return if (earliest > now) earliest else now + dev.lily.app.relationship.HookStore.RETRY_DELAY_MS
     }
 
     /** 有没有已经到期、还没问的钩子。 */
     private fun hasOverdueHook(): Boolean {
         val now = System.currentTimeMillis()
-        val primary = agentDirectory.primaryState()
-        val mine = primary.deletedAt == null && !primary.blocked &&
-            hookStoreFor(AgentDirectory.PRIMARY_ID).due(now).isNotEmpty()
-        val others = agentDirectory.agents.value
+        return agentDirectory.profiles.value
             .filter { it.deletedAt == null && !it.blocked }
             .any { hookStoreFor(it.id).due(now).isNotEmpty() }
-        return mine || others
     }
 
     private fun runDueDreams() {
-        dream.runIfDue()
-        agentDirectory.agents.value
+        agentDirectory.profiles.value
             .filter { it.deletedAt == null && !it.blocked }
-            .forEach { added -> conversation(added.id)?.dream?.runIfDue() }
+            .forEach { profile -> conversation(profile.id)?.dream?.runIfDue() }
     }
 
     /** 系统改时区 / 改时间后，按新的本地时间重排墙钟闹钟（23:30 做梦、主动检查、钩子看门狗）。 */
     fun rearmSchedules() {
-        runCatching { dream.schedule() }
-        agentDirectory.agents.value.forEach { added -> runCatching { conversation(added.id)?.dream?.schedule() } }
+        agentDirectory.profiles.value.forEach { profile ->
+            runCatching { conversation(profile.id)?.dream?.schedule() }
+        }
         runCatching { proactiveScheduler.schedule() }
         runCatching { hookScheduler.schedule() }
         runCatching { scheduleNextFeedReaction() }
@@ -1445,28 +1445,12 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
 
     fun start() {
         startup = scope.async(Dispatchers.IO) { prepareSkills() }
-        session.renderReply = voice::onReply
-        session.onUtterance = { role, text, source ->
-            dream.record(role, text, source)
-            relationship.record(role, text)
-            if (role == "user" && isAgentAvailable(AgentDirectory.PRIMARY_ID)) chatImages.prefetch(text)
+        // 会话回调由 Conversation 装配；先把模型目录刷新一遍（失败静默回退内置表），
+        // 再建主角色会话，这样上下文窗口/思考能力一启动就是真实值。
+        scope.launch(Dispatchers.IO) {
+            refreshModelDirectory()
+            runCatching { session }
         }
-        // 撤回：原话不再进模型历史，也不再进夜间做梦的日志。
-        session.onRecall = { text ->
-            val current = agent()
-            if (current is LilyAgent) scope.launch(Dispatchers.IO) { runCatching { current.forget(text) } }
-            dreamStore.forget("user", text)
-        }
-        // 编辑：模型历史里那句也换成新正文，下一轮不会看见两个版本。
-        session.onEdit = { old, new ->
-            val current = agent()
-            if (current is LilyAgent) scope.launch(Dispatchers.IO) { runCatching { current.reviseUser(old, new) } }
-        }
-        // 发图：优先复用聊天里的旧图，其次生成，最后图库兜底；她已经被删就不再贴。
-        session.onReply = { userText, replyText ->
-            if (isAgentAvailable(AgentDirectory.PRIMARY_ID)) chatImages.afterReply(userText, replyText)
-        }
-        scope.launch(Dispatchers.IO) { runCatching { relationship.load() } }
         // 动态落库后若有未抽取的帖子（离线、模型失败、进程被杀），启动时补一遍。
         feedMemory.extractPending()
         // 她该回应的用户动态（到点没回应的）也补一遍。
@@ -1487,13 +1471,28 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         notifier.createChannels()
-        OverlayController(session, accessibilityDevice, title = { settings.current.persona.nameOr(app.getString(R.string.app_name)) }, uiVisible = uiVisible).start(scope)
+        OverlayController(session, accessibilityDevice, title = { agentName(AgentDirectory.PRIMARY_ID) }, uiVisible = uiVisible).start(scope)
         runCatching { callCapsule.start(scope) }
         scope.launch(Dispatchers.Main.immediate) {
             session.busy.collect { busy -> if (busy) AgentService.start(app) }
         }
         scope.launch(Dispatchers.Main.immediate) { session.approval.collect(notifier::showApproval) }
         scope.launch(Dispatchers.Main.immediate) { session.question.collect(notifier::showQuestion) }
+    }
+
+    /**
+     * 刷新方舟模型目录；没有 Key、离线、接口失败都只是「这次不刷新」。
+     *
+     * 刷新成功会让下一轮对话用上真实上下文窗口和真实思考能力。
+     */
+    private suspend fun refreshModelDirectory() {
+        runCatching {
+            val runtime = settings.current.runtime
+            val chat = runtime.chat()
+            // 只刷新方舟目录；其他厂商的 /models 结构不同，别把结果混进方舟表。
+            if (chat.apiKey.isBlank() || !chat.baseUrl.contains("volces.com")) return@runCatching
+            modelDirectory.refreshIfDue(chat.baseUrl, chat.apiKey)
+        }
     }
 
     private suspend fun prepareSkills() {

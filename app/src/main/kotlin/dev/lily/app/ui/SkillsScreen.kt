@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -76,29 +77,21 @@ fun SkillsScreen(graph: AppGraph, onBack: (() -> Unit)? = null) {
     val palette = LocalLilyPalette.current
     if (onBack != null) BackHandler(onBack = onBack)
     Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = Space.xl, end = Space.page, top = Space.xl),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (onBack != null) {
-                IconButton(onClick = onBack, modifier = Modifier.size(SizeTokens.touchTarget)) {
-                    Icon(
-                        Icons.AutoMirrored.Outlined.ArrowBack,
-                        contentDescription = stringResource(R.string.back),
-                        tint = palette.ink2,
-                    )
+        LilyTopBar(
+            title = stringResource(R.string.skills_title),
+            onBack = onBack,
+            action = {
+                TextButton(
+                    onClick = vm::reload,
+                    enabled = !state.loading,
+                    colors = ButtonDefaults.textButtonColors(contentColor = palette.accent),
+                    modifier = Modifier.heightIn(min = SizeTokens.touchTarget),
+                ) {
+                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(IconSize.sm))
+                    Text(stringResource(R.string.skills_reload), modifier = Modifier.padding(start = Space.xs))
                 }
-            }
-            Text(stringResource(R.string.skills_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            TextButton(
-                onClick = vm::reload,
-                enabled = !state.loading,
-                colors = ButtonDefaults.textButtonColors(contentColor = palette.accent),
-            ) {
-                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(IconSize.sm))
-                Text(stringResource(R.string.skills_reload), modifier = Modifier.padding(start = Space.xs))
-            }
-        }
+            },
+        )
         if (state.loading) {
             // §8：动效词汇表里只有六种，「不知道要多久的忙」用转圈弧，
             // 线性进度条是另造的动效。

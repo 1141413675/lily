@@ -17,7 +17,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
-import dev.lily.app.session.ChatEffect
+import dev.lily.app.text.ChatEffect
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random

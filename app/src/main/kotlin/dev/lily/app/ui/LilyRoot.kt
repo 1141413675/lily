@@ -39,7 +39,11 @@ import androidx.compose.material.icons.outlined.DynamicFeed
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -66,6 +70,7 @@ import dev.lily.app.AppGraph
 import dev.lily.app.R
 import dev.lily.app.chat.Unread
 import dev.lily.app.persona.AgentDirectory
+import dev.lily.app.storage.Persistence
 
 /** 内部路由。底栏只展示动态 / 聊天 / 我的，聊天固定在正中。 */
 enum class Tab(@StringRes val label: Int, val icon: ImageVector) {
@@ -106,7 +111,7 @@ fun LilyRoot(graph: AppGraph) {
     var viewing by remember { mutableStateOf<Pair<AppGraph.Conversation, ViewingImage>?>(null) }
     val conversation = conversationId?.let(graph::conversation)
     val editor = editorId?.let(graph::conversation)
-    // 打开着的对话不算未读：进来先清一次，期间她再说的话也随到随标。
+    // 打开着的对话不算未读：进来先清一次，期间角色再说的话也随到随标。
     LaunchedEffect(conversationId) {
         val id = conversationId ?: return@LaunchedEffect
         graph.conversation(id)?.session?.items?.collect { Unread.markRead(id, it) }
@@ -141,7 +146,7 @@ fun LilyRoot(graph: AppGraph) {
         pageIn.animateTo(1f, if (next > 0) enterSpec else exitSpec)
     }
 
-    // 每次启动清一次「最近删除」里过了保留期的她；调用是幂等的，没有到期的就什么都不做。
+    // 每次启动清一次「最近删除」里过了保留期的角色；调用是幂等的，没有到期的就什么都不做。
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { graph.purgeExpiredAgents(TRASH_KEEP_DAYS) } }
 
     fun openContent(next: Tab) {
@@ -231,10 +236,10 @@ fun LilyRoot(graph: AppGraph) {
     }
     if (creatingAgent) {
         val appName = stringResource(R.string.app_name)
-        val shared by graph.settings.settings.collectAsStateWithLifecycle()
+        val primaryProfile by graph.agentDirectory.primary.collectAsStateWithLifecycle()
         val directory by graph.agentDirectory.agents.collectAsStateWithLifecycle()
         val existingNames = buildList {
-            add(shared.persona.nameOr(appName))
+            add(primaryProfile.persona.nameOr(appName))
             directory.filter { it.deletedAt == null }.forEach { add(it.persona.nameOr(appName)) }
         }
         CreateAgentScreen(
@@ -409,11 +414,11 @@ fun LilyRoot(graph: AppGraph) {
                                 val primaryState by graph.agentDirectory.primary.collectAsStateWithLifecycle()
                                 val appName = stringResource(R.string.app_name)
                                 val roster = buildList {
-                                    // 默认角色也会被删、被拉黑，列表里她和别人一样要讲道理。
+                                    // 默认角色也会被删、被拉黑，列表里角色和别人一样要讲道理。
                                     if (primaryState.deletedAt == null) {
                                         graph.conversation(AgentDirectory.PRIMARY_ID)?.let { primary ->
                                             add(ConversationListEntry(
-                                                primary.id, primarySettings.persona.nameOr(appName), primary.portrait, primary.session,
+                                                primary.id, primaryState.persona.nameOr(appName), primary.portrait, primary.session,
                                                 starred = primaryState.starred,
                                             ))
                                         }
@@ -483,11 +488,56 @@ fun LilyRoot(graph: AppGraph) {
                 },
                 onDelete = {
                     owner.session.removeItem(img.id)
-                    // 她分享的图来自图库，删消息不删图库里的原图。
+                    // 角色分享的图来自图库，删消息不删图库里的原图。
                     if (img.mine) owner.photos.delete(img.file)
                     viewing = null
                 },
             )
+        }
+        // 落盘失败统一提示：任何 store 写不进去都会走到这里，避免「以为存好了」。
+        PersistenceBanner(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        )
+    }
+}
+
+/** 全局的落盘失败提示：显示最近一条，可重试或关闭。 */
+@Composable
+private fun PersistenceBanner(modifier: Modifier = Modifier) {
+    val issues by Persistence.issues.collectAsStateWithLifecycle()
+    val latest = issues.lastOrNull()
+    AnimatedVisibility(
+        visible = latest != null,
+        modifier = modifier,
+        enter = fadeIn(enterTween()) + slideInVertically(slideTween()) { it / 3 },
+        exit = fadeOut(exitTween()) + slideOutVertically(exitSlideTween()) { it / 3 },
+    ) {
+        val issue = latest ?: return@AnimatedVisibility
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.errorContainer,
+            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            tonalElevation = 3.dp,
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = if (issues.size > 1) "${issue.label}失败（还有 ${issues.size - 1} 项）" else "${issue.label}失败",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    issue.detail?.let { detail ->
+                        Text(detail, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                TextButton(onClick = { Persistence.retryAll() }) { Text("重试") }
+                TextButton(onClick = { Persistence.dismiss(issue.key) }) { Text("关闭") }
+            }
         }
     }
 }

@@ -77,6 +77,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -84,19 +86,27 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.lily.api.ApiProtocol
+import dev.lily.api.ImageDetail
 import dev.lily.api.ModelConfig
+import dev.lily.api.ModelDirectory
 import dev.lily.api.ModelRole
+import dev.lily.api.ThinkingEffort
 import dev.lily.app.AppGraph
 import dev.lily.app.R
 import dev.lily.app.appearance.ThemeMode
 import dev.lily.app.settings.ImageSettings
+import dev.lily.app.settings.ModelPurpose
+import dev.lily.app.settings.ModelRequestSettings
 import dev.lily.app.settings.ModelVendor
 import dev.lily.app.settings.ReplyMode
 import dev.lily.app.settings.SettingsForm
 import dev.lily.app.settings.VoiceVendor
 import dev.lily.app.privacy.PrivacyScreen
 import dev.lily.app.wellbeing.WellbeingScreen
+import dev.lily.llm.LlmCapabilities
+import dev.lily.llm.LlmFeature
 import dev.lily.llm.ModelCatalog
+import dev.lily.llm.TemperatureRule
 import kotlinx.coroutines.launch
 import android.content.Context
 import android.content.Intent
@@ -132,7 +142,7 @@ fun SettingsScreen(
     var trashPage by remember { mutableStateOf(false) }
     var wellbeingPage by remember { mutableStateOf(false) }
     var privacyPage by remember { mutableStateOf(false) }
-    // 无障碍服务是「她能操作手机」的前提：这里给一个能直达系统开关的入口。
+    // 无障碍服务是「角色能操作手机」的前提：这里给一个能直达系统开关的入口。
     val context = LocalContext.current
     var accessibilityOn by remember { mutableStateOf(accessibilityEnabled(context)) }
     // 日历授权状态：没授权就说没授权，别含糊。
@@ -253,25 +263,12 @@ fun SettingsScreen(
     }
 
     Column(Modifier.fillMaxSize()) {
-        // 返回与标题固定在顶部，长列表滚到底也还能返回。
-        Row(
-            Modifier.fillMaxWidth().padding(start = Space.xl, end = Space.xl, top = Space.xl),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (onBack != null) {
-                IconButton(onClick = onBack, modifier = Modifier.size(SizeTokens.touchTarget)) {
-                    Icon(
-                        Icons.AutoMirrored.Outlined.ArrowBack,
-                        contentDescription = stringResource(R.string.back),
-                        tint = LocalLilyPalette.current.ink2,
-                        modifier = Modifier.size(IconSize.lg),
-                    )
-                }
-            }
-            Text(stringResource(R.string.nav_me), style = MaterialTheme.typography.titleLarge)
-            Spacer(Modifier.weight(1f))
-            LilyMark()
-        }
+        // 返回与标题固定在顶部，长列表滚到底也还能返回；一级页标题走 display 28。
+        LilyPageHeader(
+            title = stringResource(R.string.nav_me),
+            onBack = onBack,
+            action = { LilyMark() },
+        )
         Column(
             // §4：页面左右边距 Space.page 20；分组间距 Space.block 28。
             Modifier.weight(1f).verticalScroll(rememberScrollState())
@@ -298,7 +295,7 @@ fun SettingsScreen(
             SettingsHomeGroup("高级设置") {
                 SettingsHomeRow(
                     stringResource(R.string.settings_models_entry), Icons.Outlined.Tune,
-                    if (stored.chat.configured) "已配置" else "未配置",
+                    if (stored.configured) "已配置" else "未配置",
                 ) { models = true }
                 SettingsHomeRow(stringResource(R.string.settings_skills_entry), Icons.Outlined.Extension) {
                     skills = true
@@ -373,7 +370,8 @@ internal fun SettingsHomeRow(
         // §4：列表行最小高 52dp。
         Modifier.fillMaxWidth().heightIn(min = SizeTokens.rowSingle)
             .clip(RoundedCornerShape(Radius.lg))
-            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { role = Role.Button }
+            .pressClickable(pressedScale = 0.98f, onClick = onClick)
             .padding(horizontal = Space.xs, vertical = Space.sm),
         horizontalArrangement = Arrangement.spacedBy(Space.sm),
         verticalAlignment = Alignment.CenterVertically,
@@ -407,6 +405,7 @@ internal fun SettingsSubpage(
     onBack: () -> Unit,
     scroll: Boolean = true,
     action: (@Composable () -> Unit)? = null,
+    scrollState: androidx.compose.foundation.ScrollState? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     BackHandler(onBack = onBack)
@@ -415,7 +414,9 @@ internal fun SettingsSubpage(
         Column(
             Modifier
                 .weight(1f)
-                .then(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                .then(
+                    if (scroll) Modifier.verticalScroll(scrollState ?: rememberScrollState()) else Modifier,
+                )
                 .padding(start = Space.page, top = Space.lg, end = Space.page, bottom = Space.block),
             verticalArrangement = Arrangement.spacedBy(Space.group),
             content = content,
@@ -458,7 +459,14 @@ internal fun SettingsRow(
     Row(
         // §4：单行 52dp，带说明是双行 64dp。
         modifier.fillMaxWidth().heightIn(min = if (description != null) SizeTokens.rowDouble else SizeTokens.rowSingle)
-            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+            .then(
+                if (onClick != null) {
+                    Modifier.semantics { role = Role.Button }
+                        .pressClickable(pressedScale = 0.98f, onClick = onClick)
+                } else {
+                    Modifier
+                },
+            )
             .padding(vertical = Space.sm),
         horizontalArrangement = Arrangement.spacedBy(Space.lg),
         verticalAlignment = Alignment.CenterVertically,
@@ -659,9 +667,9 @@ private fun DialogueScreen(graph: AppGraph, onBack: () -> Unit) {
         next.toSettings()?.let { p ->
             store.save(
                 store.current.copy(
-                    replyMode = next.replyMode,
-                    replyModeChosen = next.replyModeChosen,
-                    replyModeNotice = next.replyModeNotice,
+                    replyMode = next.base.replyMode,
+                    replyModeChosen = next.base.replyModeChosen,
+                    replyModeNotice = next.base.replyModeNotice,
                     maxSteps = p.maxSteps,
                     learnFromSuccess = next.learnFromSuccess,
                 ),
@@ -669,7 +677,7 @@ private fun DialogueScreen(graph: AppGraph, onBack: () -> Unit) {
         }
     }
     SettingsSubpage(stringResource(R.string.settings_group_dialog), onBack) {
-        if (form.replyModeNotice) {
+        if (form.base.replyModeNotice) {
             Surface(shape = RoundedCornerShape(Radius.md), color = LocalLilyPalette.current.surface2) {
                 Column(Modifier.fillMaxWidth().padding(Space.lg)) {
                     Text(
@@ -678,7 +686,7 @@ private fun DialogueScreen(graph: AppGraph, onBack: () -> Unit) {
                         color = LocalLilyPalette.current.ink2,
                     )
                     TextButton(
-                        onClick = { persist(form.copy(replyModeNotice = false)) },
+                        onClick = { persist(form.copy(base = form.base.copy(replyModeNotice = false))) },
                         modifier = Modifier.align(Alignment.End).tapTarget(),
                     ) {
                         Text("知道了", style = MaterialTheme.typography.labelMedium)
@@ -687,8 +695,12 @@ private fun DialogueScreen(graph: AppGraph, onBack: () -> Unit) {
             }
         }
         SettingsGroup("回复方式") {
-            ReplyModeSection(form.replyMode) {
-                persist(form.copy(replyMode = it, replyModeChosen = true, replyModeNotice = false))
+            ReplyModeSection(form.base.replyMode) {
+                persist(
+                    form.copy(
+                        base = form.base.copy(replyMode = it, replyModeChosen = true, replyModeNotice = false),
+                    ),
+                )
             }
         }
         SettingsGroup("主动操作") {
@@ -896,9 +908,15 @@ internal fun FieldLabel(label: String, content: @Composable () -> Unit) {
 @Composable
 internal fun ModelSection(
     model: SettingsForm.ModelForm,
-    purpose: dev.lily.app.settings.ModelPurpose,
+    purpose: ModelPurpose,
     onChange: (SettingsForm.ModelForm) -> Unit,
     onVendor: (ModelVendor) -> Unit,
+    /** 请求层的用户选择：思考强度 / 图片精细度；由上层整份传入并回写。 */
+    modelRequest: ModelRequestSettings = ModelRequestSettings(),
+    onModelRequest: (ModelRequestSettings) -> Unit = {},
+    /** 模型目录：只读「是否即将下线」，手动刷新入口也走它。 */
+    directory: ModelDirectory? = null,
+    refreshDirectory: (suspend (String, String) -> Boolean)? = null,
 ) {
     var showKey by remember { mutableStateOf(false) }
     var vendorMenu by remember { mutableStateOf(false) }
@@ -910,6 +928,27 @@ internal fun ModelSection(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val custom = model.vendor == ModelVendor.CUSTOM
+    // 能力表是唯一事实源：界面不自己判断「这家能不能思考、温度怎么发」。
+    val capabilityConfig = remember(model.baseUrl, model.model, model.apiKey, model.protocol, model.vendor) {
+        ModelConfig(
+            role = if (purpose == ModelPurpose.OPERATOR) ModelRole.OPERATOR else ModelRole.CHAT,
+            baseUrl = model.baseUrl,
+            model = model.model,
+            apiKey = model.apiKey,
+            protocol = model.protocol,
+            // 自定义端点没有固定方言：交给能力表按协议 / 地址推断。
+            family = model.vendor.takeIf { it != ModelVendor.CUSTOM }?.family,
+        )
+    }
+    val temperatureRule = remember(capabilityConfig) { LlmCapabilities.temperatureRule(capabilityConfig) }
+    val temperatureEnabled =
+        temperatureRule is TemperatureRule.Free || temperatureRule is TemperatureRule.Clamped
+    val temperatureNote = when (val rule = temperatureRule) {
+        TemperatureRule.Free -> null
+        is TemperatureRule.Clamped -> "可填 ${rule.range.start} 到 ${rule.range.endInclusive}，超出会夹到范围内再发。"
+        is TemperatureRule.Fixed -> rule.note
+        is TemperatureRule.Unsupported -> rule.note
+    }
     // 候选按用途分流：聊天列聊天的，操作只列能看图的（方舟那边标得准）。
     val choices = remember(model.vendor, purpose, fetched) {
         val base = if (model.vendor == ModelVendor.ARK) {
@@ -981,6 +1020,15 @@ internal fun ModelSection(
             }
         }
     }
+    // 目录按需刷新：只认方舟的接口，别家的地址发过去也拿不到东西。
+    ModelDirectoryNotice(
+        directory = directory,
+        modelId = model.model,
+        baseUrl = model.baseUrl,
+        apiKey = model.apiKey,
+        allowRefresh = purpose == ModelPurpose.CHAT && model.vendor == ModelVendor.ARK,
+        refresh = refreshDirectory,
+    )
     if (custom) {
         Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
             FilterChip(
@@ -1025,13 +1073,27 @@ internal fun ModelSection(
         LilyTextField(
             value = model.temperature,
             onValueChange = { onChange(model.copy(temperature = it)) },
-            isError = !model.temperatureValid,
-            supportingText = if (!model.temperatureValid) ({ Text(stringResource(R.string.settings_invalid_number)) }) else null,
+            // 固定值 / 忽略温度的模型，输入框灰置，原因写在下面。
+            enabled = temperatureEnabled,
+            isError = temperatureEnabled && !model.temperatureValid,
+            supportingText = if (temperatureEnabled && !model.temperatureValid) {
+                ({ Text(stringResource(R.string.settings_invalid_number)) })
+            } else {
+                null
+            },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
+        temperatureNote?.let { SettingsNote(it) }
     }
+    // 两项请求能力都按能力表灰置：不支持的厂商 / 模型点不动，并写明原因。
+    ModelRequestChips(
+        config = capabilityConfig,
+        purpose = purpose,
+        request = modelRequest,
+        onChange = onModelRequest,
+    )
     if (!custom) {
         OutlinedButton(
             enabled = !fetching && (model.apiKey.isNotBlank() || model.vendor.keyOptional),
@@ -1064,6 +1126,111 @@ internal fun ModelSection(
     }
     if (model.vendor in failed) LilyErrorNotice(stringResource(R.string.models_fetch_failed))
     SettingsNote(stringResource(R.string.models_key_hint, model.vendor.keyHintText))
+}
+
+/**
+ * 请求层两项：思考强度与图片精细度。
+ *
+ * 支持与否只看 [LlmCapabilities.report]：不支持就把胶囊灰置，并在下面写明原因。
+ * 自定义接法与一体化接法共用这一份，不各写一套。
+ */
+@Composable
+internal fun ModelRequestChips(
+    config: ModelConfig,
+    purpose: ModelPurpose,
+    request: ModelRequestSettings,
+    onChange: (ModelRequestSettings) -> Unit,
+) {
+    val features = remember(config) {
+        LlmCapabilities.report(config).associateBy { it.feature }
+    }
+    val operator = purpose == ModelPurpose.OPERATOR
+    val thinking = if (operator) request.operatorThinking else request.chatThinking
+    val imageDetail = if (operator) request.operatorImageDetail else request.chatImageDetail
+    FieldLabel("思考强度") {
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+            ThinkingEffort.entries.forEach { effort ->
+                LilyChip(
+                    selected = thinking == effort,
+                    onClick = {
+                        onChange(
+                            if (operator) request.copy(operatorThinking = effort)
+                            else request.copy(chatThinking = effort),
+                        )
+                    },
+                    enabled = features[LlmFeature.THINKING]?.supported == true,
+                    label = when (effort) {
+                        ThinkingEffort.OFF -> "关"
+                        ThinkingEffort.LOW -> "轻"
+                        ThinkingEffort.MEDIUM -> "中"
+                        ThinkingEffort.HIGH -> "深"
+                    },
+                )
+            }
+        }
+        features[LlmFeature.THINKING]?.takeIf { !it.supported }?.let { SettingsNote(it.note) }
+    }
+    FieldLabel("图片精细度") {
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+            ImageDetail.entries.forEach { detail ->
+                LilyChip(
+                    selected = imageDetail == detail,
+                    onClick = {
+                        onChange(
+                            if (operator) request.copy(operatorImageDetail = detail)
+                            else request.copy(chatImageDetail = detail),
+                        )
+                    },
+                    enabled = features[LlmFeature.IMAGE_DETAIL]?.supported == true,
+                    label = when (detail) {
+                        ImageDetail.AUTO -> "厂商默认"
+                        ImageDetail.LOW -> "看大意"
+                        ImageDetail.HIGH -> "读小字"
+                    },
+                )
+            }
+        }
+        features[LlmFeature.IMAGE_DETAIL]?.takeIf { !it.supported }?.let { SettingsNote(it.note) }
+    }
+}
+
+/** 「即将下线」提示与手动刷新入口；目录本身不可观察，刷新成功后自己重读一次。 */
+@Composable
+internal fun ModelDirectoryNotice(
+    directory: ModelDirectory?,
+    modelId: String,
+    baseUrl: String,
+    apiKey: String,
+    allowRefresh: Boolean,
+    refresh: (suspend (String, String) -> Boolean)?,
+) {
+    var refreshing by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var tick by remember { mutableStateOf(0) }
+    val scope = rememberCoroutineScope()
+    val retiring = remember(modelId, tick, directory) { directory?.retiringNotice(modelId) }
+    retiring?.let { SettingsNote(it) }
+    if (!allowRefresh || refresh == null) return
+    TextButton(
+        enabled = !refreshing && apiKey.isNotBlank(),
+        onClick = {
+            refreshing = true
+            message = null
+            scope.launch {
+                val ok = refresh(baseUrl, apiKey)
+                refreshing = false
+                message = if (ok) "模型目录已更新" else "这次没刷新成功，稍后再试"
+                if (ok) tick++
+            }
+        },
+    ) {
+        if (refreshing) {
+            SpinningArc(description = stringResource(R.string.models_fetching))
+        } else {
+            Text("刷新模型目录")
+        }
+    }
+    message?.let { SettingsNote(it) }
 }
 
 /**

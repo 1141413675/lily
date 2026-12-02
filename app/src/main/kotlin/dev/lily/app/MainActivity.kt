@@ -51,7 +51,7 @@ class MainActivity : ComponentActivity() {
             LilyTheme(mode = settings.appearance.mode) {
                 Box(Modifier.fillMaxSize()) {
                     LilyRoot(graph)
-                    // 第一次她真要操作手机时，讲清楚读屏和悬浮窗两件事。
+                    // 第一次角色真要操作手机时，讲清楚读屏和悬浮窗两件事。
                     HandsGuide(graph)
                     // 年龄声明只问一次；确认前不让人往下用，也不和未成年人模式互相抢焦点。
                     AgeGateScreen()
@@ -83,7 +83,7 @@ class MainActivity : ComponentActivity() {
             graph.openCall.value = graph.activeCallAgentId()
         } else if (openChat) {
             val target = chatAgentId ?: AgentDirectory.PRIMARY_ID
-            // 她已经不在列表里（进了最近删除或被彻底删掉），就别打开一个空对话。
+            // 角色已经不在列表里（进了最近删除或被彻底删掉），就别打开一个空对话。
             if (graph.isAgentAvailable(target)) graph.openChat.value = target
         }
     }

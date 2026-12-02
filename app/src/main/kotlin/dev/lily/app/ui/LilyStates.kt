@@ -39,6 +39,8 @@ internal fun LilyEmptyState(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     card: Boolean = false,
+    /** 第二句补充说明；有就按 bodySmall 挂在主句下面，不用另起一套空态。 */
+    detail: String? = null,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
 ) {
@@ -49,15 +51,23 @@ internal fun LilyEmptyState(
                 Modifier.size(SizeTokens.touchTarget).background(palette.accentSoft, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(icon, contentDescription = null, tint = palette.accentOnSoft)
+                Icon(icon, contentDescription = null, tint = palette.accentOnSoft, modifier = Modifier.size(IconSize.nav))
             }
         }
         Text(
             text,
             style = MaterialTheme.typography.bodyMedium,
-            color = palette.ink2,
+            color = palette.ink,
             textAlign = TextAlign.Center,
         )
+        if (detail != null) {
+            Text(
+                detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.ink2,
+                textAlign = TextAlign.Center,
+            )
+        }
         if (onAction != null && actionLabel != null) {
             TextButton(onClick = onAction, modifier = Modifier.tapTarget()) {
                 Text(actionLabel)

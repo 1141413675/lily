@@ -37,7 +37,7 @@ import dev.lily.hands.LilyAccessibilityService
 import kotlinx.coroutines.flow.first
 
 /**
- * 第一次真要她操作手机时的引导：把「她能看到屏幕内容」讲明白，并给两个系统开关的入口——
+ * 第一次真要角色操作手机时的引导：把「角色能看到屏幕内容」讲明白，并给两个系统开关的入口——
  * 无障碍服务，以及显示在其他应用上层（切到别的 App 时也能看到悬浮窗）。
  *
  * 只在一个安装里提示一次；两个开关都已经打开时不打扰。
@@ -150,7 +150,7 @@ private fun PermissionRow(label: String, granted: Boolean, action: String?, onCl
     }
 }
 
-/** 系统里是否已经勾上她的无障碍服务。 */
+/** 系统里是否已经勾上角色的无障碍服务。 */
 private fun accessibilityOn(context: Context): Boolean {
     if (LilyAccessibilityService.instance.value != null) return true
     val enabled = AndroidSettings.Secure.getString(

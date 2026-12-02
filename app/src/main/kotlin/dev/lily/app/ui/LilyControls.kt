@@ -151,11 +151,13 @@ internal fun LilyChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     label: String,
+    enabled: Boolean = true,
 ) {
     val palette = LocalLilyPalette.current
     FilterChip(
         selected = selected,
         onClick = onClick,
+        enabled = enabled,
         label = { Text(label) },
         shape = RoundedCornerShape(Radius.sm),
         modifier = modifier.heightIn(min = SizeTokens.touchTarget),
