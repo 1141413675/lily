@@ -170,7 +170,11 @@ internal fun ChatScreen(
     val rows = remember(items) { chatTimeline(items) }
     // 首次进入时的最后一条：之后新到的消息才逐条入场，历史消息交给页面转场。
     val enterFromId = remember { items.maxOfOrNull { it.id } ?: 0L }
-    val listState = rememberLazyListState()
+    val listState = rememberLazyListState(
+        // 进来就直接落在最新一条：不要从第 0 条一路滚下来，
+        // 那会把整段历史都走一遍合成动画，看起来就是闪屏。
+        initialFirstVisibleItemIndex = if (rows.isEmpty()) 0 else rows.size + if (busy) 1 else 0,
+    )
     val showJumpToBottom by remember { derivedStateOf { listState.canScrollForward } }
     // 换会话时清掉回复与编辑态，编辑中的那条不能跟到别人的对话里。
     LaunchedEffect(conversation.id) {
@@ -200,13 +204,56 @@ internal fun ChatScreen(
     LaunchedEffect(session) {
         session.effects.collect { effect = it.toScreenEffect() }
     }
+    // 是否跟着最新消息走。用户自己上滑看旧消息就松开，滑回底部再自动咬住。
+    var followBottom by remember { mutableStateOf(true) }
+    // 这次进入后的第一次定位：直接跳，不做动画。
+    var didPosition by remember { mutableStateOf(false) }
+    // 只认手指拖动：程序滚动和新内容撑高都会改变 canScrollForward，不能拿它判断意图。
+    LaunchedEffect(listState) {
+        listState.interactionSource.interactions.collect { interaction ->
+            if (interaction is androidx.compose.foundation.interaction.DragInteraction.Start) {
+                followBottom = false
+            }
+        }
+    }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.canScrollForward }.collect { canForward ->
+            // 真的到底了就恢复跟随。
+            if (!canForward) followBottom = true
+        }
+    }
     LaunchedEffect(rows.size, busy) {
         if (rows.isEmpty()) return@LaunchedEffect
-        // 只有停在底部附近才自动跟随；翻旧消息时不把人拽回去。
-        val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-        if (lastVisible >= rows.lastIndex) {
-            // 有日期分隔时整体下移一位；打字气泡再多一位。
-            listState.animateScrollToItem(rows.size + if (busy) 1 else 0)
+        // 自己刚发了东西：一定要看见它。她接话时只在原本贴底的情况下跟随。
+        if (senderKey(items.last()) == 0) followBottom = true
+        if (!followBottom) return@LaunchedEffect
+        // 长文本、分享卡、图片要等测量完才知道多高：先滚一次，再在接下来几帧里盯住，
+        // 只要还没到底就继续贴上去。中途用户自己上滑就放手。
+        val index = rows.size + if (busy) 1 else 0
+        if (!didPosition) {
+            didPosition = true
+            // 首次落位不要动画，否则最后一屏也会滑一下。
+            listState.scrollToItem(index, BottomOffset)
+        } else {
+            listState.animateScrollToItem(index, BottomOffset)
+        }
+    }
+    // 消息高度是测量后才确定的（长文本换行、图片解码、工具卡长出来）。
+    // 光靠条数变化会漏掉「条数没变但变高了」，所以盯着布局：
+    // 只要还跟着底部、又确实能往上滚，就贴到最后一条的末尾。
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            Triple(
+                listState.canScrollForward,
+                listState.isScrollInProgress,
+                listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index,
+            )
+        }.collect { (canForward, scrolling, lastIndex) ->
+            if (!followBottom || !canForward || scrolling) return@collect
+            val count = listState.layoutInfo.totalItemsCount
+            if (count > 0 && lastIndex != null) {
+                listState.scrollToItem(count - 1, BottomOffset)
+            }
         }
     }
     LaunchedEffect(approval?.id) {
@@ -231,22 +278,6 @@ internal fun ChatScreen(
             }
         }.getOrNull()
         return (fromProvider ?: "表情").substringBeforeLast('.')
-    }
-
-    fun sendPhoto(uri: Uri) {
-        scope.launch(Dispatchers.IO) {
-            val temp = copyToCache(uri) ?: return@launch
-            val saved = conversation.photos.save(temp)
-            temp.delete()
-            if (saved != null) withContext(Dispatchers.Main) {
-                session.postImage(saved.absolutePath)
-                tray = ComposerTray.NONE
-            }
-        }
-    }
-
-    val galleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
-        uris.forEach(::sendPhoto)
     }
 
     // 转发：文字、表情、语音、动态卡直接落到对方会话；图片先复制一份，删原图不会连带删掉转发件。
@@ -277,12 +308,13 @@ internal fun ChatScreen(
         Toast.makeText(context, "已转发给${graph.agentName(target.id)}", Toast.LENGTH_SHORT).show()
     }
 
-    // 拍照问她的视觉链路：只发压缩后的一张静帧；失败就退回文字，不留下错误提示。
+    // 发图/拍照都要先读画面：她得真的看见，才接得住下一句。
     fun currentSettings() = conversation.effectiveSettings.value
     val vision = remember {
         VisionDescriber(
             config = {
-                currentSettings().vision.toModelConfig(ModelRole.CHAT)
+                currentSettings().runtime.visionModel()
+                    .toModelConfig(ModelRole.CHAT)
                     .takeIf { it.model.isNotBlank() && it.baseUrl.isNotBlank() }
             },
             systemPrompt = {
@@ -299,13 +331,95 @@ internal fun ChatScreen(
         )
     }
 
+    /**
+     * 她看过的一张照片写成一条普通记忆，走现有的 Markdown + 向量索引管线。
+     *
+     * 一句话就够，带时间；同一张图按内容哈希只记一次。
+     * 写失败只影响这条记忆，不影响发图与对话。
+     */
+    fun rememberPhoto(path: String, description: String) {
+        val line = description.trim().lineSequence().firstOrNull()?.trim().orEmpty()
+        if (line.isBlank()) return
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val file = File(path).takeIf { it.isFile } ?: return@runCatching
+                val digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(file.readBytes()).take(8)
+                    .joinToString("") { "%02x".format(it) }
+                val permalink = "photos/$digest"
+                if (conversation.memory.read(permalink) != null) return@runCatching
+                val now = System.currentTimeMillis()
+                val stamp = java.text.SimpleDateFormat("yyyy年M月d日 HH:mm", java.util.Locale.CHINA).format(java.util.Date(now))
+                conversation.memory.write(
+                    dev.lily.api.Note(
+                        title = "用户发来的照片（$stamp）",
+                        permalink = permalink,
+                        tags = listOf("照片"),
+                        observations = listOf(
+                            dev.lily.api.Observation(
+                                category = "photo",
+                                content = "$stamp，用户发来一张照片，画面里是：${line.take(160)}",
+                                tags = listOf("照片"),
+                                context = "用户发的图",
+                            ),
+                        ),
+                        updatedAtMillis = now,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun sendPhoto(uri: Uri) {
+        scope.launch(Dispatchers.IO) {
+            val temp = copyToCache(uri) ?: return@launch
+            val saved = conversation.photos.save(temp)
+            temp.delete()
+            if (saved == null) return@launch
+            withContext(Dispatchers.Main) {
+                session.postImage(saved.absolutePath)
+                tray = ComposerTray.NONE
+            }
+            // 只把图放进去她看不见；先让视觉模型读一遍，再把画面交给她应一句。
+            val jpeg = VisionJpeg.normalize(File(saved.absolutePath))
+            val detail = currentSettings().base.modelRequest.chatImageDetail
+            val line = jpeg?.let { vision.describe(it, VisionDescriber.DEFAULT_QUESTION, detail = detail) }
+                ?: vision.answerTextOnly(VisionDescriber.DEFAULT_QUESTION)
+            if (line != null) {
+                withContext(Dispatchers.Main) { session.seenImage(line) }
+                rememberPhoto(saved.absolutePath, line)
+            }
+        }
+    }
+
+    /** 拍照后没问她问题：至少把画面记住，下一句她仍然知道这张图。 */
+    fun learnImage(path: String) {
+        scope.launch(Dispatchers.IO) {
+            val jpeg = VisionJpeg.normalize(File(path)) ?: return@launch
+            val detail = currentSettings().base.modelRequest.chatImageDetail
+            val line = vision.describe(jpeg, VisionDescriber.DEFAULT_QUESTION, detail = detail) ?: return@launch
+            withContext(Dispatchers.Main) { session.noteImageContext(line) }
+            rememberPhoto(path, line)
+        }
+    }
+
+    val galleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        uris.forEach(::sendPhoto)
+    }
+
+    // 「看图」浮层问出来的那一句同样要留住画面：下一句她不能装作没看过。
     fun askAbout(path: String, question: String) {
         scope.launch {
             looking = true
             try {
                 val jpeg = withContext(Dispatchers.IO) { VisionJpeg.normalize(File(path)) }
-                val line = if (jpeg != null) vision.describe(jpeg, question) else null
+                val detail = currentSettings().base.modelRequest.chatImageDetail
+                val line = if (jpeg != null) vision.describe(jpeg, question, detail = detail) else null
                 val reply = line ?: vision.answerTextOnly(question) ?: "这张我没看清。"
+                if (line != null) {
+                    session.noteImageContext(line)
+                    rememberPhoto(path, line)
+                }
                 withContext(Dispatchers.Main) {
                     session.postAssistant(reply, MessageSource.REPLY)
                 }
@@ -387,12 +501,13 @@ internal fun ChatScreen(
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
-                    // 浮动「回到底部」出现时给列表垫高，避免盖住最后一条消息。
+                    // 底部留白必须固定：它一旦跟着「能不能继续滚」变化，
+                    // 就会和滚动位置互相触发，表现为进聊天页后整页狂闪。
                     contentPadding = PaddingValues(
                         start = Space.page,
                         end = Space.page,
                         top = Space.lg,
-                        bottom = if (showJumpToBottom) 64.dp else Space.md,
+                        bottom = Space.md,
                     ),
                 ) {
                     if (rows.isNotEmpty()) item(key = "day") { DayDivider() }
@@ -493,7 +608,7 @@ internal fun ChatScreen(
                 }
                 if (showJumpToBottom) {
                     Surface(
-                        onClick = { scope.launch { listState.animateScrollToItem(rows.size) } },
+                        onClick = { scope.launch { listState.animateScrollToItem(rows.size, BottomOffset) } },
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.surface,
                         border = androidx.compose.foundation.BorderStroke(SizeTokens.hairline, MaterialTheme.colorScheme.outlineVariant),
@@ -635,7 +750,11 @@ internal fun ChatScreen(
                     if (draft.isNotBlank()) draft = ""
                     askAbout(path, question)
                 },
-                onDismiss = { askShot = null },
+                // 关掉提问框也把画面记下来：图已经发给她了，下一句她该知道。
+                onDismiss = {
+                    askShot = null
+                    learnImage(path)
+                },
             )
         }
         if (showVisionIntro) {
@@ -704,6 +823,14 @@ private fun ChatImageFeedbackRow(
 
 /** 看图浮层要记的消息 id 与归属：用户照片删除时连文件一起删，她分享的图只删这条消息。 */
 internal data class ViewingImage(val id: Long, val file: String, val mine: Boolean)
+
+/**
+ * 贴到底部用的滚动偏移。
+ *
+ * LazyList 把它和条目起点相加；[Int.MAX_VALUE] 会溢出成负数，反而回到顶部。
+ * 取一个足够大、又不会溢出的值即可。
+ */
+private const val BottomOffset = 1_000_000
 
 /** 气泡分组只看谁在说：文字、语音、图片、表情都算同一方的连续发言。 */
 internal fun senderKey(item: ChatItem): Int = when (item) {

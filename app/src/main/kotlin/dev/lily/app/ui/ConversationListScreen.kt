@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForwardIos
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.DropdownMenu
@@ -132,28 +133,22 @@ internal fun ConversationListScreen(
         return
     }
     Column(Modifier.fillMaxSize().background(palette.surface)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = Space.page, top = Space.xl, end = Space.lg, bottom = Space.md),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = stringResource(R.string.nav_chat),
-                style = MaterialTheme.typography.titleLarge,
-                color = palette.ink,
-                modifier = Modifier.weight(1f).semantics { heading() },
-            )
-            IconButton(onClick = { searching = true }) {
-                Icon(
-                    Icons.Outlined.Search,
-                    contentDescription = "搜索聊天记录",
-                    tint = palette.ink,
-                    modifier = Modifier.size(IconSize.xl),
-                )
-            }
-            IconButton(onClick = onStartCreate) {
-                Icon(Icons.Outlined.Add, contentDescription = "添加角色", tint = palette.ink, modifier = Modifier.size(IconSize.xl))
-            }
-        }
+        LilyPageHeader(
+            title = stringResource(R.string.nav_chat),
+            action = {
+                IconButton(onClick = { searching = true }, modifier = Modifier.size(SizeTokens.touchTarget)) {
+                    Icon(
+                        Icons.Outlined.Search,
+                        contentDescription = "搜索聊天记录",
+                        tint = palette.ink,
+                        modifier = Modifier.size(IconSize.lg),
+                    )
+                }
+                IconButton(onClick = onStartCreate, modifier = Modifier.size(SizeTokens.touchTarget)) {
+                    Icon(Icons.Outlined.Add, contentDescription = "添加角色", tint = palette.ink, modifier = Modifier.size(IconSize.lg))
+                }
+            },
+        )
         PullToRefreshBox(
             isRefreshing = refreshing,
             onRefresh = refresh,
@@ -185,6 +180,19 @@ internal fun ConversationListScreen(
                         entry = entry,
                         lastReadId = readAt[entry.id] ?: 0L,
                     ) { onOpenConversation(entry.id) }
+                }
+                if (conversations.isEmpty()) {
+                    item {
+                        LilyEmptyState(
+                            text = "还没有私聊。",
+                            detail = "添加一个角色，对话会出现在这里。",
+                            modifier = Modifier.fillMaxWidth()
+                                .padding(horizontal = Space.page, vertical = Space.block),
+                            icon = Icons.Outlined.Add,
+                            actionLabel = "添加角色",
+                            onAction = onStartCreate,
+                        )
+                    }
                 }
             }
         }
@@ -327,7 +335,7 @@ private fun ConversationRowMenu(
 private fun GroupEntryRow(count: Int, memberIds: List<String>, unread: Int, onClick: () -> Unit) {
     val palette = LocalLilyPalette.current
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
+        modifier = Modifier.fillMaxWidth().pressClickable(pressedScale = 0.98f, onClick = onClick)
             .padding(horizontal = Space.page, vertical = Space.lg),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -351,7 +359,12 @@ private fun GroupEntryRow(count: Int, memberIds: List<String>, unread: Int, onCl
             UnreadBadge(unread)
             Spacer(Modifier.width(Space.sm))
         }
-        Text("›", color = palette.ink2, fontSize = 18.sp)
+        Icon(
+            Icons.Outlined.ChevronRight,
+            contentDescription = null,
+            tint = palette.ink2,
+            modifier = Modifier.size(IconSize.md),
+        )
     }
 }
 
@@ -364,16 +377,17 @@ internal fun UnreadBadge(count: Int) {
     if (count <= 0) return
     val palette = LocalLilyPalette.current
     Box(
-        Modifier.size(if (count > 9) 22.dp else 18.dp).clip(CircleShape).background(palette.danger)
+        Modifier.size(if (count > 9) SizeTokens.badgeWide else SizeTokens.badge)
+            .clip(CircleShape).background(palette.danger)
             .semantics { contentDescription = "$count 条未读" },
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = if (count > 99) "99+" else count.toString(),
             color = Color.White,
-            fontSize = 11.sp,
-            lineHeight = 13.sp,
-            fontWeight = FontWeight.Bold,
+            fontSize = TypeScale.micro.size,
+            lineHeight = TypeScale.micro.line,
+            fontWeight = FontWeight.Medium,
         )
     }
 }

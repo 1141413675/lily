@@ -29,7 +29,7 @@ sealed class ChatItem {
     data class UserSticker(
         override val id: Long,
         val file: String,
-        /** 她给这条表情贴的反应。 */
+        /** 角色给这条表情贴的反应。 */
         val reaction: String? = null,
     ) : ChatItem()
 
@@ -37,7 +37,7 @@ sealed class ChatItem {
     data class UserImage(
         override val id: Long,
         val file: String,
-        /** 她给这张照片贴的反应。 */
+        /** 角色给这张照片贴的反应。 */
         val reaction: String? = null,
     ) : ChatItem()
 
@@ -59,11 +59,11 @@ sealed class ChatItem {
         val reaction: String? = null,
         /** 群聊里这句是谁说的；私聊恒为 null，读旧数据也安全。 */
         val from: String? = null,
-        /** 这句是她回话、主动开口，还是追一件没聊完的事；旧数据按回话算。 */
+        /** 这句是角色回话、主动开口，还是追一件没聊完的事；旧数据按回话算。 */
         val source: MessageSource = MessageSource.REPLY,
     ) : ChatItem()
 
-    /** 她分享的生活/景区图：左对齐，与用户照片同一套尺寸与看图流程。 */
+    /** 角色分享的生活/景区图：左对齐，与用户照片同一套尺寸与看图流程。 */
     data class AssistantImage(
         override val id: Long,
         val file: String,
@@ -71,7 +71,7 @@ sealed class ChatItem {
         val reaction: String? = null,
     ) : ChatItem()
 
-    /** 她发来的表情：与用户表情同一尺寸，无气泡；[from] 只在群聊里用来标是谁发的。 */
+    /** 角色发来的表情：与用户表情同一尺寸，无气泡；[from] 只在群聊里用来标是谁发的。 */
     data class AssistantSticker(
         override val id: Long,
         val file: String,
@@ -244,59 +244,5 @@ object StepText {
     }
 }
 
-/**
- * 「看情况」时模型在回复首行写的呈现标记：`[语音]` / `[文字]`。
- * 标记只用于客户端决定文字还是语音气泡，不展示、不写进记忆。
- */
-object ReplyPresentation {
-    private val voice = Regex("""^\s*\[(语音|voice)\]\s*""", RegexOption.IGNORE_CASE)
-    private val text = Regex("""^\s*\[(文字|text)\]\s*""", RegexOption.IGNORE_CASE)
-    private val react = Regex("""\[\[\s*react\s*[:：]\s*([^\]\s]{1,8})\s*\]\]""", RegexOption.IGNORE_CASE)
-    private val effect = Regex("""\[\[\s*effect\s*[:：]\s*([a-zA-Z]{3,16})\s*\]\]""", RegexOption.IGNORE_CASE)
-    private val sticker = Regex("""\[\[\s*sticker\s*[:：]\s*([A-Za-z0-9_-]{1,40})\s*\]\]""", RegexOption.IGNORE_CASE)
-
-    /** 面板里能贴的六个表情；模型写别的表情时只去掉标记，不贴。 */
-    val REACTIONS = listOf("❤️", "😂", "🥺", "😮", "😢", "👍")
-
-    /** 返回去掉标记后的正文；第二项 null 表示模型没写标记。 */
-    fun parse(raw: String): Pair<String, Boolean?> {
-        val head = raw.trimStart()
-        if (voice.containsMatchIn(head)) return head.replaceFirst(voice, "").trimStart() to true
-        if (text.containsMatchIn(head)) return head.replaceFirst(text, "").trimStart() to false
-        return raw to null
-    }
-
-    /**
-     * 她给用户消息贴的表情：正文里写成 `[[react:😂]]`。
-     *
-     * 标记总是从正文里去掉；只有面板里那六个才真的贴上去。
-     */
-    fun parseReaction(raw: String): Pair<String, String?> {
-        val matches = react.findAll(raw).toList()
-        if (matches.isEmpty()) return raw to null
-        val emoji = matches.mapNotNull { it.groupValues[1].trim().takeIf { e -> e in REACTIONS } }.lastOrNull()
-        var clean = raw
-        matches.asReversed().forEach { clean = clean.removeRange(it.range) }
-        return clean.replace(Regex("""[ \t]{2,}"""), " ").trim() to emoji
-    }
-
-    /** `[[effect:stars]]`：去掉标记，返回要放的那一个彩蛋。 */
-    fun parseEffect(raw: String): Pair<String, ChatEffect?> {
-        val matches = effect.findAll(raw).toList()
-        if (matches.isEmpty()) return raw to null
-        val hit = matches.mapNotNull { ChatEffects.fromMarker(it.groupValues[1]) }.lastOrNull()
-        var clean = raw
-        matches.asReversed().forEach { clean = clean.removeRange(it.range) }
-        return clean.replace(Regex("""[ \t]{2,}"""), " ").trim() to hit
-    }
-
-    /** `[[sticker:st-xxxx]]`：去掉标记，返回表情库里的 id。 */
-    fun parseSticker(raw: String): Pair<String, String?> {
-        val matches = sticker.findAll(raw).toList()
-        if (matches.isEmpty()) return raw to null
-        val id = matches.lastOrNull()?.groupValues?.get(1)?.trim()
-        var clean = raw
-        matches.asReversed().forEach { clean = clean.removeRange(it.range) }
-        return clean.replace(Regex("""[ \t]{2,}"""), " ").trim() to id
-    }
-}
+// 呈现标记、贴表情、彩蛋、表情包、清唱等协议标记统一由 dev.lily.app.text.ReplyParser 解析，
+// 这里不再各自保留一份正则。

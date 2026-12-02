@@ -1,6 +1,8 @@
 package dev.lily.app.chat
 
 import android.content.Context
+import dev.lily.app.storage.AtomicFile
+import dev.lily.app.storage.Persistence
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -8,9 +10,6 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.io.File
-import java.io.FileOutputStream
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.util.UUID
 
 /**
@@ -62,6 +61,7 @@ data class GroupChat(
  */
 class GroupChatStore internal constructor(private val file: File) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val issueKey = "groups:${file.absolutePath}"
     private var loadFailed = false
     private val _groups = MutableStateFlow(load())
     val groups: StateFlow<List<GroupChat>> = _groups.asStateFlow()
@@ -140,7 +140,7 @@ class GroupChatStore internal constructor(private val file: File) {
         return save(remaining)
     }
 
-    /** 她被人彻底删掉时，把她的 id 从所有群里摘掉，群本身不留空壳。 */
+    /** 角色被人彻底删掉时，把 id 从所有群里摘掉，群本身不留空壳。 */
     fun forgetAgent(agentId: String): Boolean {
         val affected = _groups.value.filter { it.memberIds.contains(agentId) }
         if (affected.isEmpty()) return true
@@ -168,32 +168,28 @@ class GroupChatStore internal constructor(private val file: File) {
         } else {
             emptyList()
         }
-    } catch (_: Exception) {
+    } catch (e: Exception) {
         loadFailed = true
+        // 读坏了之后所有保存都会失败；先提示，别让建群/改名看起来成功了。
+        Persistence.failed(issueKey, "群聊列表读取", e)
         emptyList()
     }
 
     private fun save(groups: List<GroupChat>): Boolean {
-        if (loadFailed) return false
-        val directory = file.parentFile ?: return false
-        var staging: File? = null
-        try {
-            if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) return false
-            val snapshot = json.encodeToString(ListSerializer(GroupChat.serializer()), groups)
-                .toByteArray(Charsets.UTF_8)
-            val temp = File.createTempFile("group-chats-", ".tmp", directory)
-            staging = temp
-            FileOutputStream(temp).use { stream ->
-                stream.write(snapshot)
-                stream.fd.sync()
-            }
-            Files.move(temp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } catch (_: Exception) {
+        if (loadFailed) {
+            Persistence.failed(issueKey, "群聊列表保存")
             return false
-        } finally {
-            staging?.let { runCatching { it.delete() } }
+        }
+        val snapshot = runCatching {
+            json.encodeToString(ListSerializer(GroupChat.serializer()), groups).toByteArray(Charsets.UTF_8)
+        }.getOrNull()
+        if (snapshot == null || !AtomicFile.write(file, snapshot)) {
+            // 内存保持旧列表；重试时用同一份快照再写。
+            Persistence.failed(issueKey, "群聊列表保存", retry = { save(groups) })
+            return false
         }
         _groups.value = groups
+        Persistence.resolved(issueKey)
         return true
     }
 

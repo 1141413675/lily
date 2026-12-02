@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * 每个对话读到哪一条：只记最后一个「她开口」的 id，不回写聊天记录本身。
+ * 每个对话读到哪一条：只记最后一个「角色开口」的 id，不回写聊天记录本身。
  *
  * 私聊按角色 id 记，群聊按 [groupKey] 记，两种 key 不会撞。
  * 存在本机 SharedPreferences（`unread`），进程重启后红点不会凭空消失；
@@ -55,7 +55,7 @@ object Unread {
             id to at
         }.toMap()
 
-    /** 打开着的对话：她刚说的那句也算读过了。 */
+    /** 打开着的对话：角色刚说的那句也算读过了。 */
     fun markRead(conversation: String, items: List<ChatItem>) {
         val last = items.maxOfOrNull { item -> if (item.speaksToUser()) item.id else 0L }
             ?.takeIf { it > 0 } ?: return
@@ -64,12 +64,12 @@ object Unread {
         _readAt.value = _readAt.value + (conversation to last)
     }
 
-    /** 未读数：只算她开口的那几条；自己的消息不产生红点。 */
+    /** 未读数：只算角色开口的那几条；自己的消息不产生红点。 */
     fun count(items: List<ChatItem>, lastReadId: Long): Int =
         items.count { it.speaksToUser() && it.id > lastReadId }
 
     /**
-     * 她主动送到眼前的那些行：文字、语音、图片、表情都算，群聊里也一样。
+     * 角色主动送到眼前的那些行：文字、语音、图片、表情都算，群聊里也一样。
      * 进度、错误、提问是过程行，不产生红点。
      */
     private fun ChatItem.speaksToUser(): Boolean = when (this) {

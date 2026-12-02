@@ -116,7 +116,7 @@ private fun ChatSearchRow(hit: ChatSearchHit, speaker: String, onClick: () -> Un
     val palette = LocalLilyPalette.current
     Row(
         Modifier.fillMaxWidth()
-            .clickable(onClick = onClick)
+            .pressClickable(pressedScale = 0.98f, onClick = onClick)
             .padding(vertical = Space.sm),
         horizontalArrangement = Arrangement.spacedBy(Space.sm),
         verticalAlignment = Alignment.Top,

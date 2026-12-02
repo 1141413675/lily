@@ -66,17 +66,11 @@ class AgentConversationIsolationTest {
 
     @Test fun `additional conversations retain their own rows and edits when switching roles`() {
         val context = RuntimeEnvironment.getApplication()
-        // Simulate the installed primary settings without invoking the Android keystore in this test.
-        fun installedSettings() = SettingsStore(
-            context.getSharedPreferences("settings", Context.MODE_PRIVATE),
-            context.getSharedPreferences("conversation-test-secrets", Context.MODE_PRIVATE),
-        )
-        val primaryStore = installedSettings()
-        val original = primaryStore.current.copy(persona = PersonaSettings(nickname = "小鱼", bio = "原人设"))
-        primaryStore.save(original)
-
         val graph = AppGraph(context)
         try {
+            // 主角色的设定现在也住在 AgentDirectory 里，和加进来的人同一条模型。
+            val original = PersonaSettings(nickname = "小鱼", bio = "原人设")
+            assertTrue(graph.agentDirectory.update(AgentDirectory.PRIMARY_ID) { it.copy(persona = original) })
             val firstProfile = assertNotNull(graph.agentDirectory.create(PersonaSettings(nickname = "海风")))
             val secondProfile = assertNotNull(graph.agentDirectory.create(PersonaSettings(nickname = "月光")))
             val primary = assertNotNull(graph.conversation(AgentDirectory.PRIMARY_ID))
@@ -95,10 +89,10 @@ class AgentConversationIsolationTest {
             assertEquals(listOf("月光的对话"), second.session.items.value.filterIsInstance<ChatItem.Assistant>().map { it.text })
 
             val edited = firstProfile.persona.copy(bio = "海风的新设定")
-            assertTrue(first.saveSettings(firstProfile.effectiveSettings(original).copy(persona = edited)))
+            assertTrue(first.saveSettings(firstProfile.effective(dev.lily.app.settings.AppSettings()).copy(persona = edited)))
             assertEquals(edited, graph.agentDirectory.find(firstProfile.id)?.persona)
             assertEquals(secondProfile.persona, graph.agentDirectory.find(secondProfile.id)?.persona)
-            assertEquals(original.persona, installedSettings().current.persona)
+            assertEquals(original, graph.agentDirectory.find(AgentDirectory.PRIMARY_ID)?.persona)
         } finally {
             graph.scope.cancel()
         }

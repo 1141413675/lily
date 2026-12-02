@@ -96,6 +96,44 @@ class AgentSessionTest {
         override suspend fun forgetTurn(userMessage: String) = Unit
     }
 
+    /** 先逐字吐两句，再给完整 Reply 或失败。 */
+    private class StreamingAgent(private val fail: Boolean) : Agent {
+        override suspend fun handle(userMessage: String, listener: AgentListener, stop: StopSignal) {
+            listener.onDelta("t", "你")
+            listener.onDelta("t", "你好")
+            if (fail) listener.onEvent(AgentEvent.Failed("t", "连接断了")) else listener.onEvent(AgentEvent.Reply("t", "你好呀"))
+        }
+
+        override suspend fun runPhoneTask(
+            goal: String,
+            skillName: String?,
+            listener: AgentListener,
+            stop: StopSignal,
+        ): AgentEvent.PhoneTaskFinished = AgentEvent.PhoneTaskFinished("t", false, "", 0)
+
+        override suspend fun forgetTurn(userMessage: String) = Unit
+    }
+
+    @Test fun `streaming deltas update one row and the final reply replaces it`() = runTest(UnconfinedTestDispatcher()) {
+        val s = session(StreamingAgent(fail = false))
+        assertIs<AgentSession.Submit.Started>(s.submit("hi"))
+        advanceUntilIdle()
+        val assistants = s.items.value.filterIsInstance<ChatItem.Assistant>()
+        assertEquals(1, assistants.size)
+        assertEquals("你好呀", assistants.single().text)
+    }
+
+    @Test fun `a failed stream keeps the partial text instead of dropping it`() = runTest(UnconfinedTestDispatcher()) {
+        val s = session(StreamingAgent(fail = true))
+        assertIs<AgentSession.Submit.Started>(s.submit("hi"))
+        advanceUntilIdle()
+        val assistants = s.items.value.filterIsInstance<ChatItem.Assistant>()
+        assertEquals(1, assistants.size)
+        assertEquals("你好", assistants.single().text)
+        assertTrue(s.items.value.any { it is ChatItem.Error })
+        assertFalse(s.busy.value)
+    }
+
     @Test fun `debug run without models still ends with terminal events`() = runTest(UnconfinedTestDispatcher()) {
         val s = session(null)
         assertFalse(s.runPhoneTask("打开设置", null, "r1"))

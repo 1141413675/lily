@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -25,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.EmojiEmotions
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.MoreHoriz
@@ -157,7 +159,7 @@ private fun GroupRow(graph: AppGraph, group: GroupChat, onClick: () -> Unit) {
     val readAt by Unread.readAt.collectAsStateWithLifecycle()
     val unread = Unread.count(items, readAt[Unread.groupKey(group.id)] ?: 0L)
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
+        modifier = Modifier.fillMaxWidth().pressClickable(pressedScale = 0.98f, onClick = onClick)
             .padding(horizontal = Space.page, vertical = Space.lg),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -187,7 +189,12 @@ private fun GroupRow(graph: AppGraph, group: GroupChat, onClick: () -> Unit) {
             UnreadBadge(unread)
             Spacer(Modifier.width(Space.sm))
         }
-        Text("›", color = palette.ink2, fontSize = 18.sp)
+        Icon(
+            Icons.Outlined.ChevronRight,
+            contentDescription = null,
+            tint = palette.ink2,
+            modifier = Modifier.size(IconSize.md),
+        )
     }
 }
 
@@ -224,20 +231,15 @@ private fun NewGroupPage(graph: AppGraph, onBack: () -> Unit, onCreated: (String
     var failed by remember { mutableStateOf(false) }
 
     SettingsSubpage(title = "新建群聊", onBack = onBack) {
-        Text(
-            "至少选两个人。群名先按成员名字拼，之后你和管理员都能改。",
-            color = palette.ink2,
-            fontSize = TypeScale.bodySmall.size,
-            lineHeight = TypeScale.bodySmall.line,
-            modifier = Modifier.padding(horizontal = Space.page),
-        )
+        // SettingsSubpage 已经有页面 20dp 内边距，这里不再叠加，避免 40dp 的缩进。
+        SettingsNote("至少选两个人。群名先按成员名字拼，之后你和管理员都能改。")
         if (people.size < GroupChat.MIN_MEMBERS) {
             Text(
                 "现在就一个人，凑不成群。先去「添加角色」再回来。",
                 color = palette.ink2,
                 fontSize = TypeScale.body.size,
                 lineHeight = TypeScale.body.line,
-                modifier = Modifier.padding(horizontal = Space.page, vertical = Space.block),
+                modifier = Modifier.padding(vertical = Space.block),
             )
             return@SettingsSubpage
         }
@@ -245,8 +247,10 @@ private fun NewGroupPage(graph: AppGraph, onBack: () -> Unit, onCreated: (String
             val selected = id in chosen
             Row(
                 modifier = Modifier.fillMaxWidth()
-                    .clickable { chosen = if (selected) chosen - id else chosen + id }
-                    .padding(horizontal = Space.page, vertical = Space.md),
+                    .pressClickable(pressedScale = 0.98f, onClick = {
+                        chosen = if (selected) chosen - id else chosen + id
+                    })
+                    .padding(vertical = Space.md),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 graph.conversation(id)?.portrait?.let { store ->
@@ -259,43 +263,26 @@ private fun NewGroupPage(graph: AppGraph, onBack: () -> Unit, onCreated: (String
                 })
             }
         }
-        if (failed) {
-            Text(
-                "建群没成功，再试一次。",
-                color = palette.danger,
-                fontSize = TypeScale.bodySmall.size,
-                lineHeight = TypeScale.bodySmall.line,
-                modifier = Modifier.padding(horizontal = Space.page),
-            )
-        }
+        if (failed) InlineError("建群没成功，再试一次。")
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = Space.xl),
+            modifier = Modifier.fillMaxWidth().padding(vertical = Space.xl),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 "已选 ${chosen.size} 人",
                 color = palette.ink2,
-                fontSize = TypeScale.bodySmall.size,
-                lineHeight = TypeScale.bodySmall.line,
+                fontSize = TypeScale.body.size,
+                lineHeight = TypeScale.body.line,
                 modifier = Modifier.weight(1f),
             )
-            val enabled = chosen.size >= GroupChat.MIN_MEMBERS
-            Box(
-                Modifier.clip(RoundedCornerShape(Radius.md))
-                    .background(if (enabled) palette.accent else palette.surface2)
-                    .clickable(enabled = enabled) {
-                        val created = graph.groupChats.create(chosen.toList())
-                        if (created != null) onCreated(created.id) else failed = true
-                    }
-                    .padding(horizontal = SizeTokens.bubblePadX, vertical = SizeTokens.bubblePadY),
-            ) {
-                Text(
-                    "创建群聊",
-                    color = if (enabled) palette.accentInk else palette.ink3,
-                    fontSize = TypeScale.body.size,
-                    lineHeight = TypeScale.body.line,
-                )
-            }
+            LilyButton(
+                onClick = {
+                    val created = graph.groupChats.create(chosen.toList())
+                    if (created != null) onCreated(created.id) else failed = true
+                },
+                enabled = chosen.size >= GroupChat.MIN_MEMBERS,
+                text = "创建群聊",
+            )
         }
     }
 }
@@ -394,8 +381,8 @@ private fun GroupRoomPage(graph: AppGraph, groupId: String, onBack: () -> Unit, 
             items(items, key = { it.id }) { item ->
                 Box(
                     Modifier.animateItem(
-                        fadeInSpec = tween(200),
-                        placementSpec = tween(Motion.base),
+                        fadeInSpec = enterTween(),
+                        placementSpec = placementTween(),
                     ),
                 ) {
                     GroupMessageItem(
@@ -446,11 +433,12 @@ private fun GroupRoomPage(graph: AppGraph, groupId: String, onBack: () -> Unit, 
                     color = palette.accent,
                     modifier = Modifier
                         .clip(RoundedCornerShape(Radius.sm))
-                        .clickable {
+                        .heightIn(min = SizeTokens.touchTarget)
+                        .pressClick(pressedScale = 0.96f) {
                             editing = null
                             draft = ""
                         }
-                        .padding(horizontal = Space.sm, vertical = Space.xs),
+                        .padding(horizontal = Space.sm),
                 )
             }
         }
@@ -479,8 +467,9 @@ private fun GroupRoomPage(graph: AppGraph, groupId: String, onBack: () -> Unit, 
                     color = palette.accent,
                     modifier = Modifier
                         .clip(RoundedCornerShape(Radius.sm))
-                        .clickable { replyTo = null }
-                        .padding(horizontal = Space.sm, vertical = Space.xs),
+                        .heightIn(min = SizeTokens.touchTarget)
+                        .pressClick(pressedScale = 0.96f) { replyTo = null }
+                        .padding(horizontal = Space.sm),
                 )
             }
         }
@@ -529,7 +518,7 @@ private fun GroupRoomPage(graph: AppGraph, groupId: String, onBack: () -> Unit, 
             val canSend = draft.isNotBlank() && (editing != null || !busy)
             Box(
                 Modifier.clip(CircleShape).background(if (canSend) palette.accent else palette.surface2)
-                    .clickable(enabled = canSend) {
+                    .pressClickable(enabled = canSend, pressedScale = 0.94f, onClick = {
                         val currentEdit = editing
                         if (currentEdit != null) {
                             if (room.edit(currentEdit.id, draft)) {
@@ -541,10 +530,12 @@ private fun GroupRoomPage(graph: AppGraph, groupId: String, onBack: () -> Unit, 
                             draft = ""
                             replyTo = null
                         }
-                    }
-                    .padding(horizontal = SizeTokens.bubblePadX, vertical = SizeTokens.bubblePadY),
+                    })
+                    .heightIn(min = SizeTokens.touchTarget)
+                    .padding(horizontal = SizeTokens.bubblePadX),
+                contentAlignment = Alignment.Center,
             ) {
-                Text("发送", color = if (canSend) palette.accentInk else palette.ink3, fontSize = TypeScale.bodySmall.size, lineHeight = TypeScale.bodySmall.line)
+                Text("发送", color = if (canSend) palette.accentInk else palette.ink3, fontSize = TypeScale.body.size, lineHeight = TypeScale.body.line)
             }
         }
         if (showStickers) {
@@ -657,7 +648,7 @@ private fun GroupUserMessage(
             Text(
                 "已编辑",
                 style = CaptionTextStyle,
-                color = palette.ink3,
+                color = palette.ink2,
                 modifier = Modifier.padding(top = Space.imageGap, end = Space.xs),
             )
         }
@@ -789,7 +780,7 @@ private fun StickerImage(file: String, modifier: Modifier = Modifier) {
         loading = {},
         error = {
             Box(Modifier.size(SizeTokens.sticker), contentAlignment = Alignment.Center) {
-                Text("表情已删除", color = palette.ink3, style = CaptionTextStyle)
+                Text("表情已删除", color = palette.ink2, style = CaptionTextStyle)
             }
         },
     )
@@ -857,7 +848,7 @@ private fun GroupInfoPage(graph: AppGraph, groupId: String, onBack: () -> Unit, 
                 color = palette.ink2,
                 fontSize = TypeScale.bodySmall.size,
                 lineHeight = TypeScale.bodySmall.line,
-                modifier = Modifier.padding(horizontal = Space.page, vertical = Space.sm),
+                modifier = Modifier.padding(vertical = Space.sm),
             )
         }
         Text(
@@ -866,8 +857,9 @@ private fun GroupInfoPage(graph: AppGraph, groupId: String, onBack: () -> Unit, 
             fontSize = TypeScale.body.size,
             lineHeight = TypeScale.body.line,
             modifier = Modifier.fillMaxWidth()
-                .clickable { dissolving = true }
-                .padding(horizontal = Space.page, vertical = Space.block),
+                .heightIn(min = SizeTokens.touchTarget)
+                .pressClick(pressedScale = 0.98f) { dissolving = true }
+                .padding(vertical = Space.block),
         )
     }
 

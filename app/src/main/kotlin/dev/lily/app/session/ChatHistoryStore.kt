@@ -1,6 +1,7 @@
 package dev.lily.app.session
 
 import dev.lily.app.MessageSource
+import dev.lily.app.storage.AtomicFile
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -34,22 +35,16 @@ class ChatHistoryStore(private val file: File) {
         return items
     }
 
-    fun save(items: List<ChatItem>) {
+    /**
+     * 整段历史落盘。
+     *
+     * 返回 false 表示这次没写进去——调用方不能当成功；[ChatThread] 会保留旧签名，
+     * 下一条消息或用户点重试时再写。行级解析失败不进 rows，与磁盘无关。
+     */
+    fun save(items: List<ChatItem>): Boolean {
         val rows = JSONArray()
         items.forEach { item -> runCatching { write(item) }.getOrNull()?.let(rows::put) }
-        val parent = file.parentFile ?: return
-        parent.mkdirs()
-        val temp = File(parent, "${file.name}.tmp")
-        try {
-            temp.writeText(rows.toString())
-            if (!temp.renameTo(file)) {
-                // 个别文件系统上改名到已存在的文件会失败，退回直接覆盖。
-                file.writeText(rows.toString())
-                temp.delete()
-            }
-        } catch (e: Exception) {
-            temp.delete()
-        }
+        return AtomicFile.write(file, rows.toString())
     }
 
     private fun write(item: ChatItem): JSONObject? = when (item) {

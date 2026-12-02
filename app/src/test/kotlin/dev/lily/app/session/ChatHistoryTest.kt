@@ -3,6 +3,7 @@ package dev.lily.app.session
 import dev.lily.api.AgentListener
 import dev.lily.app.MessageSource
 import dev.lily.app.RunIds
+import dev.lily.app.storage.Persistence
 import dev.lily.hands.MutableStopSignal
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -13,6 +14,7 @@ import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -43,8 +45,16 @@ class ChatHistoryTest {
             ChatItem.User(9, "撤回的那条", reaction = null, recalled = true),
         )
         val store = ChatHistoryStore(File(dir, "chat.json"))
-        store.save(items)
+        assertTrue(store.save(items))
         assertEquals(items, store.load())
+    }
+
+    @Test
+    fun `save returns false when the target cannot be written`() {
+        val dir = tempDir()
+        // 目标路径先被一个目录占住，文件替换必然失败。
+        val file = File(dir, "chat.json").apply { mkdirs() }
+        assertFalse(ChatHistoryStore(file).save(listOf(ChatItem.User(1, "存不下"))))
     }
 
     @Test
@@ -145,6 +155,36 @@ class ChatHistoryTest {
             delay(50)
         }
         throw AssertionError("消息没有落盘")
+    }
+
+    @Test
+    fun `chat thread reports a failed save and retries the same snapshot`() = runBlocking {
+        Persistence.clearForTest()
+        val dir = tempDir()
+        val file = File(dir, "chat.json")
+        assertTrue(file.mkdirs(), "先占住目标路径，让这一轮写盘失败")
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val thread = ChatThread(scope, file, 500)
+        thread.add(ChatItem.User(thread.nextId(), "这句得存住"))
+
+        val failedAt = System.currentTimeMillis() + 3_000
+        while (Persistence.current == null && System.currentTimeMillis() < failedAt) delay(20)
+        assertEquals("聊天记录保存", Persistence.current?.label, "写失败必须让上层知道")
+
+        assertTrue(file.delete())
+        delay(300) // 等失败那一轮先退出防抖任务
+        Persistence.retryAll()
+
+        val deadline = System.currentTimeMillis() + 3_000
+        while (System.currentTimeMillis() < deadline) {
+            if (ChatHistoryStore(file).load().any { it is ChatItem.User && it.text == "这句得存住" }) {
+                assertNull(Persistence.current, "重试成功后提示应自动消失")
+                return@runBlocking
+            }
+            delay(50)
+        }
+        throw AssertionError("重试后仍然没有落盘")
     }
 
     @Test

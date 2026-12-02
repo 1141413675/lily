@@ -75,11 +75,11 @@ internal fun ChatHeader(
     name: String,
     /** 在场只说「在 / 有点远 / 还没连上」，不把处理过程写成状态读数。 */
     presence: String = "在",
-    /** 长按通话键：让她打过来，用来展示来电界面。 */
+    /** 长按通话键：让角色打过来，用来展示来电界面。 */
     onIncoming: () -> Unit = {},
     /** 左上角返回会话列表。 */
     onBack: (() -> Unit)? = null,
-    /** 点头像或名字：进她的主页。 */
+    /** 点头像或名字：进角色的主页。 */
     onOpenHome: (() -> Unit)? = null,
     onOpenAgentSettings: (() -> Unit)? = null,
     onOpenCompanionship: (() -> Unit)? = null,
@@ -108,7 +108,7 @@ internal fun ChatHeader(
                     )
                 }
             }
-            // 头像与名字共用一个 ≥48dp 的点击区：点进去看她的主页，不是只给 28dp 头像加点击。
+            // 头像与名字共用一个 ≥48dp 的点击区：点进去看角色的主页，不是只给 28dp 头像加点击。
             Row(
                 Modifier.weight(1f).heightIn(min = SizeTokens.touchTarget)
                     .then(if (onOpenHome != null) Modifier.clickable(onClick = onOpenHome) else Modifier),
@@ -126,7 +126,7 @@ internal fun ChatHeader(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 1.dp)) {
-                        // 在线点只表示她在，不用于「正在输入」；状态必须有文字。
+                        // 在线点只表示角色在，不用于「正在输入」；状态必须有文字。
                         if (presence == "在") {
                             Box(Modifier.size(6.dp).clip(CircleShape).background(palette.online))
                             Spacer(Modifier.width(5.dp))
@@ -327,7 +327,7 @@ internal fun ChatMessage(
     onEdit: ((ChatItem.User) -> Unit)? = null,
     /** 重发一条没送出去的消息。 */
     onRetry: ((ChatItem.User) -> Unit)? = null,
-    /** 重新生成她的这条回复。 */
+    /** 重新生成角色的这条回复。 */
     onRegenerate: (() -> Unit)? = null,
     /** 转发到另一个角色的会话。 */
     onForward: ((ChatItem) -> Unit)? = null,
@@ -389,7 +389,7 @@ internal fun ChatMessage(
                 Text(
                     "已编辑",
                     style = CaptionTextStyle,
-                    color = palette.ink3,
+                    color = palette.ink2,
                     modifier = Modifier.padding(top = Space.imageGap, end = Space.xs),
                 )
             }
@@ -917,7 +917,7 @@ private fun VoiceBubble(
         contentColor = if (mine) palette.bubbleUserInk else palette.bubbleAgentInk,
         // §10：两侧用同一样式——主圆角 22dp，只留一个 8dp 尾角，尾角都在下侧、
         // 落在靠近对方的那一边，靠「气泡靠哪边」区分谁说的。
-        // 之前我的在右下、她的在左上，上下反着，两条根本不是同一种东西。
+        // 之前我的在右下、角色的在左上，上下反着，两条根本不是同一种东西。
         shape = if (mine) RoundedCornerShape(Radius.voiceBubble, Radius.voiceBubble, Radius.voiceBubble, Radius.voiceTail)
         else RoundedCornerShape(Radius.voiceBubble, Radius.voiceTail, Radius.voiceBubble, Radius.voiceBubble),
         modifier = Modifier.width(width).then(modifier),
@@ -926,7 +926,7 @@ private fun VoiceBubble(
             Modifier.padding(horizontal = SizeTokens.bubblePadX, vertical = SizeTokens.bubblePadY),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // 图标永远在秒数左边、声波永远朝右：她的和我的长得一模一样，
+            // 图标永远在秒数左边、声波永远朝右：角色的和我的长得一模一样，
             // 只靠气泡靠哪边、尾角在哪边来区分。早先两侧各用各的方向，
             // 我那条的图标被甩到屏幕最右、声波朝屏幕外指，像坏了。
             VoiceWaveform(

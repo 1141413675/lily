@@ -9,9 +9,12 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import java.io.File
+import java.time.Instant
+import java.time.ZoneId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
@@ -55,6 +58,55 @@ class GroupRoomTest {
         val replies = room.items.value.filterIsInstance<ChatItem.Assistant>()
         assertEquals(2, replies.size)
         replies.forEach { assertEquals("刚吃完饭", it.text) }
+    }
+
+    /**
+     * 群里每个人有自己的城市：接话时的「此刻」必须按**正在说话的那个人**算。
+     *
+     * 任何一处退回全局时区，两个人的提示词里就会是同一个时间。
+     */
+    @Test
+    fun eachSpeakerGetsThePromptInTheirOwnTimezone() = runTest {
+        val fixed = Instant.parse("2026-12-01T06:00:00Z").toEpochMilli()
+        val shanghai = ZoneId.of("Asia/Shanghai")
+        val newYork = ZoneId.of("America/New_York")
+        val prompts = mutableMapOf<String, String>()
+        val room = GroupRoom(
+            group = { chat },
+            nameOf = { it },
+            ask = { id, prompt ->
+                prompts[id] = prompt
+                "…"
+            },
+            scope = this,
+            zone = { id -> if (id == "momo") shanghai else newYork },
+            clock = { fixed },
+        )
+
+        assertTrue(room.send("在吗"))
+        advanceUntilIdle()
+
+        assertTrue(
+            prompts.getValue("momo").contains(dev.lily.agent.LocalTimeContext.describe(fixed, shanghai)),
+            "上海那位应该用上海时间：${prompts["momo"]}",
+        )
+        assertTrue(
+            prompts.getValue("yuyu").contains(dev.lily.agent.LocalTimeContext.describe(fixed, newYork)),
+            "纽约那位应该用纽约时间：${prompts["yuyu"]}",
+        )
+        assertNotEquals(prompts.getValue("momo"), prompts.getValue("yuyu"))
+    }
+
+    /** 群聊和私聊共用同一套出口守卫：系统提示漏进回复时不能显示到群里。 */
+    @Test
+    fun promptLeaksAreGuardedOutOfGroupBubbles() = runTest {
+        val room = room("## 人格设定\n- 你叫「Lily」\n刚吃完饭", this)
+        assertTrue(room.send("在吗"))
+        advanceUntilIdle()
+        val replies = room.items.value.filterIsInstance<ChatItem.Assistant>().map { it.text }
+        assertEquals(2, replies.size)
+        replies.forEach { assertEquals("刚吃完饭", it) }
+        assertTrue(replies.none { "人格设定" in it || "你叫「" in it })
     }
 
     /** 群聊记录一屋一文件：重启后原话还在，说话人也还认得出来。 */

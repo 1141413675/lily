@@ -36,7 +36,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 单个对话的「聊天信息」页，结构照微信：她在最上面，往下是她的资料与入口，
+ * 单个对话的「聊天信息」页，结构照微信：角色在最上面，往下是角色的资料与入口，
  * 再往下是这一处对话的设置，最下面是删除。
  *
  * 这一页只放真的能跑的东西 —— 置顶、免打扰、只对本对话生效的背景，
@@ -48,7 +48,7 @@ internal fun ChatInfoScreen(
     graph: AppGraph,
     conversation: AppGraph.Conversation,
     onBack: () -> Unit,
-    /** 她的主页：看资料，也能就地改。 */
+    /** 角色的主页：看资料，也能就地改。 */
     onOpenHome: () -> Unit,
     /** 主页不展示的声音、表情、生活图库与相处方式。 */
     onOpenRoleSettings: () -> Unit,
@@ -95,7 +95,7 @@ internal fun ChatInfoScreen(
         SettingsGroup("关于${name}") {
             SettingsRow(
                 title = "主页",
-                description = "看她，也能改资料",
+                description = "看资料，也能就地改",
                 onClick = onOpenHome,
                 trailing = { ForwardChevron(palette.ink2) },
             )
@@ -140,7 +140,7 @@ internal fun ChatInfoScreen(
                 onClick = onOpenCompanionship,
                 trailing = { ForwardChevron(palette.ink2) },
             )
-            // 语气示例是**每个角色自己**的：她学的示范只来自她自己说过的话。
+            // 语气示例是**每个角色自己**的：示范只来自自己说过的话。
             SettingsRow(
                 title = stringResource(R.string.style_samples_entry),
                 description = stringResource(R.string.style_samples_entry_desc, name),

@@ -1,34 +1,32 @@
 package dev.lily.app.chat
 
-import dev.lily.app.session.ChatEffect
-import dev.lily.app.session.ChatEffects
-import dev.lily.app.session.ChatHistoryStore
 import dev.lily.app.session.ChatItem
-import dev.lily.app.session.ReplyPresentation
-import dev.lily.app.session.reactionOrNull
-import dev.lily.app.session.withReaction
+import dev.lily.app.session.ChatThread
+import dev.lily.app.text.ChatEffect
+import dev.lily.app.text.ChatEffects
+import dev.lily.app.text.ReplyParser
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
-import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 一间群聊。
  *
  * 规则只有一条：你说一句，群里每个人各得到一次说话的机会，依次来。
- * 她可以说话，也可以选择不说 —— 真人在群里也常常看一眼就走，
- * 所以模型回「…」时我们就当她没出声，不硬凑一句附和。
+ * 角色可以说话，也可以选择不说 —— 真人在群里也常常看一眼就走，
+ * 所以模型回「…」时我们就当角色没出声，不硬凑一句附和。
  *
- * 群聊不写私聊记录，也不碰她的来电、发布和主动消息；自己的记录一屋一文件，
- * 走跟私聊同一套 [ChatHistoryStore]，重启后读回原话。
+ * 群聊不写私聊记录，也不碰角色的来电、发布和主动消息；自己的记录一屋一文件，
+ * 走跟私聊同一套 [ChatThread]，重启后读回原话。
+ *
+ * 回复的协议标记（呈现方式、贴表情、彩蛋、表情包）和私聊共用同一个 [ReplyParser]，
+ * 出口守卫也照常生效，不会把系统提示漏进群里。
  */
 class GroupRoom(
     private val group: () -> GroupChat?,
@@ -41,12 +39,14 @@ class GroupRoom(
     private val stickerNote: () -> String = { "" },
     /** 这间群的聊天记录文件；null 表示不落盘（测试用）。 */
     private val historyFile: File? = null,
-    /** 她的时区：群里接话也按她所在地的时间。 */
-    private val zone: () -> java.time.ZoneId = { java.time.ZoneId.systemDefault() },
+    /** 时区按**正在说话的成员**取：每个人有自己的城市。 */
+    private val zone: (String) -> java.time.ZoneId = { java.time.ZoneId.systemDefault() },
+    /** 提示词里的「此刻」；测试可以钉住，平时就是系统时间。 */
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    private val ids = AtomicLong(0)
-    private val _items = MutableStateFlow<List<ChatItem>>(emptyList())
-    val items: StateFlow<List<ChatItem>> = _items.asStateFlow()
+    /** 消息线程：列表、id、落盘防抖与增删改撤回表情，和私聊共用同一份实现。 */
+    private val thread = ChatThread(scope, historyFile, MAX_ITEMS)
+    val items: StateFlow<List<ChatItem>> = thread.items
 
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
@@ -57,20 +57,6 @@ class GroupRoom(
 
     private var job: Job? = null
 
-    private val historyStore: ChatHistoryStore? = historyFile?.let(::ChatHistoryStore)
-    private var saveJob: Job? = null
-    private var savedSignature = 0
-
-    init {
-        // 跟私聊一样：重启后读回原话，id 接着往后排，新消息不会改到旧行上。
-        val restored = historyStore?.load().orEmpty()
-        if (restored.isNotEmpty()) {
-            _items.value = restored.takeLast(MAX_ITEMS)
-            ids.set(restored.maxOf { it.id })
-            savedSignature = signatureOf(_items.value)
-        }
-    }
-
     /**
      * 你说一句，依次给每个成员一次机会。返回 false 表示空消息或正在忙。
      *
@@ -80,9 +66,8 @@ class GroupRoom(
         val chat = group() ?: return false
         val message = text.trim()
         if (message.isEmpty() || _busy.value) return false
-        val rowId = ids.incrementAndGet()
-        _items.update { (it + ChatItem.User(rowId, message, quote = quote)).takeLast(MAX_ITEMS) }
-        scheduleSave()
+        val rowId = thread.nextId()
+        thread.add(ChatItem.User(rowId, message, quote = quote))
         ChatEffects.forMessage(message)?.let { _effects.value = it }
         startReplies(chat, message, rowId)
         return true
@@ -90,55 +75,31 @@ class GroupRoom(
 
     /** 重发一条没送出去的群消息：沿用原气泡，不新加一条。 */
     fun retry(id: Long): Boolean {
-        val target = _items.value.firstOrNull { it is ChatItem.User && it.id == id } as? ChatItem.User
+        val target = thread.items.value.firstOrNull { it is ChatItem.User && it.id == id } as? ChatItem.User
             ?: return false
         if (!target.failed || target.recalled || _busy.value) return false
         val chat = group() ?: return false
-        _items.update { list ->
-            list.map { if (it is ChatItem.User && it.id == id) it.copy(failed = false) else it }
-        }
-        scheduleSave()
+        thread.clearFailed(id)
         startReplies(chat, target.text, id)
         return true
     }
 
     /** 改一条已经发出去的文字；只换正文，引用、表情、失败态原样留着。 */
-    fun edit(id: Long, text: String): Boolean {
-        val message = text.trim()
-        if (message.isEmpty()) return false
-        val target = _items.value.firstOrNull { it is ChatItem.User && it.id == id } as? ChatItem.User
-            ?: return false
-        if (target.recalled || target.text == message) return false
-        _items.update { list ->
-            list.map { if (it is ChatItem.User && it.id == id) it.copy(text = message, edited = true) else it }
-        }
-        scheduleSave()
-        return true
-    }
+    fun edit(id: Long, text: String): Boolean = thread.edit(id, text) != null
 
     /** 撤回自己发过的一条文字消息：原位置留一行提示。 */
     fun recall(id: Long) {
-        val target = _items.value.firstOrNull { it is ChatItem.User && it.id == id } as? ChatItem.User
-            ?: return
-        if (target.recalled) return
-        _items.update { list ->
-            list.map { if (it is ChatItem.User && it.id == id) it.copy(recalled = true, reaction = null) else it }
-        }
-        scheduleSave()
+        thread.recall(id)
     }
 
     /** 给一条群消息贴表情，或在同一处取消。 */
     fun react(id: Long, emoji: String?) {
-        val target = _items.value.firstOrNull { it.id == id } ?: return
-        if (target.reactionOrNull() == emoji) return
-        _items.update { list -> list.map { if (it.id == id) it.withReaction(emoji) else it } }
-        scheduleSave()
+        thread.react(id, emoji)
     }
 
     /** 只从本机删掉这一条。 */
     fun removeItem(id: Long) {
-        _items.update { list -> list.filterNot { it.id == id } }
-        scheduleSave()
+        thread.remove(id)
     }
 
     /**
@@ -153,103 +114,42 @@ class GroupRoom(
             var delivered = false
             try {
                 chat.memberIds.forEachIndexed { index, member ->
-                    // 回复可能带着 `[语音]` / `[文字]` 标记，先剥掉再判「她没说话」，
-                    // 否则「[语音] …」匹配不上「…」，群里就多一个空气泡。
                     val raw = try {
-                        ask(member, buildPrompt(chat, message))
+                        ask(member, buildPrompt(chat, message, member))
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: Exception) {
                         null
                     }
                     if (raw != null) delivered = true
-                    val parsed = ReplyPresentation.parse(raw?.trim().orEmpty()).first
-                    // 表情、彩蛋、贴表情都是私聊同一套协议；群里同样剥掉再渲染。
-                    val (withoutReact, reactTo) = ReplyPresentation.parseReaction(parsed)
-                    val (withoutEffect, effectTo) = ReplyPresentation.parseEffect(withoutReact)
-                    val (withoutSticker, stickerId) = ReplyPresentation.parseSticker(withoutEffect)
-                    val reply = withoutSticker.trim()
-                    if (reply.isEmpty() && stickerId == null) return@forEachIndexed
+                    // 跟私聊同一套解析：呈现标记、贴表情、彩蛋、表情包都只解析一次，
+                    // 展示文本经出口守卫，系统提示不会漏进群里。
+                    val parts = ReplyParser.parse(raw?.trim().orEmpty())
+                    val reply = parts.display
+                    if (reply.isEmpty() && parts.stickerId == null) return@forEachIndexed
                     if (reply !in SILENT) {
-                        _items.update {
-                            (it + ChatItem.Assistant(ids.incrementAndGet(), reply, from = member)).takeLast(MAX_ITEMS)
-                        }
-                        scheduleSave()
+                        thread.add(ChatItem.Assistant(thread.nextId(), reply, from = member))
                     }
-                    reactTo?.let { emoji -> applyReaction(emoji) }
-                    effectTo?.let { _effects.value = it }
-                    stickerId?.let(stickerFile)?.takeIf { it.isNotBlank() }?.let { file ->
-                        _items.update {
-                            (it + ChatItem.AssistantSticker(ids.incrementAndGet(), file, from = member)).takeLast(MAX_ITEMS)
-                        }
-                        scheduleSave()
+                    parts.reaction?.let { emoji -> thread.reactLastUser(emoji) }
+                    parts.effect?.let { _effects.value = it }
+                    parts.stickerId?.let(stickerFile)?.takeIf { it.isNotBlank() }?.let { file ->
+                        thread.add(ChatItem.AssistantSticker(thread.nextId(), file, from = member))
                     }
                     if (index != chat.memberIds.lastIndex) delay(BETWEEN_MS)
                 }
             } finally {
                 val cancelled = !isActive
                 _busy.value = false
-                if (!delivered && !cancelled) markFailed(userRowId)
+                if (!delivered && !cancelled) thread.markFailed(userRowId)
             }
         }
-    }
-
-    private fun markFailed(id: Long) {
-        _items.update { list ->
-            list.map { if (it is ChatItem.User && it.id == id) it.copy(failed = true) else it }
-        }
-        scheduleSave()
     }
 
     /** 往群里发一个表情：不改动谁在说话，也不占模型回合。 */
     fun sendSticker(file: String): Boolean {
         if (file.isBlank() || _busy.value) return false
-        _items.update { (it + ChatItem.UserSticker(ids.incrementAndGet(), file)).takeLast(MAX_ITEMS) }
-        scheduleSave()
+        thread.add(ChatItem.UserSticker(thread.nextId(), file))
         return true
-    }
-
-    /** 群里最后一条没撤回的我的话，贴上某个成员给的反应。 */
-    private fun applyReaction(emoji: String) {
-        _items.update { list ->
-            val index = list.indexOfLast { it is ChatItem.User && !it.recalled }
-            if (index < 0) list
-            else list.toMutableList().also { it[index] = it[index].withReaction(emoji) }
-        }
-        scheduleSave()
-    }
-
-    /**
-     * 落盘：攒一小会儿再写，期间有新消息就续写最新快照。
-     * 只写不读，失败由 [ChatHistoryStore] 自己吞掉——存不下历史不能影响聊天。
-     * 进度、错误、提问这些过程行由 [ChatHistoryStore] 过滤，跟私聊同一套规则。
-     */
-    private fun scheduleSave() {
-        val store = historyStore ?: return
-        synchronized(this) {
-            if (saveJob?.isActive == true) return
-            saveJob = scope.launch(Dispatchers.IO) {
-                delay(SAVE_DEBOUNCE_MS)
-                while (true) {
-                    val snapshot = _items.value
-                    val signature = signatureOf(snapshot)
-                    if (signature != savedSignature) {
-                        store.save(snapshot)
-                        savedSignature = signature
-                    }
-                    synchronized(this@GroupRoom) {
-                        if (_items.value == snapshot) {
-                            saveJob = null
-                            return@launch
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private fun signatureOf(items: List<ChatItem>): Int = items.fold(1) { hash, item ->
-        if (!ChatHistoryStore.persists(item)) hash else 31 * hash + item.hashCode()
     }
 
     /** 彩蛋放完清掉，下一次同一种还能再触发。 */
@@ -265,17 +165,11 @@ class GroupRoom(
     /** 解散或清空时把内存里的消息和落盘记录一起放掉；群本身由 GroupChatStore 管。 */
     fun clear() {
         stop()
-        synchronized(this) {
-            saveJob?.cancel()
-            saveJob = null
-        }
-        _items.value = emptyList()
-        savedSignature = 0
-        runCatching { historyFile?.delete() }
+        thread.clear()
     }
 
-    private fun buildPrompt(chat: GroupChat, message: String): String {
-        val transcript = _items.value.takeLast(TRANSCRIPT).mapNotNull { item ->
+    private fun buildPrompt(chat: GroupChat, message: String, speaker: String): String {
+        val transcript = thread.items.value.takeLast(TRANSCRIPT).mapNotNull { item ->
             when (item) {
                 is ChatItem.User -> "我：${item.text}"
                 is ChatItem.Assistant -> "${item.from?.let(nameOf)?.takeIf { it.isNotBlank() } ?: "某人"}：${item.text}"
@@ -285,8 +179,8 @@ class GroupRoom(
         val members = chat.memberIds.joinToString("、") { nameOf(it) }
         return buildString {
             append("你现在在一个群聊里，群名「${chat.displayName(nameOf)}」，群里的人：$members，还有我。")
-            // 群里也要知道此刻的时间，按她所在的城市算，不然接话会接错时段。
-            append("\n").append(dev.lily.agent.LocalTimeContext.describe(System.currentTimeMillis(), zone()))
+            // 群里也要知道此刻的时间，按**这次说话的成员**所在城市算，不然会接错时段。
+            append("\n").append(dev.lily.agent.LocalTimeContext.describe(clock(), zone(speaker)))
             if (transcript.isNotBlank()) {
                 append("\n最近的发言：\n")
                 append(transcript)
@@ -307,7 +201,6 @@ class GroupRoom(
         private const val MAX_ITEMS = 300
         private const val TRANSCRIPT = 14
         private const val BETWEEN_MS = 400L
-        private const val SAVE_DEBOUNCE_MS = 250L
         private val SILENT = setOf("…", "...", "。", "……")
     }
 }
