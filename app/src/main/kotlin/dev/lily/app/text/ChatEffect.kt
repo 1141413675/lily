@@ -1,4 +1,4 @@
-package dev.lily.app.session
+package dev.lily.app.text
 
 /**
  * 聊天彩蛋：一次放完就收，不落盘、不占消息位。

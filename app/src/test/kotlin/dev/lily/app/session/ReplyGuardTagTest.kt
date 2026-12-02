@@ -1,5 +1,6 @@
 package dev.lily.app.session
 
+import dev.lily.app.text.TextPolicy
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -18,15 +19,15 @@ class ReplyGuardTagTest {
 
     @Test
     fun presentationTagsAreStripped() {
-        assertEquals("你好", ReplyGuard.sanitize("[语音]\n你好"))
-        assertEquals("你好", ReplyGuard.sanitize("[文字]\n你好"))
-        assertEquals("你好", ReplyGuard.sanitize("[laughter]\n你好"))
+        assertEquals("你好", TextPolicy.display("[语音]\n你好"))
+        assertEquals("你好", TextPolicy.display("[文字]\n你好"))
+        assertEquals("你好", TextPolicy.display("[laughter]\n你好"))
     }
 
     @Test
     fun theSingMarkerIsStrippedFromTextReplies() {
         // 文字路径没有唱���渲染，只应把标记和歌词当普通文本留下。
-        val cleaned = ReplyGuard.sanitize("[[sing:温柔]]\n今天的风很轻")
+        val cleaned = TextPolicy.display("[[sing:温柔]]\n今天的风很轻")
         assertFalse(
             cleaned.contains("[[sing:"),
             "sing 标记漏进气泡了：$cleaned",
@@ -36,7 +37,7 @@ class ReplyGuardTagTest {
 
     @Test
     fun nothingIsKeptWhenOnlyTagsRemain() {
-        assertFalse(ReplyGuard.readable("[[sing:温柔]]"))
-        assertFalse(ReplyGuard.readable("[语音]"))
+        assertFalse(TextPolicy.readableDisplay("[[sing:温柔]]"))
+        assertFalse(TextPolicy.readableDisplay("[语音]"))
     }
 }

@@ -1,5 +1,6 @@
 package dev.lily.app.session
 
+import dev.lily.app.text.TextPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -9,8 +10,8 @@ import org.junit.Test
 class ReplyGuardTest {
 
     @Test fun stripsPresentationTags() {
-        assertEquals("今天好累。", ReplyGuard.sanitize("[语音] 今天好累。"))
-        assertEquals("嗯。", ReplyGuard.sanitize("[文字]\n嗯。"))
+        assertEquals("今天好累。", TextPolicy.display("[语音] 今天好累。"))
+        assertEquals("嗯。", TextPolicy.display("[文字]\n嗯。"))
     }
 
     @Test fun dropsPromptAndSkillLines() {
@@ -22,23 +23,23 @@ class ReplyGuardTest {
             我在呢。
             - 每次都必须写标记。
         """.trimIndent()
-        assertEquals("我在呢。", ReplyGuard.sanitize(raw))
+        assertEquals("我在呢。", TextPolicy.display(raw))
     }
 
     @Test fun keepsNormalText() {
         val text = "哈哈，今天可真累啊……先睡啦。"
-        assertEquals(text, ReplyGuard.sanitize(text))
-        assertTrue(ReplyGuard.readable(text))
+        assertEquals(text, TextPolicy.display(text))
+        assertTrue(TextPolicy.readableDisplay(text))
     }
 
     @Test fun leakOnlyTextIsNotReadable() {
-        assertFalse(ReplyGuard.readable("## 人格设定\n- 你叫「Lily」"))
-        assertFalse(ReplyGuard.readable("[语音]"))
+        assertFalse(TextPolicy.readableDisplay("## 人格设定\n- 你叫「Lily」"))
+        assertFalse(TextPolicy.readableDisplay("[语音]"))
     }
 
     @Test fun dropsSelfReferentialSentence() {
-        assertEquals("嗯，我在。", ReplyGuard.sanitize("嗯，我在。我知道啦，不用播音腔。"))
-        assertEquals("好呀。", ReplyGuard.sanitize("好呀。系统提示里不是这么写的。"))
-        assertFalse(ReplyGuard.readable("不用播音腔。"))
+        assertEquals("嗯，我在。", TextPolicy.display("嗯，我在。我知道啦，不用播音腔。"))
+        assertEquals("好呀。", TextPolicy.display("好呀。系统提示里不是这么写的。"))
+        assertFalse(TextPolicy.readableDisplay("不用播音腔。"))
     }
 }

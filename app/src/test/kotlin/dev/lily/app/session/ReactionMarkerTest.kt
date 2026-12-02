@@ -1,25 +1,34 @@
 package dev.lily.app.session
 
+import dev.lily.app.text.ChatEffect
+import dev.lily.app.text.ChatEffects
+import dev.lily.app.text.ReplyParser
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** 她给用户消息贴的表情：标记只从正文里剥掉，白名单之外的不贴。 */
+/** 她给用户消息贴的表情、彩蛋、表情包：标记只从正文里剥掉，白名单之外的不贴。 */
 class ReactionMarkerTest {
 
     @Test
     fun `marker is stripped and kept`() {
-        assertEquals("晚安" to "😂", ReplyPresentation.parseReaction("晚安 [[react:😂]]"))
+        val parts = ReplyParser.parse("晚安 [[react:😂]]")
+        assertEquals("晚安", parts.display)
+        assertEquals("😂", parts.reaction)
     }
 
     @Test
     fun `unknown emoji is stripped but not applied`() {
-        assertEquals("晚安" to null, ReplyPresentation.parseReaction("晚安 [[react:🦄]]"))
+        val parts = ReplyParser.parse("晚安 [[react:🦄]]")
+        assertEquals("晚安", parts.display)
+        assertEquals(null, parts.reaction)
     }
 
     @Test
-    fun `plain brackets stay`() {
-        val raw = "[[sticker:st-1]]"
-        assertEquals(raw to null, ReplyPresentation.parseReaction(raw))
+    fun `sticker marker is parsed and removed`() {
+        val parts = ReplyParser.parse("[[sticker:st-1]]")
+        assertEquals("", parts.display)
+        assertEquals("st-1", parts.stickerId)
+        assertEquals(null, ReplyParser.parse("好").stickerId)
     }
 
     @Test
@@ -39,14 +48,8 @@ class ReactionMarkerTest {
 
     @Test
     fun `effect marker is stripped and mapped`() {
-        assertEquals("晚安" to ChatEffect.STARS, ReplyPresentation.parseEffect("晚安 [[effect:stars]]"))
-        assertEquals(null, ReplyPresentation.parseEffect("晚安 [[effect:rain]]").second)
-    }
-
-    @Test
-    fun `sticker marker is stripped and returns the id`() {
-        assertEquals("" to "st-1", ReplyPresentation.parseSticker("[[sticker:st-1]]"))
-        assertEquals("好" to null, ReplyPresentation.parseSticker("好"))
+        assertEquals(ChatEffect.STARS, ReplyParser.parse("晚安 [[effect:stars]]").effect)
+        assertEquals(null, ReplyParser.parse("晚安 [[effect:rain]]").effect)
     }
 
     @Test
