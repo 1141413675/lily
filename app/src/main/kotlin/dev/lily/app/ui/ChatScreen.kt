@@ -145,6 +145,9 @@ internal fun ChatScreen(
     // 仍保留通知权限的自动申请；聊天页不再用横幅提示任何配置或引导。
     rememberNotificationPermission()
     var draft by rememberSaveable { mutableStateOf("") }
+    // 把「用户正在输入、草稿非空」同步给主动开口判断；只作参考信号，不改变发送行为。
+    LaunchedEffect(draft) { session.noteDraft(draft.isNotBlank()) }
+    DisposableEffect(Unit) { onDispose { session.noteDraft(false) } }
     var tray by rememberSaveable { mutableStateOf(ComposerTray.NONE) }
     var library by rememberSaveable { mutableStateOf(false) }
     // 聊天背景移到设置 → 外观，聊天页只保留对话。
@@ -492,7 +495,8 @@ internal fun ChatScreen(
                 onOpenAgentSettings = onOpenAgentSettings,
                 onOpenCompanionship = onOpenCompanionship,
                 onOpenInfo = onOpenChatInfo,
-                avatar = { PortraitAvatar(graph, SizeTokens.avatarHeader, store = conversation.portrait) })
+                avatar = { PortraitAvatar(graph, SizeTokens.avatarHeader, store = conversation.portrait) },
+                heart = { HeartOrb(conversation.heart) })
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 ChatBackgroundLayer(settings.appearance)
                 LazyColumn(

@@ -55,6 +55,8 @@ object UserData {
         UserDataEntry("events", DataArea.INTERNAL, DataCategory.MEMORY, export = true, perRole = true),
         // 角色自己排的日程与作息：按天一份 JSON，跟着角色一起删、一起导出。
         UserDataEntry("schedule", DataArea.INTERNAL, DataCategory.MEMORY, export = true, perRole = true),
+        // 角色心率的长期偏移：只存 E 与锁，跟着角色一起删、一起导出。
+        UserDataEntry("heart", DataArea.INTERNAL, DataCategory.MEMORY, export = true, perRole = true),
         UserDataEntry("profile", DataArea.INTERNAL, DataCategory.PROFILE, export = true),
         UserDataEntry("voices", DataArea.INTERNAL, DataCategory.MEDIA, export = true),
         UserDataEntry("memory-vectors", DataArea.INTERNAL, DataCategory.MEMORY, export = true),

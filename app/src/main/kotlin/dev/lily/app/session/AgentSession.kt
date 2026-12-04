@@ -19,6 +19,7 @@ import dev.lily.app.experience.EventActor
 import dev.lily.app.experience.EventChannel
 import dev.lily.app.experience.EventOutcome
 import dev.lily.app.experience.ExperienceLog
+import dev.lily.app.heart.HeartConversationListener
 import dev.lily.app.text.ChatEffect
 import dev.lily.app.text.ChatEffects
 import dev.lily.app.text.ReplyParser
@@ -108,6 +109,8 @@ class AgentSession(
     private val stickerFile: (String) -> String? = { null },
     /** 角色经历事件流；null 表示不记录（旧装配与部分单测）。 */
     private val experience: ExperienceLog? = null,
+    /** 角色的心率；null 表示这个会话不跑心率（旧装配、群聊与单测）。 */
+    private val heart: HeartConversationListener? = null,
 ) : UserChannel, ApprovalGateway {
 
     private val running = AtomicBoolean(false)
@@ -118,6 +121,15 @@ class AgentSession(
 
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+    /** 用户正在输入框里打字、草稿非空；主动开口判断时只作参考，不做硬拦截。 */
+    private val _userDrafting = MutableStateFlow(false)
+    val userDrafting: StateFlow<Boolean> = _userDrafting.asStateFlow()
+
+    /** 聊天页把草稿状态同步过来；离开页面时设为 false，避免留下过期的「正在输入」。 */
+    fun noteDraft(active: Boolean) {
+        _userDrafting.value = active
+    }
 
     private val _status = MutableStateFlow<String?>(null)
 
@@ -149,6 +161,9 @@ class AgentSession(
     /** 本轮是否已经通过 AgentEvent.Failed 写过失败事件，避免兜底再写一遍。 */
     @Volatile
     private var turnFailureRecorded = false
+
+    /** 这一轮对应的用户消息行；失败且角色还没开口时标成「没发出去」，界面直接给重试。 */
+    private var turnUserRowId: Long? = null
 
     /** Trace first, then the UI. */
     val listener: AgentListener = object : AgentListener {
@@ -195,9 +210,26 @@ class AgentSession(
             }
             if (event is AgentEvent.PhoneTaskFinished) onTaskEnd(event.taskId)
             finished?.let { phoneFailure = recordPhoneTask(it, finishedGoal, finishedSkill, finishedFailure) }
-            chatFailure?.let(::recordChatFailure)
+            chatFailure?.let { message ->
+                recordChatFailure(message)
+                // 角色一句都没说出来就失败了：把用户那条标成没发出去，气泡下直接给重试。
+                turnUserRowId?.takeIf { !spokeAfter(it) }?.let(::markFailed)
+            }
             StepText.status(event)?.let { _status.value = it }
-            if (event is AgentEvent.Reply) {
+            if (event is AgentEvent.Reply && !event.final) {
+                // 工具轮里的「先说一句再动手」：保留成过程展示，不朗读、不记成对话、不触发生活分享。
+                val streamId = streamingId?.takeIf { streamingTask == event.taskId }
+                clearStreaming()
+                val id = streamId ?: thread.nextId()
+                val parts = ReplyParser.parse(event.text)
+                if (parts.display.isNotBlank()) {
+                    val row = ChatItem.Progress(id, parts.display)
+                    if (thread.items.value.any { it.id == id }) thread.replace(id, row) else thread.add(row)
+                } else if (streamId != null) {
+                    thread.remove(streamId)
+                }
+                _events.tryEmit(event)
+            } else if (event is AgentEvent.Reply) {
                 // 真正的那一行要来了：保留逐字显示的位置，用同一 id 换成正稿，避免闪一下。
                 val streamId = streamingId?.takeIf { streamingTask == event.taskId }
                 clearStreaming()
@@ -223,6 +255,8 @@ class AgentSession(
                 }
                 sticker?.let { thread.add(ChatItem.AssistantSticker(thread.nextId(), it)) }
                 recordChatReply(parts, sticker)
+                // 真正的一轮完成：把原文交给心率模块，由角色自己判断要不要留下永久位移。
+                heart?.onAssistantReply(lastUserText, parts.display)
                 _events.tryEmit(event.copy(text = parts.display))
             } else {
                 // 失败时保留已经显示的内容，只把「这一行还在长」的状态清掉。
@@ -455,7 +489,7 @@ class AgentSession(
     internal suspend fun sayOnce(prompt: String): String? {
         val target = agent() ?: return null
         val text = StringBuilder()
-        val collector = AgentListener { event -> if (event is AgentEvent.Reply) text.append(event.text) }
+        val collector = AgentListener { event -> if (event is AgentEvent.Reply && event.final) text.append(event.text) }
         try {
             target.handle(prompt, collector, stopSignal)
         } catch (cancelled: CancellationException) {
@@ -515,6 +549,7 @@ class AgentSession(
         val row = display?.let { runCatching { it(id) }.getOrNull() } ?: ChatItem.User(id, message, quote)
         thread.add(row)
         logUtterance("user", message)
+        heart?.onUserMessage(message)
         return id
     }
 
@@ -537,7 +572,8 @@ class AgentSession(
         val agent = runCatching { agent() }.getOrNull() ?: return false
         if (!claim()) return false
         thread.clearFailed(id)
-        startTurn(null, userRowId = id) { agent.handle(target.text, listener, stopSignal) }
+        // 重试同一句：已经成功执行过的副作用不再做一遍。
+        startTurn(null, userRowId = id) { agent.handleRetry(target.text, listener, stopSignal) }
         return true
     }
 
@@ -598,7 +634,8 @@ class AgentSession(
         }
         // 上一轮也从模型的上下文里去掉，否则它会看见两版答案。
         runCatching { agent.forgetTurn(user.text) }
-        startTurn(null, userRowId = user.id) { agent.handle(user.text, listener, stopSignal) }
+        // 只重说这一句：已经成功执行过的副作用不重复。
+        startTurn(null, userRowId = user.id) { agent.handleRetry(user.text, listener, stopSignal) }
         return true
     }
 
@@ -922,6 +959,7 @@ class AgentSession(
      * 把那条标成「没发出去」，界面直接在气泡下面给重试。
      */
     private fun startTurn(runId: String?, userRowId: Long? = null, block: suspend () -> Unit) {
+        turnUserRowId = userRowId
         if (runId != null) synchronized(openRuns) { openRuns += runId }
         scope.launch {
             var failure: String? = null
@@ -958,6 +996,7 @@ class AgentSession(
                     _question.value = null
                     _approval.value = null
                     _status.value = null
+                    turnUserRowId = null
                     running.set(false)
                     _busy.value = false
                 }

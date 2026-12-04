@@ -30,23 +30,32 @@ import dev.lily.api.StopSignal
 import dev.lily.api.ToolCall
 import dev.lily.api.UiNode
 import dev.lily.api.UserChannel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
 /** LLM returning scripted responses in order; [fallback] answers once the script is used up. */
 class ScriptedLlm(role: ModelRole = ModelRole.CHAT, var fallback: ((ChatRequest) -> ChatResponse)? = null) : LlmClient {
     override val config = ModelConfig(role, "http://fake", "fake-model", "secret")
     val requests = mutableListOf<ChatRequest>()
     private val script = ArrayDeque<(ChatRequest) -> ChatResponse>()
+    private val streamScript = ArrayDeque<Flow<dev.lily.api.ChatStreamEvent>>()
 
     fun reply(text: String) = apply { script.addLast { ChatResponse(text) } }
     fun tools(vararg calls: ToolCall) = apply { script.addLast { ChatResponse("", calls.toList()) } }
     fun fail(message: String = "boom") = apply { script.addLast { throw LlmException(message, 503, retryable = true) } }
     fun respond(block: (ChatRequest) -> ChatResponse) = apply { script.addLast(block) }
 
+    /** 下一次流式调用什么都不吐：模拟流在 Completed 之前就断掉。 */
+    fun brokenStream() = apply { streamScript.addLast(flowOf()) }
+
     override suspend fun complete(request: ChatRequest): ChatResponse {
         requests += request
         val next = script.removeFirstOrNull() ?: fallback ?: error("no scripted response left")
         return next(request)
     }
+
+    override fun stream(request: ChatRequest): Flow<dev.lily.api.ChatStreamEvent> =
+        streamScript.removeFirstOrNull() ?: super.stream(request)
 }
 
 /** Device whose observe() returns [screens] in order (the last one repeats). */
@@ -188,6 +197,8 @@ class Harness(
     val searchSong: (suspend (query: String) -> String)? = null,
     /** 记下一件以后要回头问的事；null 表示这台设备没有登记簿。 */
     val noteFollowUp: (suspend (FollowUpNote) -> String)? = null,
+    /** 会话级上下文；两个 Harness 共用同一个 [ChatMemory] 可以模拟 Agent 重建。 */
+    val history: ChatMemory = ChatMemory(),
 ) {
     private var ids = 0
     val safetyAudit = mutableListOf<dev.lily.api.SafetyBlock>()
@@ -217,6 +228,7 @@ class Harness(
         playSong = playSong,
         searchSong = searchSong,
         noteFollowUp = noteFollowUp,
+        chatMemory = history,
     )
     val events = Events()
     val stop = Stop()

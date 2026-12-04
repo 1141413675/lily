@@ -5,6 +5,11 @@ import dev.lily.api.ChatMessage
 import dev.lily.api.ChatRequest
 import dev.lily.api.ModelRole
 import dev.lily.app.MessageSource
+import dev.lily.app.experience.EventChannel
+import dev.lily.app.experience.ExperienceLog
+import dev.lily.app.life.CharacterTime
+import dev.lily.app.schedule.DayPlan
+import dev.lily.app.schedule.DayPlanText
 import dev.lily.app.settings.RoleSettings
 import dev.lily.app.session.AgentSession
 import dev.lily.app.settings.RelationSettings
@@ -17,6 +22,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import java.io.File
+import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -49,21 +55,36 @@ class ProactiveEngine(
     private val hooks: HookStore? = null,
     /** 兑现钩子时回头重读当时那几句对话。 */
     private val hookContext: (HookDue) -> String = { "" },
+    /** 她自己的日程；null 表示这个角色读不到日程，那就只保留久未出现与承诺类机会。 */
+    private val dayPlan: (suspend (Long) -> DayPlan?)? = null,
+    /** 在同一个时段里，让她判断手头的事是否做完/变了；每天最多两次。 */
+    private val reviseDayPlan: (suspend (Long, String) -> Boolean)? = null,
+    /** 角色经历事件流：沉默、开口、失败都落这里。 */
+    private val experience: ExperienceLog? = null,
+    /** 上次看到的处境与已考虑过的机会。 */
+    private val stateStore: ProactiveStateStore? = null,
+    /** 主动开口失败时给用户一个可见原因，不静默吞掉。 */
+    private val reportFailure: (String) -> Unit = {},
+    private val zone: () -> ZoneId = { ZoneId.systemDefault() },
 ) {
     private val running = AtomicBoolean(false)
 
-    /** Called by the periodic alarm and by the relationship screen's "现在检查一次". */
-    fun check() {
-        if (!running.compareAndSet(false, true)) return
+    /** Called by the situational alarm and by the relationship screen's "现在检查一次". */
+    fun check(onDone: () -> Unit = {}) {
+        if (!running.compareAndSet(false, true)) {
+            onDone()
+            return
+        }
         scope.launch {
             try {
-                runOnce()
+                runOpportunity()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 log("proactive: skipped (${e.javaClass.simpleName})")
             } finally {
                 running.set(false)
+                onDone()
             }
         }
     }
@@ -77,7 +98,10 @@ class ProactiveEngine(
      * 这样重排时看到的才是「真正问出去没有」，而不是「正要问」。
      */
     fun checkHooks(onDone: () -> Unit = {}) {
-        if (!running.compareAndSet(false, true)) return
+        if (!running.compareAndSet(false, true)) {
+            onDone()
+            return
+        }
         scope.launch {
             try {
                 runOnce(hooksOnly = true)
@@ -90,6 +114,250 @@ class ProactiveEngine(
                 onDone()
             }
         }
+    }
+
+    /**
+     * 情境机会的一趟：先看有没有由头，再由模型决定说还是沉默。
+     *
+     * 没有由头就不调用模型；有由头也可能沉默。沉默同样落事件流，方便事后查「她为什么没说话」。
+     */
+    private suspend fun runOpportunity() {
+        val now = clock()
+        val relationship = store.load()
+        val current = settings()
+        val config = current.relation
+        if (!config.proactive) {
+            log("proactive: skipped (off)")
+            return
+        }
+        fun snapshot(plan: DayPlan?): ProactiveSituation? {
+            val moment = plan?.let { DayPlanText.now(it, now, CharacterTime.zone(current.life)) } ?: return null
+            return ProactiveSituation(
+                date = Dates.text(now, zone()),
+                part = moment.part,
+                doing = moment.doing.orEmpty().trim(),
+                awake = moment.awake,
+            )
+        }
+
+        var plan = dayPlan?.invoke(now)
+        var situation = snapshot(plan)
+        val state = stateStore?.read() ?: ProactiveState()
+        val previousSituation = state.situation
+
+        // 答应过的事优先：钩子该问就问，不让闲聊抢在承诺前面。
+        if (hooks?.due(now).orEmpty().isNotEmpty()) {
+            stateStore?.update { it.copy(situation = situation) }
+            log("proactive: skipped (hook-due)")
+            return
+        }
+
+        val today = Dates.of(now, zone())
+        val occasions = Occasions.today(
+            today = today,
+            herBirthday = current.persona.birthdayMonthDay(),
+            myBirthday = Occasions.monthDayOf(myBirthday()),
+            since = Occasions.localDateOf(relationship.since),
+        )
+        val recent = recentContext()
+        fun evaluateOpportunity(): ProactiveOutcome = ProactiveDecision.opportunity(
+            now = now,
+            relationship = relationship,
+            config = config,
+            busy = session.busy.value,
+            zone = zone(),
+            situation = situation,
+            previous = previousSituation,
+            lastOpportunityKey = state.lastOpportunityKey,
+            silentCountToday = state.silentCount,
+            handledMakeUpMoodAt = state.handledMakeUpMoodAt,
+            occasions = occasions,
+            userTyping = session.userDrafting.value,
+        )
+
+        var outcome = evaluateOpportunity()
+        // 没有由头时，让她看一眼：手头的事是不是已经做完/变了。每天最多两次，
+        // 改完之后这次「活动变化」就会成为真正的开口机会。
+        if (outcome.trigger == null && outcome.diagnosis.blocker == "no-trigger" &&
+            situation != null && previousSituation?.date == situation.date && reviseDayPlan != null
+        ) {
+            val revised = try {
+                reviseDayPlan.invoke(now, recent)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                false
+            }
+            if (revised) {
+                plan = dayPlan?.invoke(now)
+                situation = snapshot(plan)
+                outcome = evaluateOpportunity()
+            }
+        }
+        val diagnosis = outcome.diagnosis
+        val trigger = outcome.trigger
+
+        if (trigger == null) {
+            stateStore?.update { it.copy(situation = situation, retryAt = 0) }
+            record(diagnosis, "no-send:${diagnosis.blocker ?: "no-trigger"}")
+            return
+        }
+
+        val key = diagnosis.opportunityKey ?: "opening:$now"
+        val answer = compose(
+            trigger = trigger,
+            relationship = relationship,
+            current = current,
+            evidence = evidenceOf(trigger),
+            allowSilence = true,
+            situationLine = situationLine(plan, now, current),
+            recentContext = recent,
+            conversationSignal = conversationSignal(now, relationship, session.busy.value),
+            silentStreak = state.silentStreak,
+        )
+        when (answer) {
+            is ProactiveAnswer.Silent -> {
+                consumeSignal(trigger, today)
+                markConsidered(
+                    situation, key, now, silent = true,
+                    consumeMakeUpMoodAt = if (trigger is ProactiveTrigger.MakeUp) relationship.moodAt else 0L,
+                )
+                ProactiveEvents.silent(experience, trigger, key, answer.reason, now)
+                record(diagnosis, "silent:${answer.reason}")
+            }
+
+            is ProactiveAnswer.Wait -> {
+                // 让路也是「这次没开口」：不消耗机会、不推进处境基线，但要计入连续沉默；30 分钟后再看一次。
+                markWait(now)
+                ProactiveEvents.wait(experience, trigger, key, answer.reason, now)
+                record(diagnosis, "wait:${answer.reason}")
+            }
+
+            is ProactiveAnswer.Speak -> {
+                if (!settings().relation.proactive) {
+                    stateStore?.update { it.copy(situation = situation) }
+                    record(diagnosis, "aborted:disabled")
+                    return
+                }
+                val text = answer.text.trim()
+                store.markProactive(
+                    now = now,
+                    topic = null,
+                    habit = null,
+                    clearGreeting = trigger is ProactiveTrigger.Greeting,
+                    occasionOn = if (trigger is ProactiveTrigger.Occasion) today.toString() else "",
+                )
+                session.postAssistant(
+                    text,
+                    MessageSource.PROACTIVE,
+                    experienceMeta = mapOf("trigger" to key),
+                )
+                ProactiveEvents.opening(experience, trigger, key, text, now)
+                markConsidered(
+                    situation, key, now, silent = false, spoke = true,
+                    consumeMakeUpMoodAt = if (trigger is ProactiveTrigger.MakeUp) relationship.moodAt else 0L,
+                )
+                val notified = !uiVisible.value
+                if (notified) notify(text)
+                record(diagnosis, if (notified) "sent+notified" else "sent", text)
+            }
+
+            is ProactiveAnswer.Failed -> {
+                // 失败不静默吞掉：事件流里带原因，聊天里也留一行可见结果。
+                ProactiveEvents.failed(experience, trigger, key, answer.reason, now)
+                consumeSignal(trigger, today)
+                markConsidered(
+                    situation, key, now, silent = false,
+                    consumeMakeUpMoodAt = if (trigger is ProactiveTrigger.MakeUp) relationship.moodAt else 0L,
+                )
+                reportFailure("这次没能主动开口：${answer.reason}。")
+                record(diagnosis, "failed:${answer.reason}")
+            }
+        }
+    }
+
+    /**
+     * 记住这次处境与机会。
+     *
+     * 沉默和让路都累计连续沉默；真正开口才归零。当天沉默次数只用于诊断，不参与开口上限。
+     */
+    private fun markConsidered(
+        situation: ProactiveSituation?,
+        key: String,
+        now: Long,
+        silent: Boolean,
+        spoke: Boolean = false,
+        consumeMakeUpMoodAt: Long = 0,
+    ) {
+        val today = Dates.text(now, zone())
+        stateStore?.update { current ->
+            val next = when {
+                silent -> current.afterSilence(today)
+                spoke -> current.afterSpoke()
+                else -> current
+            }
+            next.copy(
+                situation = situation,
+                lastOpportunityKey = key,
+                lastOpportunityAt = now,
+                retryAt = 0,
+                handledMakeUpMoodAt = if (consumeMakeUpMoodAt > 0) consumeMakeUpMoodAt else current.handledMakeUpMoodAt,
+            )
+        }
+    }
+
+    /** WAIT 后 30 分钟再看一眼；这个时间会被用户的新消息往后顺延，同时计入连续沉默。 */
+    private fun markWait(now: Long) {
+        val today = Dates.text(now, zone())
+        stateStore?.update {
+            it.afterWait(today, now + ProactiveWakePlanner.WAIT_RECHECK_MS)
+        }
+    }
+
+    /** 沉默等于这件事已经处理过：问候不用一直挂着，生日也不用同一天反复想。 */
+    private suspend fun consumeSignal(trigger: ProactiveTrigger, today: java.time.LocalDate) {
+        when (trigger) {
+            is ProactiveTrigger.Greeting -> store.clearGreeting()
+            is ProactiveTrigger.Occasion -> store.markOccasion(today.toString())
+            else -> Unit
+        }
+    }
+
+    private fun situationLine(plan: DayPlan?, now: Long, current: RoleSettings): String {
+        val moment = plan?.let { DayPlanText.now(it, now, CharacterTime.zone(current.life)) } ?: return ""
+        val doing = moment.doing?.trim().orEmpty()
+        return if (doing.isEmpty()) "（${moment.part.label}）" else "（${moment.part.label}）$doing"
+    }
+
+    /**
+     * 用户那边的状态：正在等回复、刚说过话。
+     *
+     * 只作为她判断的材料，不在这里做硬性拦截——插不插话由她自己决定。
+     */
+    private fun conversationSignal(now: Long, relationship: Relationship, busy: Boolean): String {
+        val lines = buildList {
+            if (session.userDrafting.value) {
+                add("- 用户正在输入框里打字、草稿还没发出来，可能马上要说话。")
+            }
+            if (busy) add("- 用户刚发来消息，你这边还没回完；现在发会插在回复中间。")
+            if (relationship.lastContactAt > 0) {
+                val minutes = ((now - relationship.lastContactAt) / 60_000L).coerceAtLeast(0)
+                if (minutes < ProactiveDecision.ACTIVE_CONVERSATION_MS / 60_000L) {
+                    add("- 用户 ${minutes} 分钟前还在和你说话，对话可能还没结束。")
+                }
+            }
+        }
+        return lines.joinToString("\n")
+    }
+
+    /** 最近发生的事：只取真实事件，不把主动开口自己的记录再喂回去。 */
+    private fun recentContext(): String {
+        val log = experience ?: return ""
+        val events = log.recent(12)
+            .filter { it.channel != EventChannel.PROACTIVE && it.summary.isNotBlank() }
+            .takeLast(5)
+        if (events.isEmpty()) return ""
+        return events.joinToString("\n") { "- ${it.summary.take(80)}" }
     }
 
     private suspend fun runOnce(hooksOnly: Boolean = false) {
@@ -129,13 +397,18 @@ class ProactiveEngine(
         }
         // 角色能引用的证据：这条主动开口里出现的用户原话。
         val evidence = evidenceOf(trigger)
-        val text = compose(trigger, relationship, current, evidence)
-        val rejected = ProactiveGuard.checkHookText(text, evidence.parts)
-        rejected?.let { rule ->
-            record(diagnosis, "rejected:$rule", text)
-            // 问不出来就记一次：同一件事追着不放会让人烦。
-            (trigger as? ProactiveTrigger.Hook)?.let { hooks?.markAttempted(it.hook.id, now) }
-            return
+        val answer = compose(trigger, relationship, current, evidence, allowSilence = false)
+        val text = when (answer) {
+            is ProactiveAnswer.Speak -> answer.text
+            is ProactiveAnswer.Silent -> return
+            is ProactiveAnswer.Wait -> return
+            is ProactiveAnswer.Failed -> {
+                record(diagnosis, "failed:${answer.reason}", null)
+                reportFailure("这次没能主动开口：${answer.reason}。")
+                // 问不出来就记一次：同一件事追着不放会让人烦。
+                (trigger as? ProactiveTrigger.Hook)?.let { hooks?.markAttempted(it.hook.id, now) }
+                return
+            }
         }
         // A task may have started while the model was composing; do not cut into it.
         if (session.busy.value) {
@@ -164,6 +437,8 @@ class ProactiveEngine(
         )
         // 兑现过了：这笔账结了，不用再问第二次。
         (trigger as? ProactiveTrigger.Hook)?.let { hooks?.markDone(it.hook.id) }
+        // 和情境机会那条路保持一致：真正开口了就清零连续沉默，并取消等待中的复查。
+        stateStore?.update { it.afterSpoke() }
         val notified = !uiVisible.value
         if (notified) notify(text)
         record(diagnosis, if (notified) "sent+notified" else "sent", text)
@@ -215,6 +490,14 @@ class ProactiveEngine(
             append(",\"openTopicCandidates\":").append(diagnosis.openTopicCandidates)
             append(",\"habitCandidates\":").append(diagnosis.habitCandidates)
             append(",\"hookCandidates\":").append(diagnosis.hookCandidates)
+            append(",\"situationPart\":\"").append(diagnosis.situationPart.escape()).append('"')
+            append(",\"situationDoing\":\"").append(diagnosis.situationDoing.escape()).append('"')
+            append(",\"awake\":").append(diagnosis.awake?.toString() ?: "null")
+            append(",\"opportunityKey\":").append(diagnosis.opportunityKey?.let { "\"${it.escape()}\"" } ?: "null")
+            append(",\"alreadyConsidered\":").append(diagnosis.alreadyConsidered)
+            append(",\"activeConversation\":").append(diagnosis.activeConversation)
+            append(",\"userTyping\":").append(diagnosis.userTyping)
+            append(",\"silentToday\":").append(diagnosis.silentCountToday)
             append(",\"blocker\":").append(diagnosis.blocker?.let { "\"$it\"" } ?: "null")
             append(",\"trigger\":").append(diagnosis.trigger?.let { "\"${it.escape()}\"" } ?: "null")
             append(",\"conclusion\":\"").append(conclusion).append('"')
@@ -260,11 +543,19 @@ class ProactiveEngine(
         relationship: Relationship,
         current: RoleSettings,
         evidence: Evidence,
-    ): String {
+        allowSilence: Boolean = false,
+        situationLine: String = "",
+        recentContext: String = "",
+        conversationSignal: String = "",
+        silentStreak: Int = 0,
+    ): ProactiveAnswer {
         val config = current.relation
-        val fallback = RelationshipPrompt.fallback(trigger, config)
+        // 情境机会没有兜底台词：模型给不出来就不说；钩子兑现仍可用带原话的兜底。
+        val fallback = if (allowSilence) null else RelationshipPrompt.fallback(trigger, config).takeIf { it.isNotBlank() }
         val chat = current.runtime.chat()
-        if (!chat.available) return fallback
+        if (!chat.available) {
+            return fallback?.let { ProactiveAnswer.Speak(it) } ?: ProactiveAnswer.Failed("模型未配置")
+        }
         return try {
             val client = llm.create(current.runtime.chatModel(ModelRole.CHAT))
             val prompt = if (trigger is ProactiveTrigger.Hook) {
@@ -285,6 +576,11 @@ class ProactiveEngine(
                     now = clock(),
                     life = current.life,
                     canSendImage = sendImage != null,
+                    allowSilence = allowSilence,
+                    situationLine = situationLine,
+                    recentContext = recentContext,
+                    conversationSignal = conversationSignal,
+                    silentStreak = silentStreak,
                 )
             }
             val response = withTimeout(COMPOSE_TIMEOUT_MS) {
@@ -294,6 +590,10 @@ class ProactiveEngine(
                         tools = companionTools(),
                     ),
                 )
+            }
+            // 没有工具调用的纯文字回答：可能直接就是「这次不说」。
+            if (allowSilence && response.toolCalls.isEmpty()) {
+                return answerFrom(response.text, allowSilence, evidence, null)
             }
             // 角色可能在这一轮里顺带发一张图或一条动态：执行掉，把结果回灌，再让角色补一句嘴上说的话。
             val said = if (response.toolCalls.isEmpty()) {
@@ -314,17 +614,51 @@ class ProactiveEngine(
                 }
                 follow.text
             }
-            // 引号里是用户的原话，守卫对它网开一面：用户说自己昨天去过哪儿，不算角色编。
-            said.trim().takeIf { ProactiveGuard.checkHookText(it, evidence.parts) == null } ?: fallback
+            answerFrom(said, allowSilence, evidence, fallback)
         } catch (e: TimeoutCancellationException) {
             log("proactive: compose timed out")
-            fallback
+            fallback?.let { ProactiveAnswer.Speak(it) } ?: ProactiveAnswer.Failed("生成超时")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             log("proactive: compose failed (${e.javaClass.simpleName})")
-            fallback
+            fallback?.let { ProactiveAnswer.Speak(it) } ?: ProactiveAnswer.Failed("生成失败（${e.javaClass.simpleName}）")
         }
+    }
+
+    /** 把模型的一行输出变成可说/沉默/失败；情境机会必须带得出理由，不会拿兜底顶上。 */
+    private fun answerFrom(
+        raw: String,
+        allowSilence: Boolean,
+        evidence: Evidence,
+        fallback: String?,
+    ): ProactiveAnswer {
+        if (allowSilence) {
+            return when (val parsed = ProactiveReply.parse(raw)) {
+                is ProactiveAnswer.Silent -> parsed
+                is ProactiveAnswer.Wait -> parsed
+                is ProactiveAnswer.Speak -> {
+                    val text = parsed.text.trim()
+                    if (text.isEmpty()) {
+                        ProactiveAnswer.Failed("生成内容为空")
+                    } else {
+                        val rejected = ProactiveGuard.checkHookText(text, evidence.parts)
+                        if (rejected != null) {
+                            ProactiveAnswer.Failed(ProactiveGuard.reason(rejected))
+                        } else {
+                            ProactiveAnswer.Speak(text)
+                        }
+                    }
+                }
+                is ProactiveAnswer.Failed -> parsed
+            }
+        }
+        val text = raw.trim().takeIf {
+            it.isNotEmpty() && ProactiveGuard.checkHookText(it, evidence.parts) == null
+        }
+        return text?.let { ProactiveAnswer.Speak(it) }
+            ?: fallback?.let { ProactiveAnswer.Speak(it) }
+            ?: ProactiveAnswer.Failed("内容没通过检查")
     }
 
     /** 主动开口时角色能用的「身体」：发图与发动态。设备给不了就不给。 */

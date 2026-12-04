@@ -88,6 +88,13 @@ internal class ChatTools(
     private val noteFollowUp: (suspend (FollowUpNote) -> String)? = null,
     /** 这一轮用户刚说的话；核对原话时用。 */
     private val currentUser: String = "",
+    /**
+     * 这一回合已经成功执行过的副作用。
+     *
+     * 重试/重新生成时由 [LilyAgent] 传回上一次的记录：同一个动作直接复用上次的结果，
+     * 不再发图、再发动态或再把手机任务跑一遍。
+     */
+    private val effects: TurnEffects? = null,
 ) {
     /**
      * 这一轮里已经用过的「身体」能力。
@@ -350,12 +357,19 @@ internal class ChatTools(
     }
 
     private suspend fun phone(args: JsonObject): String {
-        val finished = phoneTask(required(args, "goal"), JsonText.string(args, "skill"))
-        return buildJsonObject {
+        val goal = required(args, "goal")
+        val skill = JsonText.string(args, "skill")
+        // 同一个目标重试时不再跑一遍：把上次成功的 tool 结果原样交回模型。
+        val key = "phone_task:${goal.trim()}|${skill?.trim().orEmpty()}"
+        effects?.previous(key)?.let { return it }
+        val finished = phoneTask(goal, skill)
+        val result = buildJsonObject {
             put("success", finished.success)
             put("summary", finished.summary)
             put("steps", finished.steps)
         }.toString()
+        if (finished.success) effects?.record(key, result)
+        return result
     }
 
     /** 角色主动发图：描述可以留空，由 App 按当前语境决定拍什么。 */
@@ -363,13 +377,17 @@ internal class ChatTools(
         if (!usedCompanionTools.add(AgentTools.SEND_IMAGE)) {
             return "这一轮已经发过一张了，不用再发。"
         }
+        effects?.previous(AgentTools.SEND_IMAGE)?.let { return it }
         val description = JsonText.string(args, "description").orEmpty()
         val selfie = when (val raw = JsonText.string(args, "selfie")?.trim()?.lowercase()) {
             "true" -> true
             "false" -> false
             else -> null
         }
-        return send(description.trim(), selfie)
+        val result = send(description.trim(), selfie)
+        // 与 ChatImages.generateAndPost 的成功出口一致；失败的结果不记，重试时还能再试。
+        if (result == IMAGE_SENT) effects?.record(AgentTools.SEND_IMAGE, result)
+        return result
     }
 
     /** 角色主动发动态：正文必须由角色自己写；配图也由她在这一次调用里决定。 */
@@ -377,6 +395,7 @@ internal class ChatTools(
         if (!usedCompanionTools.add(AgentTools.POST_DYNAMIC)) {
             return "这一轮已经发过一条了，不用再发。"
         }
+        effects?.previous(AgentTools.POST_DYNAMIC)?.let { return it }
         val text = required(args, "text").trim()
         if (text.isEmpty()) throw ToolArgumentException("text 不能为空")
         val kind = JsonText.string(args, "photo_kind").orEmpty().trim()
@@ -387,7 +406,12 @@ internal class ChatTools(
             description.isEmpty() -> throw ToolArgumentException("配了图就要给 photo_description")
             else -> DynamicPhoto(kind, description)
         }
-        return post(text, photo)
+        val result = post(text, photo)
+        // 与 PostResult.Saved 的出口一致；被拦/失败不记，重试时还能再试。
+        if (result.startsWith("动态") && result.contains("已经发出去了")) {
+            effects?.record(AgentTools.POST_DYNAMIC, result)
+        }
+        return result
     }
 
     /** 看动态页：返回给模型的是可读的动态与评论全文，id 也在里面。 */
@@ -459,5 +483,7 @@ internal class ChatTools(
     companion object {
         /** 一轮里最多记几件；再多就是角色在原地打转，不是真的有事要问。 */
         const val MAX_FOLLOWUPS_PER_TURN = 3
+        /** [dev.lily.app.image.ChatImages.generateAndPost] 成功时的返回文本；只有它算副作用已完成。 */
+        private const val IMAGE_SENT = "已经发出去了。"
     }
 }

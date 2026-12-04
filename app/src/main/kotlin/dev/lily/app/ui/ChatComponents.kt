@@ -91,6 +91,8 @@ internal fun ChatHeader(
             Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(IconSize.sm)) }
         }
     },
+    /** 心率主形态；只在这里出现一次，不并存别的形式。 */
+    heart: (@Composable () -> Unit)? = null,
 ) {
     val palette = LocalLilyPalette.current
     Surface(color = palette.surface) {
@@ -134,6 +136,9 @@ internal fun ChatHeader(
                         Text(presence, style = MaterialTheme.typography.labelMedium, color = palette.ink2, maxLines = 1)
                     }
                 }
+            }
+            heart?.let {
+                Box(Modifier.padding(horizontal = Space.xs), contentAlignment = Alignment.Center) { it() }
             }
             HeaderCircleButton(Icons.Outlined.Call, stringResource(R.string.call_start), onCall, palette.accent, palette.accentSoft, onLongPress = onIncoming)
             if (onOpenInfo != null) {

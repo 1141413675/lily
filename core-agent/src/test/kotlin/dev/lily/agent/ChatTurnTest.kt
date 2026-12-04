@@ -176,4 +176,91 @@ class ChatTurnTest {
         assertTrue(failed.message.startsWith(Prompts.LLM_FAILED))
         assertTrue(h.events.of<AgentEvent.Reply>().isEmpty())
     }
+
+    @Test
+    fun textBeforeAToolCallIsNotAFinalReply() = runTest {
+        val h = Harness()
+        h.chat.respond { dev.lily.api.ChatResponse("我先看一眼。", listOf(ToolCall("c1", AgentTools.LIST_SKILLS, "{}"))) }
+            .reply("看完了。")
+
+        h.agent.handle("你会做什么", h.events, h.stop)
+
+        val replies = h.events.of<AgentEvent.Reply>()
+        assertEquals(listOf(false, true), replies.map { it.final })
+        assertEquals("看完了。", replies.single { it.final }.text)
+        // 过程文字不进对话历史，下一轮只该看见正式回复。
+        h.chat.reply("嗯")
+        h.agent.handle("再说", h.events, h.stop)
+        val history = h.chat.requests.last().messages
+        assertTrue(history.none { it.text == "我先看一眼。" })
+        assertTrue(history.any { it.text == "看完了。" })
+    }
+
+    @Test
+    fun normallyEmptyReplyIsRecordedButNotAFailure() = runTest {
+        val h = Harness()
+        h.chat.reply("")
+
+        h.agent.handle("在吗", h.events, h.stop)
+
+        assertEquals(listOf(Prompts.EMPTY_REPLY), h.events.of<AgentEvent.Notice>().map { it.text })
+        assertTrue(h.events.of<AgentEvent.Reply>().isEmpty())
+        assertTrue(h.events.of<AgentEvent.Failed>().isEmpty())
+        // 用户那句仍进历史，下一轮能接得上。
+        h.chat.reply("嗯")
+        h.agent.handle("再说", h.events, h.stop)
+        assertTrue(h.chat.requests.last().messages.any { it.role == ChatRole.USER && it.text == "在吗" })
+    }
+
+    @Test
+    fun brokenStreamWithNoContentBecomesRetryableFailure() = runTest {
+        val h = Harness()
+        h.chat.brokenStream()
+
+        h.agent.handle("在吗", h.events, h.stop)
+
+        val failed = h.events.of<AgentEvent.Failed>().single()
+        assertEquals(Prompts.EMPTY_REPLY_FAILED, failed.message)
+        assertTrue(h.events.of<AgentEvent.Reply>().isEmpty())
+        assertTrue(h.events.of<AgentEvent.Notice>().isEmpty())
+    }
+
+    @Test
+    fun sharedHistorySurvivesAgentRebuildWithoutDuplication() = runTest {
+        val shared = ChatMemory()
+        val first = Harness(history = shared)
+        first.chat.reply("第一句回复。")
+        first.agent.handle("第一句", first.events, first.stop)
+
+        // 改设置后重建 Agent：新实例拿同一个 ChatMemory，应该接得上且只出现一次。
+        val second = Harness(history = shared)
+        second.chat.reply("第二句回复。")
+        second.agent.handle("第二句", second.events, second.stop)
+
+        val messages = second.chat.requests.single().messages
+        assertEquals(1, messages.count { it.text == "第一句" }, "重建后旧用户消息应只出现一次")
+        assertEquals(1, messages.count { it.text == "第一句回复。" }, "重建后旧回复应只出现一次")
+        assertTrue(messages.last().text.endsWith("第二句"))
+    }
+
+    @Test
+    fun retryDoesNotRepeatAlreadyDoneSideEffects() = runTest {
+        var sends = 0
+        val h = Harness(sendImage = { _, _ ->
+            sends += 1
+            "已经发出去了。"
+        })
+        h.chat.tools(ToolCall("c1", AgentTools.SEND_IMAGE, """{"description":"自拍"}""")).reply("发好了。")
+        h.agent.handle("发张自拍", h.events, h.stop)
+        assertEquals(1, sends)
+
+        // 重新生成：同一句话再来一次，发图不应再执行。
+        h.agent.forgetTurn("发张自拍")
+        h.chat.tools(ToolCall("c2", AgentTools.SEND_IMAGE, """{"description":"自拍"}""")).reply("发好了。")
+        h.agent.handleRetry("发张自拍", h.events, h.stop)
+
+        assertEquals(1, sends)
+        val toolResult = h.chat.requests[1].messages.last { it.role == ChatRole.TOOL }
+        assertEquals("已经发出去了。", toolResult.text)
+    }
 }

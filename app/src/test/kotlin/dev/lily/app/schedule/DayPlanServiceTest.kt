@@ -3,6 +3,11 @@ package dev.lily.app.schedule
 import dev.lily.app.experience.ExperienceLog
 import dev.lily.app.life.LifeSettings
 import dev.lily.app.persona.PersonaSettings
+import dev.lily.app.relationship.ProactiveDecision
+import dev.lily.app.relationship.ProactiveSituation
+import dev.lily.app.relationship.ProactiveTrigger
+import dev.lily.app.relationship.Relationship
+import dev.lily.app.settings.RelationSettings
 import kotlinx.coroutines.test.runTest
 import org.junit.Rule
 import org.junit.Test
@@ -60,6 +65,105 @@ class DayPlanServiceTest {
         zone = { zone },
         request = { date -> DayPlanRequest(date, "小安", PersonaSettings(nickname = "小安"), LifeSettings()) },
     )
+
+    @Test
+    fun `activity revisions are capped at two per day`() = runTest {
+        var reviseCalls = 0
+        val source = object : DayPlanSource {
+            override suspend fun generate(request: DayPlanRequest): DayPlan? = plan(request.date)
+
+            override suspend fun revise(
+                request: DayPlanRequest,
+                part: SchedulePart,
+                currentDoing: String,
+                recentContext: String,
+            ): DayPlanRevision {
+                reviseCalls++
+                return DayPlanRevision.Changed("重新安排的第 ${reviseCalls} 件事")
+            }
+        }
+        val service = service(source, now = { at(10) })
+        service.planFor()
+
+        assertTrue(service.maybeReviseActivity(at(10), "刚开完会"))
+        assertEquals("重新安排的第 1 件事", service.now(at(10))?.doing)
+        assertTrue(service.maybeReviseActivity(at(11), "又换了一件事"))
+        assertEquals("重新安排的第 2 件事", service.now(at(11))?.doing)
+        assertFalse(service.maybeReviseActivity(at(12), "再换一次"))
+        assertEquals(2, reviseCalls, "一天最多尝试两次")
+        assertEquals(2, service.peek(at(12))?.activityRevisionAttempts)
+    }
+
+    @Test
+    fun `a keep answer does not consume chances and the cooldown limits model calls`() = runTest {
+        var reviseCalls = 0
+        val source = object : DayPlanSource {
+            override suspend fun generate(request: DayPlanRequest): DayPlan? = plan(request.date)
+
+            override suspend fun revise(
+                request: DayPlanRequest,
+                part: SchedulePart,
+                currentDoing: String,
+                recentContext: String,
+            ): DayPlanRevision {
+                reviseCalls++
+                return DayPlanRevision.Keep
+            }
+        }
+        val service = service(source, now = { at(10) })
+        service.planFor()
+
+        assertFalse(service.maybeReviseActivity(at(10), "还在改稿"))
+        assertEquals(1, reviseCalls)
+        val afterKeep = service.peek(at(10))!!
+        assertEquals(0, afterKeep.activityRevisionAttempts, "KEEP 不消耗两次机会")
+        assertEquals(at(10), afterKeep.activityRevisedAt, "判断时间要写下来，冷却读得到")
+
+        // 冷却内不再打模型：activityRevisedAt 确实被读取使用。
+        assertFalse(service.maybeReviseActivity(at(10, 15), "还在改稿"))
+        assertEquals(1, reviseCalls, "冷却期间不应该再调用模型")
+
+        // 过了冷却可以再问一次；仍然是 KEEP，机会依旧没被吃掉。
+        assertFalse(service.maybeReviseActivity(at(10, 31), "还在改稿"))
+        assertEquals(2, reviseCalls)
+        assertEquals(0, service.peek(at(10, 31))?.activityRevisionAttempts)
+    }
+
+    @Test
+    fun `a revised activity becomes an activity-change opportunity`() = runTest {
+        val source = object : DayPlanSource {
+            override suspend fun generate(request: DayPlanRequest): DayPlan? = plan(request.date)
+
+            override suspend fun revise(
+                request: DayPlanRequest,
+                part: SchedulePart,
+                currentDoing: String,
+                recentContext: String,
+            ): DayPlanRevision = DayPlanRevision.Changed("在收拾东西，准备出门")
+        }
+        val service = service(source, now = { at(10) })
+        service.planFor()
+        assertTrue(service.maybeReviseActivity(at(10), "稿子改完了"))
+
+        val now = at(10)
+        val previous = ProactiveSituation(day.toString(), SchedulePart.MORNING, "在整理这周的稿子", true)
+        val current = ProactiveSituation(
+            day.toString(),
+            SchedulePart.MORNING,
+            service.now(now)?.doing.orEmpty(),
+            true,
+        )
+        val out = ProactiveDecision.opportunity(
+            now = now,
+            relationship = Relationship(since = "2026-11-01", lastContactAt = now - 5 * 3_600_000L),
+            config = RelationSettings(quietStart = "23:00", quietEnd = "07:00"),
+            busy = false,
+            zone = zone,
+            situation = current,
+            previous = previous,
+        )
+        assertTrue(out.trigger is ProactiveTrigger.ActivityChanged)
+    }
 
     @Test
     fun `generates once per day and reuses the stored plan`() = runTest {

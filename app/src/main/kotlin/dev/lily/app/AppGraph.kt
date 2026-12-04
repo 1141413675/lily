@@ -23,11 +23,17 @@ import dev.lily.app.experience.EventActor
 import dev.lily.app.experience.EventChannel
 import dev.lily.app.experience.EventOutcome
 import dev.lily.app.experience.ExperienceLog
+import dev.lily.app.heart.HeartConversationListener
+import dev.lily.app.heart.HeartModule
+import dev.lily.app.heart.HeartStore
+import dev.lily.app.heart.LlmHeartJudge
 import dev.lily.app.persona.AgentDirectory
 import dev.lily.app.persona.AgentProfile
 import dev.lily.app.memory.HybridMemoryStore
 import dev.lily.app.relationship.ProactiveEngine
 import dev.lily.app.relationship.ProactiveScheduler
+import dev.lily.app.relationship.ProactiveStateStore
+import dev.lily.app.relationship.ProactiveWakePlanner
 import dev.lily.app.relationship.RelationshipPrompt
 import dev.lily.app.relationship.RelationshipStore
 import dev.lily.app.safety.SafetyStore
@@ -68,6 +74,8 @@ import dev.lily.mcp.ServerStatus
 import dev.lily.mcp.UserChannelApprovals
 import dev.lily.memory.FileMemoryStore
 import dev.lily.memory.PersistentVectorIndex
+import java.time.ZoneId
+import java.util.concurrent.atomic.AtomicInteger
 import dev.lily.sentinel.PolicySentinel
 import dev.lily.skills.DirectorySkillRepository
 import kotlinx.coroutines.CancellationException
@@ -271,8 +279,6 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
     /** Services ticked on the 服务 screen; keys live in the encrypted settings file. */
     val mcpSettings: McpSettingsStore by lazy { McpSettingsStore.create(app, settings.secret) }
 
-    private var cachedMcp: Pair<McpSelection, McpToolProvider?>? = null
-
     /** MCP config of [selection] plus the HTTP servers of the optional `mcp.json` (stdio needs a desktop). */
     fun mcpConfig(selection: McpSelection): McpConfig {
         // MCP 是可选服务，配置坏了不该把聊天带崩——尤其是在通话里崩，一句话就整个 App 没了。
@@ -289,17 +295,6 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
         val fileServers = file.servers.filter { it.enabled && it.url != null && ticked.servers.none { t -> t.name == it.name } }
         (ticked.warnings + file.warnings).forEach { Log.w(TAG, "mcp: $it") }
         return McpConfig(ticked.servers + fileServers, ticked.warnings + file.warnings)
-    }
-
-    /** The provider for [selection], rebuilt (and the old one closed) when the ticked services change. */
-    @Synchronized
-    private fun mcpFor(selection: McpSelection): McpToolProvider? {
-        cachedMcp?.let { (s, provider) -> if (s == selection) return provider }
-        cachedMcp?.second?.close()
-        val config = mcpConfig(selection)
-        val provider = if (config.servers.isEmpty()) null else McpToolProvider(config, UserChannelApprovals(session))
-        cachedMcp = selection to provider
-        return provider
     }
 
     /** Connects to the services of [selection] once, for the 测试连接 button; never kept. */
@@ -367,6 +362,7 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
         sentinel: () -> PolicySentinel,
         historyFile: File,
         experience: ExperienceLog? = null,
+        heart: HeartConversationListener? = null,
     ): AgentSession =
         AgentSession(
             scope = scope,
@@ -389,6 +385,7 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
             // 角色主动发表情：模型写 [[sticker:id]]，这里把 id 换成本机素材路径。
             stickerFile = { id -> stickers.stickers.value.firstOrNull { it.id == id }?.file },
             experience = experience,
+            heart = heart,
         )
 
     /** 通话页的语音层：录音、识别、朗读；只调用 [AgentSession.submit]，不改变 agent 行为。 */
@@ -726,8 +723,12 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
 
     val proactiveScheduler by lazy {
         ProactiveScheduler(app, nextAt = {
-            val on = agentDirectory.profiles.value.any { it.deletedAt == null && !it.blocked && it.relation.proactive }
-            if (on) System.currentTimeMillis() + ProactiveScheduler.PROACTIVE_INTERVAL_MS else null
+            val now = System.currentTimeMillis()
+            agentDirectory.profiles.value
+                .asSequence()
+                .filter { it.deletedAt == null && !it.blocked && it.relation.proactive }
+                .mapNotNull { profile -> conversation(profile.id)?.nextProactiveReviewAt(now) }
+                .minOrNull()
         })
     }
 
@@ -958,6 +959,10 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
         agentId: String,
         /** 她自己的作息与今天安排；每轮注入。 */
         lifeContext: suspend () -> String = { "" },
+        /** 会话级上下文：改设定重建 Agent 时原样传回来，历史不丢。 */
+        chatMemory: dev.lily.agent.ChatMemory = dev.lily.agent.ChatMemory(),
+        /** 睡着时被这条消息叫醒；醒着返回 null。 */
+        wakeUp: suspend () -> dev.lily.agent.WakeUp? = { null },
     ): Agent {
         // 少样本池是这个角色自己的：她的示范里只有她说过的话。
         val samples = styleSamplesFor(agentId)
@@ -1099,6 +1104,8 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
             },
             // 同一会话固定缓存键：长人设、长记忆都在前缀里，稳定键更容易命中缓存。
             cacheKey = "agent:$agentId",
+            chatMemory = chatMemory,
+            wakeUp = wakeUp,
         )
     }
 
@@ -1438,17 +1445,66 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
                 // 她记着要回头问的事：到期了就兑现。
                 hooks = hookStoreFor(id),
                 hookContext = { hook -> dreamStore.contextText(hook.anchorLineId) },
+                // 她自己的日程：什么时候翻篇、手头的事变没变，由它给由头。
+                dayPlan = { now -> dayPlan.planFor(now) },
+                reviseDayPlan = { now, context -> dayPlan.maybeReviseActivity(now, context) },
+                experience = experience,
+                stateStore = proactiveState,
+                reportFailure = { session.postFailure(it) },
+            )
+        }
+
+        /** 主动开口的本地状态：上次看到的处境、已考虑过的机会。 */
+        private val proactiveState by lazy {
+            ProactiveStateStore(File(storage.files, "proactive/state.json"))
+        }
+
+        /**
+         * 下一次可以再审一眼的时刻：日程边界、久未出现，或安全网。
+         *
+         * 这只是一个「醒来看看」的时间，不是「到点必须说」。
+         */
+        internal fun nextProactiveReviewAt(now: Long): Long? {
+            val config = current().relation
+            if (!config.proactive) return null
+            return ProactiveWakePlanner.nextReviewAt(
+                now = now,
+                plan = dayPlan.peek(now),
+                relationship = relationship.state.value,
+                config = config,
+                zone = ZoneId.systemDefault(),
+                waitRetryAt = proactiveState.read().retryAt,
             )
         }
 
         val sentinel by lazy { newSentinel(session) }
-        private var cached: Pair<RoleSettings, Agent>? = null
+        /** 会话级的模型上下文：Agent 重建时继续用这一份，不会当场失忆。 */
+        private val chatMemory = dev.lily.agent.ChatMemory()
+        private var cached: Pair<Pair<RoleSettings, McpSelection>, Agent>? = null
+        /** 这个会话自己的外部工具连接；勾选的服务变了才重建。 */
+        private var mcp: Pair<McpSelection, McpToolProvider?>? = null
+
+        @Synchronized
+        private fun mcpProvider(selection: McpSelection): McpToolProvider? {
+            mcp?.let { (s, provider) -> if (s == selection) return provider }
+            mcp?.second?.close()
+            val config = mcpConfig(selection)
+            // 没有勾选任何服务就是 null：Agent 那边不会注入空段落，也不会报错。
+            val provider = if (config.servers.isEmpty()) {
+                null
+            } else {
+                McpToolProvider(config, UserChannelApprovals(session))
+            }
+            mcp = selection to provider
+            return provider
+        }
 
         @Synchronized
         internal fun agent(): Agent? {
             val current = current()
             if (!current.configured) return null
-            val key = current.copy(base = current.base.copy(memoryEmbedding = MemoryEmbeddingSettings()))
+            val selection = mcpSettings.current
+            val key = current.copy(base = current.base.copy(memoryEmbedding = MemoryEmbeddingSettings())) to selection
             cached?.let { (previous, agent) -> if (previous == key) return agent }
             return newAgent(
                 current,
@@ -1456,9 +1512,12 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
                 memorySearch,
                 relationship,
                 sentinel,
-                tools = null,
+                tools = mcpProvider(selection),
                 agentId = id,
                 lifeContext = { dayPlan.context() },
+                chatMemory = chatMemory,
+                // 睡着时把「被这条消息叫醒」的处境带进这一轮；醒着就是 null。
+                wakeUp = { dayPlan.wakeSignal()?.let { dev.lily.agent.WakeUp(it.sleepAt) } },
             ).also {
                 cached = key to it
             }
@@ -1467,6 +1526,22 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
         /** 角色自己的经历事件流：`<files>/events`（主角色）或 `agents/<id>/events`。 */
         val experience by lazy {
             ExperienceLog(File(storage.files, "events"))
+        }
+
+        /**
+         * 角色的心率。
+         *
+         * E 跟角色走：`<files>/heart/state.json`（主角色）或 `agents/<id>/heart/state.json`。
+         * 判定复用聊天模型，但走独立的一次小调用；模型不可用时不写。
+         */
+        val heart: HeartModule by lazy {
+            HeartModule(
+                scope = scope,
+                store = HeartStore(File(storage.files, "heart/state.json")),
+                experience = experience,
+                judge = LlmHeartJudge(llm, ::current),
+                characterName = { current().persona.nameOr(app.getString(R.string.app_name)) },
+            )
         }
 
         /**
@@ -1493,13 +1568,19 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
         }
 
         val session: AgentSession by lazy {
-            newSession(::agent, { sentinel }, storage.history, experience).apply {
+            newSession(::agent, { sentinel }, storage.history, experience, heart).apply {
                 // 用 lambda 而不是绑定引用：这里的 session 还在懒初始化，
                 // 立刻取 voice 会反过来触发 session，形成递归。
                 renderReply = { parts, itemId -> voice.onReply(parts, itemId) }
                 onUtterance = { role, text, source ->
                     dream.record(role, text, source)
                     relationship.record(role, text)
+                    // 用户发来新消息：如果她正在「等一等」，把复查往后顺延，别插进热聊。
+                    if (role == "user") {
+                        scope.launch(Dispatchers.IO) {
+                            if (proactiveState.noteUserMessage()) proactiveScheduler.schedule()
+                        }
+                    }
                 }
                 onRecall = { text ->
                     val current = agent()
@@ -1562,11 +1643,27 @@ class AppGraph(context: Context, baseLlm: LlmClientFactory = LlmClients.default)
         }
     }
 
-    internal fun checkProactiveAgents() {
+    /**
+     * 让每个开主动的角色各自看一次情境。
+     *
+     * [onDone] 在所有人都看完之后调用：闹钟要在那之后重排，
+     * 否则重排时读到的还是「检查之前」的处境与频率。
+     */
+    internal fun checkProactiveAgents(onDone: () -> Unit = {}) {
         // 被拉黑的人都先摘出去：她的主动消息不该在拉黑之后还发进来。
-        agentDirectory.profiles.value
+        val engines = agentDirectory.profiles.value
             .filter { it.deletedAt == null && !it.blocked && it.relation.proactive }
-            .forEach { profile -> conversation(profile.id)?.proactive?.check() }
+            .mapNotNull { profile -> conversation(profile.id)?.proactive }
+        if (engines.isEmpty()) {
+            onDone()
+            return
+        }
+        val remaining = AtomicInteger(engines.size)
+        engines.forEach { engine ->
+            engine.check {
+                if (remaining.decrementAndGet() == 0) onDone()
+            }
+        }
     }
 
     /**

@@ -70,7 +70,29 @@ object Prompts {
     fun nowSection(now: String) =
         "$NOW_HEADER\n$now\n${LocalTimeContext.RULES}\n- 用户说「几分钟后」「明早」等相对时间时，以此为基准换算出 reminder_set 的 at（格式 yyyy-MM-dd'T'HH:mm）。"
     const val TOOL_ROUNDS_EXCEEDED = "（工具调用次数过多，本轮先到这里。）"
+    /**
+     * 模型正常结束但没有任何文字：界面可以静默，但事件流里要留一笔，
+     * 这样能分清「她自己没话说」和「链路断了」。
+     */
+    const val EMPTY_REPLY = "这次她没有说话。"
+    /** 流没走完就没有内容：按可重试的失败呈现。 */
+    const val EMPTY_REPLY_FAILED = "模型没有返回内容，请重试。"
     const val LLM_FAILED = "抱歉，模型服务暂时不可用，请稍后再试。"
+
+    /**
+     * 睡眠时段被用户消息叫醒时给她的处境。
+     *
+     * 只描述状态与节奏，不替她写台词：回得更慢、更短、带着被吵醒的样子都由她自己决定；
+     * 也不要求她必须回。
+     */
+    fun wakeSection(sleepAt: String): String {
+        val suffix = sleepAt.trim().takeIf { it.isNotEmpty() }?.let { "（$it 睡的）" }.orEmpty()
+        return """## 你刚被叫醒$suffix
+现在是你的睡觉时间，用户发来的这条消息把你吵醒了。
+- 你正处在刚醒的状态：反应比平时慢，话比平时短，可以带着困意、含糊或一点被吵醒的情绪。
+- 不要假装精神很好，也不要机械地重复「我被吵醒了」；像真人半梦半醒那样自然地回。
+- 说完可以继续睡，也可以陪用户聊，由你按对方的事自己决定；不想多说也可以少说。"""
+    }
 
     fun llmFailed(error: LlmException): String {
         val message = if (error.providerCode == "SetLimitExceeded") "模型服务因账号限额暂停。" else LLM_FAILED

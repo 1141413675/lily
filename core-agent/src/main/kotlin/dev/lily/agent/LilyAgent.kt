@@ -28,15 +28,17 @@ import dev.lily.api.SkillRepository
 import dev.lily.api.StopSignal
 import dev.lily.api.UserChannel
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.delay
 import java.util.UUID
+
+/** 她睡着时被这条消息叫醒：只带原本的睡觉时间，回不回、说什么由角色自己决定。 */
+data class WakeUp(val sleepAt: String = "")
 
 /**
  * The Lily agent: chat turns with memory and phone tools ([handle]), and phone tasks run by
  * the operator loop or a skill flow ([runPhoneTask]). See docs/ARCHITECTURE.md.
  *
- * Conversation history is kept in memory, bounded to the last [HISTORY_LIMIT] user/assistant messages.
+ * 对话上下文由外部传入的 [ChatMemory] 持有，重建 Agent 不会失忆；窗口仍按 [ChatMemory.HISTORY_LIMIT] 裁剪。
  */
 class LilyAgent(
     private val chat: LlmClient,
@@ -138,15 +140,34 @@ class LilyAgent(
      * 不支持缓存键的厂商会由能力表忽略它。
      */
     private val cacheKey: String = "",
+    /**
+     * 会话级的对话上下文：历史、更早对话摘要、回合副作用记录。
+     *
+     * 由会话持有并在 Agent 重建时原样传回来，所以改设定不会清空已经聊过的内容。
+     */
+    private val chatMemory: ChatMemory = ChatMemory(),
+    /**
+     * 她此刻是不是正睡着、被这条消息叫醒。
+     *
+     * 只影响这一轮的处境与节奏，不拦截消息：回不回、怎么回仍由她自己决定。
+     */
+    private val wakeUp: suspend () -> WakeUp? = { null },
 ) : Agent {
     private val loop = OperatorLoop(operator, device, sentinel, users, config, safetyAudit)
     private val flows = FlowRunner(loop, users)
-    private val historyLock = Mutex()
-    private val history = ArrayDeque<ChatMessage>()
-    /** 被裁剪出窗口的更早对话，压成一段滚动摘要；受 [historyLock] 保护，不额外调用模型。 */
-    private val earlier = StringBuilder()
 
-    override suspend fun handle(userMessage: String, listener: AgentListener, stop: StopSignal) {
+    override suspend fun handle(userMessage: String, listener: AgentListener, stop: StopSignal) =
+        handleTurn(userMessage, listener, stop, retry = false)
+
+    override suspend fun handleRetry(userMessage: String, listener: AgentListener, stop: StopSignal) =
+        handleTurn(userMessage, listener, stop, retry = true)
+
+    private suspend fun handleTurn(
+        userMessage: String,
+        listener: AgentListener,
+        stop: StopSignal,
+        retry: Boolean,
+    ) {
         val taskId = idFactory()
         val emit: (AgentEvent) -> Unit = listener::onEvent
         // Hard refusal before the model or any tool runs.
@@ -161,6 +182,10 @@ class LilyAgent(
             emit(AgentEvent.Reply(taskId, category.reply))
             return
         }
+        // 睡眠时段收到消息：让她知道自己是刚被叫醒的。只在真被这条消息叫醒时慢一点；
+        // 重试同一句时不再重复「醒来」的停顿。
+        val wake = quietly(null) { wakeUp() }
+        if (wake != null && !retry) delay(WAKE_DELAY_MS)
         // 没有方法词、但明确在说「不想活了」的时候，多接住一句。
         val care = CareSignal.detected(userMessage)
         val tools = ChatTools(
@@ -186,18 +211,20 @@ class LilyAgent(
             noteFollowUp = noteFollowUp,
             currentUser = userMessage,
             phoneTask = { goal, skill -> runPhoneTask(goal, skill, listener, stop) },
+            effects = chatMemory.effectsFor(userMessage, reuse = retry),
         )
         try {
             val builtIn = builtInSpecs()
             val toolSpecs = builtIn + externalSpecs()
             // 历史与滚动摘要一起取，保证同一轮看到的窗口一致。
-            val (past, earlierSummary) = historyLock.withLock { history.toList() to earlier.toString() }
+            val (past, earlierSummary) = chatMemory.snapshot()
             val system = ChatMessage.system(
                 systemPrompt(
                     userMessage,
                     hasExternalTools = toolSpecs.size > builtIn.size,
                     earlier = earlierSummary,
                     care = care,
+                    wake = wake,
                 ),
             )
             // 少样本在最前面：它们就是「角色平时怎么说话」的示范，
@@ -211,7 +238,6 @@ class LilyAgent(
             // 历史里存的仍是原话（remember(userMessage, …)），界面也不显示这一行。
             val marker = LocalTimeContext.marker(clock(), zone())
             val turn = mutableListOf(ChatMessage.user("$marker\n$userMessage"))
-            var lastText: String? = null
             var finalText: String? = null
             for (round in 0..MAX_TOOL_ROUNDS) {
                 val offerTools = round < MAX_TOOL_ROUNDS
@@ -219,7 +245,7 @@ class LilyAgent(
                 // 没拿到真实窗口（离线/未配置 Key）时保持原样，不猜一个数字。
                 val fixed = listOf(system) + examples + turn
                 val visiblePast = fitToContext(past, fixed)
-                val response = streamRound(
+                val result = streamRound(
                     ChatRequest(
                         listOf(system) + examples + visiblePast + turn,
                         tools = if (offerTools) toolSpecs else emptyList(),
@@ -230,14 +256,20 @@ class LilyAgent(
                     taskId,
                     listener,
                 )
+                // 流没有正常走完且一个字都没有：这是异常，按可重试的失败呈现。
+                if (!result.completed && result.response.text.isBlank() && result.response.toolCalls.isEmpty()) {
+                    emit(AgentEvent.Failed(taskId, Prompts.EMPTY_REPLY_FAILED))
+                    return
+                }
+                val response = result.response
                 val text = response.text.trim()
                 if (response.toolCalls.isEmpty() || !offerTools) {
                     finalText = text.ifEmpty { if (response.toolCalls.isNotEmpty()) Prompts.TOOL_ROUNDS_EXCEEDED else "" }
                     break
                 }
                 if (text.isNotEmpty()) {
-                    emit(AgentEvent.Reply(taskId, text))
-                    lastText = text
+                    // 这一轮还要继续调工具，所以只是「先说一句再动手」的过程文字，不是最终回复。
+                    emit(AgentEvent.Reply(taskId, text, final = false))
                 }
                 turn += ChatMessage(ChatRole.ASSISTANT, listOf(ContentPart.Text(response.text)), toolCalls = response.toolCalls)
                 for (call in response.toolCalls) {
@@ -248,9 +280,14 @@ class LilyAgent(
             val answer = finalText?.takeIf { it.isNotEmpty() }?.let { text ->
                 guardReply(text, taskId, system, past, turn, emit)
             }?.let { withCare(it, care) }
-            if (!answer.isNullOrEmpty()) emit(AgentEvent.Reply(taskId, answer))
-            val finalReply = answer?.takeIf { it.isNotEmpty() } ?: lastText
-            remember(userMessage, finalReply)
+            if (!answer.isNullOrEmpty()) {
+                emit(AgentEvent.Reply(taskId, answer))
+            } else if (finalText != null) {
+                // 模型正常结束但确实没内容：界面可以静默，但事件流里留一笔，日后能查出是哪一种空。
+                emit(AgentEvent.Notice(taskId, Prompts.EMPTY_REPLY))
+            }
+            val finalReply = answer?.takeIf { it.isNotEmpty() }
+            chatMemory.remember(userMessage, finalReply)
             // 收进候选池，供下个会话挑少样本用。
             if (!finalReply.isNullOrBlank()) {
                 quietly("") { styleSampleCollector?.invoke(userMessage, finalReply) }
@@ -356,6 +393,7 @@ class LilyAgent(
         hasExternalTools: Boolean = false,
         earlier: String = "",
         care: Boolean = false,
+        wake: WakeUp? = null,
     ): String = buildString {
         // —— 稳定段 ——
         append(persona.trim())
@@ -415,6 +453,8 @@ class LilyAgent(
         if (life.isNotEmpty()) append("\n\n").append(life)
         // 只在这一轮可能带着强烈痛苦时加：措辞只影响语气，不改变人设。
         if (care) append("\n\n").append(CareSignal.INSTRUCTION)
+        // 她是被这条消息叫醒的：只给处境和节奏，不替她决定回不回、说什么。
+        if (wake != null) append("\n\n").append(Prompts.wakeSection(wake.sleepAt))
         // 日程小节：今天有什么事。时间统一放到系统提示最末尾，避免重复两处。
         val schedule = quietly("") { scheduleContext() }.trim()
         if (schedule.isNotEmpty()) append("\n\n").append(schedule)
@@ -483,14 +523,14 @@ class LilyAgent(
     /**
      * 跑一轮模型，边收边把累计文本交给界面。
      *
-     * 不支持流式的客户端（默认 [LlmClient.stream]）只回一个 Completed，
-     * 这里自然退化成原来的一次性回复，界面不会看到半句话。
+     * [RoundResult.completed] 为 false 表示流在收到 Completed 之前就结束了；
+     * 如果这时一个字都没有，上层会把它当异常，而不是「模型没话说」。
      */
     private suspend fun streamRound(
         request: ChatRequest,
         taskId: String,
         listener: AgentListener,
-    ): ChatResponse {
+    ): RoundResult {
         val partial = StringBuilder()
         var completed: ChatResponse? = null
         chat.stream(request).collect { event ->
@@ -502,8 +542,10 @@ class LilyAgent(
                 is ChatStreamEvent.Completed -> completed = event.response
             }
         }
-        return completed ?: ChatResponse(partial.toString())
+        return RoundResult(completed ?: ChatResponse(partial.toString()), completed != null)
     }
+
+    private data class RoundResult(val response: ChatResponse, val completed: Boolean)
 
     /**
      * 拒答兜底：命中客服式拒答时同轮重试 1 次（不写入历史）；仍失败或超出每小时上限则换含蓄表达。
@@ -556,99 +598,33 @@ class LilyAgent(
     }
 
     /**
-     * 记下这一轮，顺带把角色的回复收进少样本候选池。
+     * 记下这一轮。
      *
-     * 收的是**角色刚说出口的话**——比从别处抄模板更准，示范出来的语气就是角色的语气。
+     * 上下文由会话级的 [ChatMemory] 持有，Agent 被重建时不会跟着丢。
      */
-    private suspend fun remember(userMessage: String, reply: String?) = historyLock.withLock {
-        history.addLast(ChatMessage.user(userMessage))
-        if (!reply.isNullOrBlank()) history.addLast(ChatMessage.assistant(reply))
-        while (history.size > HISTORY_LIMIT) foldIntoSummary(history.removeFirst())
-        // Never start the window with an assistant message.
-        while (history.firstOrNull()?.role == ChatRole.ASSISTANT) history.removeFirst()
-    }
-
-    /** 把滑出窗口的一条消息压进滚动摘要：单行、截断，整体只保留最近 [SUMMARY_MAX_CHARS] 字。 */
-    private fun foldIntoSummary(message: ChatMessage) {
-        val text = message.text.trim().replace('\n', ' ').take(SUMMARY_LINE_CHARS)
-        if (text.isEmpty()) return
-        val line = (if (message.role == ChatRole.USER) "用户：" else "角色：") + text
-        if (earlier.isNotEmpty()) earlier.append('\n')
-        earlier.append(line)
-        if (earlier.length > SUMMARY_MAX_CHARS) {
-            // 从最旧的一行开始丢，保持摘要始终贴着最近的对话。
-            val cut = earlier.length - SUMMARY_MAX_CHARS
-            val nextLine = earlier.indexOf("\n", cut)
-            earlier.delete(0, if (nextLine < 0) earlier.length else nextLine + 1)
-        }
-    }
+    private suspend fun remember(userMessage: String, reply: String?) =
+        chatMemory.remember(userMessage, reply)
 
     /**
      * 重新生成：把上一轮（用户那句话 + 角色紧接着的回复）一起从历史里删掉。
      *
      * 只删用户那句不够——角色那句还在，模型重答时就会看见两版答案，
-     * 很容易沿着旧答案往下写。
+     * 很容易沿着旧答案往下写。副作用记录保留，重试时不会重复执行。
      */
-    override suspend fun forgetTurn(userMessage: String) {
-        val message = userMessage.trim()
-        if (message.isEmpty()) return
-        historyLock.withLock {
-            val index = history.indexOfLast { it.role == ChatRole.USER && it.text == message }
-            if (index >= 0) {
-                history.removeAt(index)
-                // 紧跟其后的那条助手回复也删掉。
-                if (index < history.size && history[index].role == ChatRole.ASSISTANT) {
-                    history.removeAt(index)
-                }
-            }
-            val line = "用户：" + message.replace('\n', ' ').take(SUMMARY_LINE_CHARS)
-            val kept = earlier.toString().lines().filterNot { it == line }
-            earlier.setLength(0)
-            earlier.append(kept.joinToString("\n"))
-        }
-    }
+    override suspend fun forgetTurn(userMessage: String) = chatMemory.forgetTurn(userMessage)
 
     /** 用户给角色贴了表情：记一行备注，下一轮模型看得见；不触发回复。 */
     override suspend fun noteReaction(note: String) {
         val line = note.trim()
-        if (line.isEmpty()) return
-        historyLock.withLock {
-            history.addLast(ChatMessage.user(line))
-            while (history.size > HISTORY_LIMIT) foldIntoSummary(history.removeFirst())
-            while (history.firstOrNull()?.role == ChatRole.ASSISTANT) history.removeFirst()
-        }
+        if (line.isNotEmpty()) chatMemory.noteReaction(line)
     }
 
     /** 用户撤回了一条消息：把它从对话历史里删掉，后面的请求不再带上这句话。 */
-    suspend fun forget(userMessage: String) {
-        val message = userMessage.trim()
-        if (message.isEmpty()) return
-        historyLock.withLock {
-            val index = history.indexOfLast { it.role == ChatRole.USER && it.text == message }
-            if (index >= 0) history.removeAt(index)
-            // 摘要里同一句也一并删掉，撤回后不再被提起。
-            val line = "用户：" + message.replace('\n', ' ').take(SUMMARY_LINE_CHARS)
-            val kept = earlier.toString().lines().filterNot { it == line }
-            earlier.setLength(0)
-            earlier.append(kept.joinToString("\n"))
-        }
-    }
+    suspend fun forget(userMessage: String) = chatMemory.forget(userMessage)
 
     /** 用户改了一条已经发出去的消息：历史与摘要里的旧正文换成新的。 */
-    suspend fun reviseUser(oldMessage: String, newMessage: String) {
-        val old = oldMessage.trim()
-        val new = newMessage.trim()
-        if (old.isEmpty() || new.isEmpty() || old == new) return
-        historyLock.withLock {
-            val index = history.indexOfLast { it.role == ChatRole.USER && it.text == old }
-            if (index >= 0) history[index] = ChatMessage.user(new)
-            val oldLine = "用户：" + old.replace('\n', ' ').take(SUMMARY_LINE_CHARS)
-            val newLine = "用户：" + new.replace('\n', ' ').take(SUMMARY_LINE_CHARS)
-            val kept = earlier.toString().lines().map { if (it == oldLine) newLine else it }
-            earlier.setLength(0)
-            earlier.append(kept.joinToString("\n"))
-        }
-    }
+    suspend fun reviseUser(oldMessage: String, newMessage: String) =
+        chatMemory.reviseUser(oldMessage, newMessage)
 
     private suspend fun references(skill: Skill?): String {
         if (skill == null) return ""
@@ -705,11 +681,11 @@ class LilyAgent(
     companion object {
         const val MAX_TOOL_ROUNDS = 8
         /** 最近 8 轮原始消息；更早的压进滚动摘要。 */
-        const val HISTORY_LIMIT = 16
+        const val HISTORY_LIMIT = ChatMemory.HISTORY_LIMIT
         const val MEMORY_HITS = 3
         private const val MEMORY_SNIPPET_CHARS = 160
-        private const val SUMMARY_MAX_CHARS = 800
-        private const val SUMMARY_LINE_CHARS = 60
+        /** 睡着时被叫醒的停顿：只是节奏，不改变她回不回、说什么。 */
+        private const val WAKE_DELAY_MS = 900L
         const val HOWTO_TYPE = "howto"
         const val PATH_CATEGORY = "path"
         const val RULE_FOLDER = "rules"

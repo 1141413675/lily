@@ -246,7 +246,8 @@ class WebServer(
                             val agent = s.assemble(body, config, factory, transports, options.timezone, clock)
                             agent.handle(body.str("message"), AgentListener { e ->
                                 when (e) {
-                                    is AgentEvent.Reply -> emit(event("reply") { put("text", e.text) })
+                                    // 工具轮里的过程文字不算正式回复；网页只收最终那一句。
+                                    is AgentEvent.Reply -> if (e.final) emit(event("reply") { put("text", e.text) })
                                     is AgentEvent.ToolCalled -> emit(event("tool") { put("tool", e.tool); put("ok", e.ok); put("summary", e.summary) })
                                     is AgentEvent.MemoryUpdated -> emit(s.memory.snapshot(e.permalink)?.let(BrowserMemory::saved) ?: BrowserMemory.deleted(e.permalink))
                                     is AgentEvent.Failed -> emit(event("error") { put("message", e.message) })

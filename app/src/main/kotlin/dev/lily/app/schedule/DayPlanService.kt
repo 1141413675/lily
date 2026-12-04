@@ -38,9 +38,81 @@ class DayPlanService(
     suspend fun context(nowMillis: Long = clock()): String =
         DayPlanText.promptLine(planFor(nowMillis), nowMillis, zone())
 
+    /**
+     * 不触发生成的同步读取：今天已经有（内存或磁盘上）就返回，没有就是 null。
+     *
+     * 闹钟排下一次复查时用它——排闹钟不该先花一次模型调用。
+     */
+    fun peek(nowMillis: Long = clock()): DayPlan? {
+        val date = localDate(nowMillis)
+        cached?.takeIf { it.date == date.toString() }?.let { return it }
+        return store.read(date)
+    }
+
     /** 给定时间返回当前时段、在做什么、是否醒着；日程不可用返回 null。 */
     suspend fun now(nowMillis: Long = clock()): ScheduleNow? =
         DayPlanText.now(planFor(nowMillis), nowMillis, zone())
+
+    /**
+     * 同一个时段里，让她判断手头的事是不是已经做完/变了。
+     *
+     * 真正改成新的事才算用掉一次机会（每天最多 [MAX_ACTIVITY_REVISION_ATTEMPTS] 次）；
+     * 模型说 KEEP 不吃机会。为了不反复打模型，两次判断之间至少隔
+     * [ACTIVITY_REVISION_COOLDOWN_MS]：冷却时间读的就是上次判断写下的 [DayPlan.activityRevisedAt]。
+     * 真的改完后，下一次查询就会给出新的 doing，主动开口那边据此看到一次「活动变化」。
+     */
+    suspend fun maybeReviseActivity(
+        nowMillis: Long = clock(),
+        recentContext: String = "",
+    ): Boolean {
+        val plan = planFor(nowMillis)
+        if (!plan.isUsable || plan.activityRevisionAttempts >= MAX_ACTIVITY_REVISION_ATTEMPTS) return false
+        if (plan.activityRevisedAt > 0 && nowMillis - plan.activityRevisedAt < ACTIVITY_REVISION_COOLDOWN_MS) {
+            return false
+        }
+        val moment = DayPlanText.now(plan, nowMillis, zone()) ?: return false
+        val currentDoing = moment.doing?.trim().orEmpty()
+        if (currentDoing.isEmpty() || moment.awake == false) return false
+        val revision = try {
+            source.revise(request(localDate(nowMillis)), moment.part, currentDoing, recentContext)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            DayPlanRevision.Unavailable
+        }
+        if (revision is DayPlanRevision.Unavailable) return false
+        val nextDoing = (revision as? DayPlanRevision.Changed)
+            ?.doing
+            ?.trim()
+            ?.take(MAX_ACTIVITY_DOING)
+            ?.takeIf { it.isNotEmpty() && it != currentDoing }
+        val updated = plan.copy(
+            blocks = if (nextDoing != null) {
+                plan.blocks.map { if (it.part == moment.part) it.copy(doing = nextDoing) else it }
+            } else {
+                plan.blocks
+            },
+            // KEEP 不算用掉机会：只有真的换了手头的事才 +1，留着那两次给真正的变化。
+            activityRevisionAttempts = plan.activityRevisionAttempts + if (nextDoing != null) 1 else 0,
+            activityRevisedAt = nowMillis,
+        )
+        store.write(updated)
+        cached = updated
+        if (nextDoing != null) recordRevision(updated, moment.part, currentDoing, nextDoing)
+        return nextDoing != null
+    }
+
+    /** 时段内活动更新也留一笔经历，方便事后查她那天为什么换了安排。 */
+    private fun recordRevision(plan: DayPlan, part: SchedulePart, from: String, to: String) {
+        experience?.record(
+            actor = EventActor.SELF,
+            channel = EventChannel.MEMORY,
+            action = EventAction.DAY_PLAN,
+            target = plan.date,
+            summary = "改了自己${part.label}的安排：$from → $to",
+            meta = mapOf("part" to part.name, "from" to from, "to" to to),
+        )
+    }
 
     /** 睡眠时段收到用户消息的「被叫醒」信号；醒着或作息未知返回 null。 */
     suspend fun wakeSignal(nowMillis: Long = clock()): WakeSignal? =
@@ -126,4 +198,14 @@ class DayPlanService(
 
     private fun localDate(millis: Long): LocalDate =
         Instant.ofEpochMilli(millis).atZone(zone()).toLocalDate()
+
+    companion object {
+        /** 一天最多两次真正的时段内更新；模型说 KEEP 不占名额。 */
+        const val MAX_ACTIVITY_REVISION_ATTEMPTS = 2
+
+        /** 两次判断之间至少隔这么久，避免 KEEP 之后隔几分钟又去打模型。 */
+        const val ACTIVITY_REVISION_COOLDOWN_MS = 30 * 60_000L
+
+        private const val MAX_ACTIVITY_DOING = 60
+    }
 }

@@ -11,6 +11,7 @@ import java.time.ZoneId
  *
  * 深夜并入 [NIGHT]；具体是醒着还是睡着由作息那一层的起床/睡觉时间判定，不靠时段硬编码。
  */
+@Serializable
 enum class SchedulePart(val label: String) {
     DAWN("清晨"),
     MORNING("上午"),
@@ -36,6 +37,25 @@ enum class SchedulePart(val label: String) {
             if (text.isEmpty()) return null
             return entries.firstOrNull { it.label == text }
                 ?: entries.firstOrNull { it.name.equals(text, ignoreCase = true) }
+        }
+
+        /** 下一个时段从几点开始：5/9/12/14/18/20；深夜跨零点，下一次是清晨五点。 */
+        private val BOUNDARY_HOURS = listOf(5, 9, 12, 14, 18, 20)
+
+        /**
+         * [now] 之后的下一个时段边界。
+         *
+         * 只回答「什么时候可能翻篇」，不代表到点就要开口；是否开口仍由情境与她自己决定。
+         */
+        fun nextBoundaryAt(now: Long, zone: ZoneId): Long {
+            val at = Instant.ofEpochMilli(now).atZone(zone)
+            val nextHour = BOUNDARY_HOURS.firstOrNull { it > at.hour }
+            val target = if (nextHour != null) {
+                at.toLocalDate().atTime(nextHour, 0)
+            } else {
+                at.toLocalDate().plusDays(1).atTime(BOUNDARY_HOURS.first(), 0)
+            }
+            return target.atZone(zone).toInstant().toEpochMilli()
         }
     }
 }
@@ -67,6 +87,10 @@ data class DayPlan(
     val status: String = STATUS_READY,
     /** 生成失败时的原因；成功时为空。 */
     val error: String? = null,
+    /** 时段内活动更新的尝试次数；每天最多两次，避免反复调用模型。 */
+    val activityRevisionAttempts: Int = 0,
+    /** 上次尝试更新活动的时间。 */
+    val activityRevisedAt: Long = 0L,
 ) {
     val isReady: Boolean get() = status == STATUS_READY
 

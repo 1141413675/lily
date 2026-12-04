@@ -69,8 +69,8 @@ class UserDataTest {
             val result = DataWiper.wipe(root, external, null)
 
             assertTrue(result.ok, "自检不该剩下：${result.remaining}")
-            // 清单里 22 个内部条目去掉 2 个保留项，10 个外部条目去掉 2 个保留项。
-            assertEquals(28, result.removed, "界面显示的删除数就是实际删掉的条目数")
+            // 清单里 23 个内部条目去掉 2 个保留项，10 个外部条目去掉 2 个保留项。
+            assertEquals(29, result.removed, "界面显示的删除数就是实际删掉的条目数")
             assertTrue(File(external, "skills").exists())
             assertTrue(File(external, "mcp.json").isFile)
             assertTrue(File(root, "bundled-skills").exists())

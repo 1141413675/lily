@@ -7,11 +7,12 @@ import android.content.Context
 import android.content.Intent
 
 /**
- * 定时检查的闹钟：响一次，重排下一次。
+ * 定时复查的闹钟：响一次，重排下一次。
  *
  * 用 setAndAllowWhileIdle 避免精确闹钟权限；不该响的时候（[nextAt] 为 null）就取消。
  *
- * 主动开口与钩子兑现各用一只：钩子答应了就得问，不能等到下一轮主动开口那么久。
+ * 主动开口与钩子兑现各用一只：钩子答应了就得问，不能等到下一次情境复查那么久。
+ * 主动开口的 [nextAt] 是按日程边界/久未出现算的，不是固定间隔。
  */
 class ProactiveScheduler(
     private val context: Context,
@@ -19,7 +20,6 @@ class ProactiveScheduler(
     private val nextAt: () -> Long?,
     private val action: String = ProactiveReceiver.ACTION_CHECK,
     private val receiver: Class<out BroadcastReceiver> = ProactiveReceiver::class.java,
-    private val intervalMs: Long = INTERVAL_MS,
 ) {
     private val alarms = context.getSystemService(AlarmManager::class.java)
 
@@ -44,14 +44,6 @@ class ProactiveScheduler(
     )
 
     companion object {
-        const val INTERVAL_MS = 90 * 60 * 1000L
-
-        /** 主动开口的看门狗：九十分钟一趟。 */
-        const val PROACTIVE_INTERVAL_MS = INTERVAL_MS
-
-        /** 钩子的看门狗：到点就响，不多等。 */
-        const val HOOK_INTERVAL_MS = 30 * 60 * 1000L
-
         private const val PROACTIVE_REQUEST_CODE = 0x0AC7
         private const val HOOK_REQUEST_CODE = 0x0AC8
     }

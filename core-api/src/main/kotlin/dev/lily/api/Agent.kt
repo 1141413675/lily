@@ -4,8 +4,13 @@ package dev.lily.api
 sealed class AgentEvent {
     abstract val taskId: String
 
-    /** Assistant text for the chat. */
-    data class Reply(override val taskId: String, val text: String) : AgentEvent()
+    /**
+     * Assistant text for the chat.
+     *
+     * [final] 为 false 表示这是工具轮里「先说一句再动手」的过程文字，不是这一轮给用户的正式回复：
+     * 界面可以把它当过程展示，但不应朗读、不应写进对话历史。
+     */
+    data class Reply(override val taskId: String, val text: String, val final: Boolean = true) : AgentEvent()
 
     /** A short, non-fatal note for the chat (for example "这句被模型拦了"). */
     data class Notice(override val taskId: String, val text: String) : AgentEvent()
@@ -82,6 +87,13 @@ interface StopSignal {
 interface Agent {
     /** Handles one chat turn: replies, memory tools, or a phone task. Suspends until the turn is done. */
     suspend fun handle(userMessage: String, listener: AgentListener, stop: StopSignal)
+
+    /**
+     * 重试同一句话：语义与 [handle] 相同，但已经成功执行过的副作用（发图、发动态、手机任务）
+     * 不应在这个回合里再做一遍。默认退化成 [handle]，没有回合记忆的实现不用改。
+     */
+    suspend fun handleRetry(userMessage: String, listener: AgentListener, stop: StopSignal) =
+        handle(userMessage, listener, stop)
 
     /** Runs one phone task directly (used by the developer CLI and skill tests). */
     suspend fun runPhoneTask(goal: String, skillName: String?, listener: AgentListener, stop: StopSignal): AgentEvent.PhoneTaskFinished

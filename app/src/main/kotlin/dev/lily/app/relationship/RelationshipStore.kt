@@ -156,6 +156,12 @@ class RelationshipStore(
     /** Late-night missed call: one opening after [at] (next morning), handled by the proactive engine. */
     suspend fun scheduleGreeting(at: Long) = update { it.copy(pendingGreetingAt = at) }
 
+    /** 这次决定不去提昨晚没接到的电话：把待办清掉，不留一个永远挂着的问候。 */
+    suspend fun clearGreeting() = update { it.copy(pendingGreetingAt = 0) }
+
+    /** 生日/纪念日选择沉默也算处理过：同一天不再反复考虑。 */
+    suspend fun markOccasion(date: String) = update { it.copy(lastOccasionOn = date) }
+
     /** Records one proactive opening and marks the followed-up topic / nudged habit. */
     suspend fun markProactive(
         now: Long,

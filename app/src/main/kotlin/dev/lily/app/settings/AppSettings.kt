@@ -381,9 +381,9 @@ data class ImageSettings(
 data class RelationSettings(
     val proactive: Boolean = true,
     /** 每天最多主动开口几次。 */
-    val maxPerDay: Int = 1,
+    val maxPerDay: Int = 2,
     /** 两次主动之间的最小间隔。 */
-    val minGapHours: Int = 8,
+    val minGapHours: Int = 3,
     /** 免打扰起止，本地 `HH:mm`；跨夜时 start > end。 */
     val quietStart: String = "22:30",
     val quietEnd: String = "08:00",
@@ -394,7 +394,7 @@ data class RelationSettings(
     val neutralTone: Boolean = false,
 ) {
     companion object {
-        val MAX_PER_DAY_RANGE = 1..3
+        val MAX_PER_DAY_RANGE = 1..4
         val MIN_GAP_RANGE = 1..48
         val HABIT_MISS_RANGE = 1..14
         val ABSENCE_RANGE = 4..72

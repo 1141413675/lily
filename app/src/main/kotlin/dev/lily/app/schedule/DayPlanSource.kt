@@ -32,6 +32,25 @@ data class DayPlanRequest(
  */
 interface DayPlanSource {
     suspend fun generate(request: DayPlanRequest): DayPlan?
+
+    /**
+     * 同一个时段里，她判断手头的事做完了/变了时，给出新的「现在在做什么」。
+     *
+     * 默认不可用：测试或没有模型能力的来源不用实现，宁可不改也不要编。
+     */
+    suspend fun revise(
+        request: DayPlanRequest,
+        part: SchedulePart,
+        currentDoing: String,
+        recentContext: String,
+    ): DayPlanRevision = DayPlanRevision.Unavailable
+}
+
+/** 时段内活动更新的结果：真的改了、保持原样、或模型这边给不出来。 */
+sealed class DayPlanRevision {
+    data class Changed(val doing: String) : DayPlanRevision()
+    data object Keep : DayPlanRevision()
+    data object Unavailable : DayPlanRevision()
 }
 
 /** 让角色按自己的档案与作息排一天；模型不可用或输出不可解析时返回 null。 */
@@ -56,6 +75,69 @@ class LlmDayPlanSource(
             ),
         )
         return DayPlanParser.parse(response.text, request.date, clock())
+    }
+
+    override suspend fun revise(
+        request: DayPlanRequest,
+        part: SchedulePart,
+        currentDoing: String,
+        recentContext: String,
+    ): DayPlanRevision {
+        val current = settings()
+        val runtime = current.runtime
+        if (!runtime.chat().available) return DayPlanRevision.Unavailable
+        return try {
+            val client = llm.create(runtime.chatModel(ModelRole.CHAT).copy(temperature = ModelTuning.FEED))
+            val response = client.complete(
+                ChatRequest(
+                    messages = listOf(
+                        ChatMessage.system(
+                            revisionPrompt(request, part, currentDoing, recentContext),
+                        ),
+                    ),
+                ),
+            )
+            parseRevision(response.text)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            DayPlanRevision.Unavailable
+        }
+    }
+
+    private fun revisionPrompt(
+        r: DayPlanRequest,
+        part: SchedulePart,
+        currentDoing: String,
+        recentContext: String,
+    ): String = buildString {
+        append("你是「").append(r.name).append("」本人。今天是 ").append(r.date)
+        append("，现在是").append(part.label).append("。\n")
+        append("你原本给自己排的是：「").append(currentDoing).append("」。\n")
+        if (recentContext.isNotBlank()) {
+            append("最近发生的事：\n").append(recentContext.trim()).append('\n')
+        }
+        append("如果你觉得这件事已经做完，或者现在实际在做别的，用第一人称写你现在在做的事：")
+        append("10–30 个汉字，只输出这一句，不要解释，不要加引号。\n")
+        append("如果没有变化，只输出 KEEP。")
+    }
+
+    private fun parseRevision(raw: String): DayPlanRevision {
+        val line = raw.trim()
+            .lineSequence()
+            .firstOrNull()
+            .orEmpty()
+            .trim()
+            .removeSurrounding("「", "」")
+            .removeSurrounding("\"")
+            .trim()
+        if (line.isEmpty()) return DayPlanRevision.Unavailable
+        if (line.equals("KEEP", ignoreCase = true) ||
+            line in setOf("不变", "没变", "保持", "没有变化", "暂无变化")
+        ) {
+            return DayPlanRevision.Keep
+        }
+        return DayPlanRevision.Changed(line.take(60))
     }
 
     private fun systemPrompt(r: DayPlanRequest): String = buildString {

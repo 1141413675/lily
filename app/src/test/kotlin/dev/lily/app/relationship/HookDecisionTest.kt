@@ -116,7 +116,7 @@ class HookDecisionTest {
             noon,
             relationship(lastContact = noon - 30 * 3_600_000L, proactiveCount = 1, lastProactiveAt = noon - 600_000L)
                 .copy(pendingGreetingAt = noon - 1_000),
-            RelationSettings(),
+            RelationSettings(maxPerDay = 1, minGapHours = 8),
             busy = false,
             zone = zone,
             hooks = listOf(hook(dueAt = noon - 1_000)),
@@ -178,7 +178,7 @@ class HookDecisionTest {
         val afterCap = ProactiveDecision.nextAllowedAt(
             noon,
             relationship(lastContact = noon - 30 * 3_600_000L, proactiveCount = 1),
-            RelationSettings(),
+            RelationSettings(maxPerDay = 1, minGapHours = 8),
             zone,
         )
         assertNotNull(afterCap)

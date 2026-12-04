@@ -138,7 +138,7 @@ class RelationshipTest {
 
     @Test
     fun `daily cap and minimum gap stop repeat openings`() {
-        val config = RelationSettings()
+        val config = RelationSettings(maxPerDay = 1, minGapHours = 8)
         val now = at(hour = 12)
         val base = relationship(lastContact = now - 21 * 3_600_000L)
         assertTrue(ProactiveDecision.decide(now, base, config, busy = false, zone = zone) is ProactiveTrigger.Absence)

@@ -545,9 +545,10 @@ private fun ProactiveCard(config: RelationSettings, vm: RelationshipViewModel, s
 private fun BoundaryCard(relationship: Relationship, config: RelationSettings, vm: RelationshipViewModel) {
     val today = LocalDate.now().toString()
     val used = if (relationship.proactiveDate == today) relationship.proactiveCount else 0
+    val dailyCap = config.maxPerDay + RelationshipTiers.proactiveAllowance(relationship.tier).extraPerDay
     val last = lastProactiveText(relationship.lastProactiveAt)
     SectionCard(stringResource(R.string.relation_boundary)) {
-        Text(stringResource(R.string.relation_today_count, used, config.maxPerDay), style = MaterialTheme.typography.bodyMedium)
+        Text(stringResource(R.string.relation_today_count, used, dailyCap), style = MaterialTheme.typography.bodyMedium)
         Text(
             stringResource(R.string.relation_last_proactive, last),
             style = MaterialTheme.typography.bodyMedium,

@@ -25,6 +25,12 @@ object EventChannel {
     const val CALL = "call"
     const val PHONE_TASK = "phone_task"
     const val MEMORY = "memory"
+
+    /** 主动开口相关的判断：有机会但选择沉默、决定开口、开口失败。 */
+    const val PROACTIVE = "proactive"
+
+    /** 身体状态的变化：心率基线永久位移、失败与保护性拒绝。 */
+    const val HEART = "heart"
 }
 
 /** 动作类型；不是封闭枚举，后续可以继续加。 */
@@ -41,6 +47,18 @@ object EventAction {
 
     /** 给自己排今天/更新今天的作息与日程。 */
     const val DAY_PLAN = "day_plan"
+
+    /** 有机会开口，但这次决定不说。 */
+    const val PROACTIVE_SILENT = "proactive_silent"
+
+    /** 有机会开口，但用户正在对话/刚发过消息，她决定先让路等一等。 */
+    const val PROACTIVE_WAIT = "proactive_wait"
+
+    /** 决定开口并真的发出去了。 */
+    const val PROACTIVE_OPEN = "proactive_open"
+
+    /** 心率基线 E 的永久位移（成功、被拒或保存失败）。 */
+    const val HEART_SHIFT = "heart_shift"
 }
 
 /** 结果。失败、被拦、被中止都必须在 [ExperienceEvent.reason] 里说明原因。 */
