@@ -138,11 +138,6 @@
             </intent-filter>
         </receiver>
 
-        <!-- 角色过一会儿才来看用户发的动态：到点把点赞/评论补上。 -->
-        <receiver
-            android:name=".feed.FeedReactionReceiver"
-            android:exported="false" />
-
         <!-- 拍照：把 cache 里的临时文件以 content:// 交给相机 App，不需要声明 CAMERA 权限。 -->
         <provider
             android:name="androidx.core.content.FileProvider"

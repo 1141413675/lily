@@ -292,29 +292,6 @@ class Notifier(private val context: Context, private val name: () -> String = { 
     private val proactiveLock = Any()
     private val proactiveLines = LinkedHashMap<String, ProactiveLine>()
 
-    /**
-     * 动态互动：角色赞了你的动态、评论了你的动态，或者直接私聊找你。
-     *
-     * 只在 App 不可见时由调用方触发；点一下回到 App，由动态页 / 聊天页自己接上。
-     */
-    fun showFeedActivity(text: String, agentName: String = name()) {
-        post(
-            ID_FEED,
-            notification(
-                channel = CHANNEL_REMINDERS,
-                title = agentName,
-                text = text,
-                hiddenTitle = HIDDEN_FEED,
-                hiddenText = HIDDEN_TAP,
-            ) {
-                setPriority(NotificationCompat.PRIORITY_DEFAULT)
-                setCategory(NotificationCompat.CATEGORY_SOCIAL)
-                setAutoCancel(true)
-                setContentIntent(openApp())
-            },
-        )
-    }
-
     /** 消息和待处理事项直接打开会话，复用活动以保留会话草稿。 */
     private fun openChat(agentId: String? = null): PendingIntent {
         val intent = Intent(context, MainActivity::class.java)
@@ -401,7 +378,6 @@ class Notifier(private val context: Context, private val name: () -> String = { 
         const val ID_QUESTION = 3
         const val ID_PROACTIVE = 4
         const val ID_CALL = 5
-        const val ID_FEED = 7
 
         /** 主动开口汇总里最多保留几个角色；多的从最旧的开始丢。 */
         const val MAX_PROACTIVE_LINES = 5
@@ -417,7 +393,6 @@ class Notifier(private val context: Context, private val name: () -> String = { 
         private const val HIDDEN_TITLE = "有新消息"
         private const val HIDDEN_TAP = "点开看看"
         private const val HIDDEN_MESSAGE = "收到一条新消息"
-        private const val HIDDEN_FEED = "有新动态"
         private const val HIDDEN_APPROVAL = "有一件事等你确认"
         private const val HIDDEN_QUESTION = "有一句话等你回答"
     }

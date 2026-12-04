@@ -51,6 +51,10 @@ object UserData {
         UserDataEntry("audio", DataArea.INTERNAL, DataCategory.MEDIA, export = true, perRole = true),
         UserDataEntry("calls", DataArea.INTERNAL, DataCategory.CHAT, export = true, perRole = true),
         UserDataEntry("proactive", DataArea.INTERNAL, DataCategory.CHAT, export = true, perRole = true),
+        // 角色经历事件流：按天 JSONL，跟着角色一起删、一起导出。
+        UserDataEntry("events", DataArea.INTERNAL, DataCategory.MEMORY, export = true, perRole = true),
+        // 角色自己排的日程与作息：按天一份 JSON，跟着角色一起删、一起导出。
+        UserDataEntry("schedule", DataArea.INTERNAL, DataCategory.MEMORY, export = true, perRole = true),
         UserDataEntry("profile", DataArea.INTERNAL, DataCategory.PROFILE, export = true),
         UserDataEntry("voices", DataArea.INTERNAL, DataCategory.MEDIA, export = true),
         UserDataEntry("memory-vectors", DataArea.INTERNAL, DataCategory.MEMORY, export = true),

@@ -39,6 +39,14 @@ data class FollowUpNote(
     val forRole: String?,
 )
 
+/**
+ * 角色发动态时自己指定的配图。
+ *
+ * [kind] 是 selfie / candid / scene（也接受中文）；[description] 是画面内容。
+ * 没指定配图时整条动态就是纯文字，系统不补图。
+ */
+data class DynamicPhoto(val kind: String, val description: String)
+
 /** Runs the chat model's tool calls. Argument and runtime errors become `{"error": ...}` tool results. */
 internal class ChatTools(
     private val memory: MemoryStore,
@@ -51,7 +59,15 @@ internal class ChatTools(
     /** 生成并发出一张图；null 表示这台设备没有这项能力（工具不会出现在清单里）。 */
     private val sendImage: (suspend (description: String, selfie: Boolean?) -> String)? = null,
     /** 发一条动态；null 表示这台设备没有这项能力。 */
-    private val postDynamic: (suspend (text: String) -> String)? = null,
+    private val postDynamic: (suspend (text: String, photo: DynamicPhoto?) -> String)? = null,
+    /** 看动态页；null 表示这台设备没有动态。 */
+    private val feedRead: (suspend (limit: Int) -> String)? = null,
+    /** 给动态点赞；null 表示这台设备没有动态。 */
+    private val feedLike: (suspend (postId: String) -> String)? = null,
+    /** 在动态下评论；null 表示这台设备没有动态。 */
+    private val feedComment: (suspend (postId: String, text: String) -> String)? = null,
+    /** 回复动态下的评论；null 表示这台设备没有动态。 */
+    private val feedReply: (suspend (postId: String, commentId: String, text: String) -> String)? = null,
     /** 查健康数据；null 表示这台设备没接健康数据，工具不会出现在清单里。 */
     private val healthQuery: (suspend (metric: String, date: String?) -> String)? = null,
     /** 查日程；null 表示没授权读日历。 */
@@ -103,6 +119,14 @@ internal class ChatTools(
                 ?: error("这里发不出图片，请告诉用户你现在没法发图")
             AgentTools.POST_DYNAMIC -> postDynamic?.let { dynamic(args, it) }
                 ?: error("这里发不了动态，请告诉用户你没法现在发一条")
+            AgentTools.FEED_READ -> feedRead?.let { readFeed(args, it) }
+                ?: error("这里看不了动态，请告诉用户你现在看不到动态页")
+            AgentTools.FEED_LIKE -> feedLike?.let { likeFeed(args, it) }
+                ?: error("这里看不了动态，请告诉用户你现在没法点赞")
+            AgentTools.FEED_COMMENT -> feedComment?.let { commentFeed(args, it) }
+                ?: error("这里看不了动态，请告诉用户你现在没法评论")
+            AgentTools.FEED_REPLY -> feedReply?.let { replyFeed(args, it) }
+                ?: error("这里看不了动态，请告诉用户你现在没法回复评论")
             AgentTools.NOTE_FOLLOWUP -> noteFollowUp?.let { followUp(args, currentUser, it) }
                 ?: error("这里记不住要问的事，请告诉用户你没法现在记下来")
             AgentTools.HEALTH_QUERY -> healthQuery?.let { health(args, it) }
@@ -348,14 +372,58 @@ internal class ChatTools(
         return send(description.trim(), selfie)
     }
 
-    /** 角色主动发动态：正文必须由角色自己写，App 只负责落盘。 */
-    private suspend fun dynamic(args: JsonObject, post: suspend (String) -> String): String {
+    /** 角色主动发动态：正文必须由角色自己写；配图也由她在这一次调用里决定。 */
+    private suspend fun dynamic(args: JsonObject, post: suspend (String, DynamicPhoto?) -> String): String {
         if (!usedCompanionTools.add(AgentTools.POST_DYNAMIC)) {
             return "这一轮已经发过一条了，不用再发。"
         }
         val text = required(args, "text").trim()
         if (text.isEmpty()) throw ToolArgumentException("text 不能为空")
-        return post(text)
+        val kind = JsonText.string(args, "photo_kind").orEmpty().trim()
+        val description = JsonText.string(args, "photo_description").orEmpty().trim()
+        val photo = when {
+            kind.isEmpty() && description.isEmpty() -> null
+            kind.isEmpty() -> throw ToolArgumentException("配了图就要给 photo_kind（selfie / candid / scene）")
+            description.isEmpty() -> throw ToolArgumentException("配了图就要给 photo_description")
+            else -> DynamicPhoto(kind, description)
+        }
+        return post(text, photo)
+    }
+
+    /** 看动态页：返回给模型的是可读的动态与评论全文，id 也在里面。 */
+    private suspend fun readFeed(args: JsonObject, read: suspend (Int) -> String): String {
+        val limit = ((args["limit"] as? JsonPrimitive)?.intOrNull ?: 10).coerceIn(1, 20)
+        return buildJsonObject { put("result", read(limit)) }.toString()
+    }
+
+    private suspend fun likeFeed(args: JsonObject, like: suspend (String) -> String): String {
+        val postId = required(args, "post_id").trim()
+        if (postId.isEmpty()) throw ToolArgumentException("post_id 不能为空")
+        return buildJsonObject { put("result", like(postId)) }.toString()
+    }
+
+    private suspend fun commentFeed(
+        args: JsonObject,
+        comment: suspend (String, String) -> String,
+    ): String {
+        val postId = required(args, "post_id").trim()
+        if (postId.isEmpty()) throw ToolArgumentException("post_id 不能为空")
+        val text = required(args, "text").trim()
+        if (text.isEmpty()) throw ToolArgumentException("text 不能为空")
+        return buildJsonObject { put("result", comment(postId, text)) }.toString()
+    }
+
+    private suspend fun replyFeed(
+        args: JsonObject,
+        reply: suspend (String, String, String) -> String,
+    ): String {
+        val postId = required(args, "post_id").trim()
+        if (postId.isEmpty()) throw ToolArgumentException("post_id 不能为空")
+        val commentId = required(args, "comment_id").trim()
+        if (commentId.isEmpty()) throw ToolArgumentException("comment_id 不能为空")
+        val text = required(args, "text").trim()
+        if (text.isEmpty()) throw ToolArgumentException("text 不能为空")
+        return buildJsonObject { put("result", reply(postId, commentId, text)) }.toString()
     }
 
     /**

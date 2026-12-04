@@ -665,7 +665,8 @@ data class SettingsForm(
          * 换服务方：旧厂商的模型名带不过去，按新家的默认值换掉。
          *
          * 用户自己敲的模型名（清单里没有、也不属于别家）保留；
-         * 生图只在下一家能生图时才带模型，否则清空。
+         * 生图模型只在新家也认它时保留，否则清空——不补新家的默认，
+         * 用户没选过就该一直是「未选择」。
          */
         fun switchVendor(next: ModelVendor): UnifiedForm {
             if (next == vendor) return this
@@ -673,11 +674,8 @@ data class SettingsForm(
                 vendor = next,
                 chatModel = chatModel.takeIf { next.ownsModel(it) } ?: next.defaultModel,
                 operatorModel = operatorModel.takeIf { next.ownsModel(it) } ?: next.defaultModel,
-                imageModel = if (next.supportsImage) {
-                    imageModel.takeIf { next.ownsImageModel(it) } ?: next.imageModels.firstOrNull().orEmpty()
-                } else {
-                    ""
-                },
+                // 不自动补任何生图模型：不属于新家的旧值清空，等用户自己选。
+                imageModel = imageModel.takeIf { next.ownsImageModel(it) }.orEmpty(),
             )
         }
 
@@ -694,17 +692,15 @@ data class SettingsForm(
             /**
              * 旧配置里可能还留着别家的模型名；显示与保存都以「这家能发出去的模型」为准。
              * 这只是显示前的归一化，不是逐字段搬运。
+             *
+             * 生图模型不做任何默认填充：空就留空，别家的旧值也清掉，
+             * 直到用户自己在面板里选一个。
              */
             fun of(u: UnifiedProvider) = UnifiedForm(
                 u.copy(
                     chatModel = u.chatModel.takeIf { u.vendor.ownsModel(it) } ?: u.vendor.defaultModel,
                     operatorModel = u.operatorModel.takeIf { u.vendor.ownsModel(it) } ?: u.vendor.defaultModel,
-                    imageModel = if (u.vendor.supportsImage) {
-                        u.imageModel.takeIf { u.vendor.ownsImageModel(it) }
-                            ?: u.vendor.imageModels.firstOrNull().orEmpty()
-                    } else {
-                        ""
-                    },
+                    imageModel = u.imageModel.takeIf { u.vendor.ownsImageModel(it) }.orEmpty(),
                 ),
             )
         }

@@ -8,7 +8,12 @@ import dev.lily.api.ApprovalAnswer
 import dev.lily.api.ApprovalRequest
 import dev.lily.api.ApprovalScope
 import dev.lily.api.StopSignal
+import dev.lily.agent.PaymentSafety
 import dev.lily.app.RunIds
+import dev.lily.app.experience.EventChannel
+import dev.lily.app.experience.EventOutcome
+import dev.lily.app.experience.ExperienceLog
+import dev.lily.hands.AccessibilityDevice
 import dev.lily.hands.MutableStopSignal
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -18,6 +23,8 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
+import java.io.File
+import kotlin.io.path.createTempDirectory
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
@@ -194,6 +201,19 @@ class AgentSessionTest {
         assertTrue(agent.notes.last().contains("取消"))
     }
 
+    @Test fun `feed notice reaches the model without starting a reply`() = runTest(UnconfinedTestDispatcher()) {
+        val agent = NoteAgent()
+        val s = session(agent)
+
+        s.noteFeed("[动态通知] 用户刚发了一条动态（fd-1）：今天去了书店。")
+        advanceUntilIdle()
+
+        assertEquals(1, agent.notes.size)
+        assertTrue("[动态通知]" in agent.notes.single())
+        // 只是让她知道，不自动回、不自动点赞评论。
+        assertTrue(s.items.value.isEmpty())
+    }
+
     @Test fun `reacting to my own message stays local`() = runTest(UnconfinedTestDispatcher()) {
         val agent = NoteAgent()
         val s = session(agent)
@@ -222,5 +242,86 @@ class AgentSessionTest {
         assertIs<ChatItem.User>(target.items.value[0])
         assertIs<ChatItem.UserSticker>(target.items.value[1])
         assertIs<ChatItem.UserFeedShare>(target.items.value[2])
+    }
+
+    @Test fun `phone task failure is visible and typed`() = runTest(UnconfinedTestDispatcher()) {
+        val s = session(null)
+        val cases = listOf(
+            AccessibilityDevice.NOT_CONNECTED to "前置条件不满足",
+            PaymentSafety.REFUSAL to "安全策略拦下",
+            "用户已停止任务" to "已由你中止",
+            "还没有配置模型。" to "没有这个能力",
+            "操作模型暂时不可用，任务中止。" to "执行失败",
+        )
+        cases.forEachIndexed { index, (reason, label) ->
+            val id = "t$index"
+            s.listener.onEvent(AgentEvent.PhoneTaskStarted(id, "目标", null))
+            s.listener.onEvent(AgentEvent.Failed(id, reason))
+            s.listener.onEvent(AgentEvent.PhoneTaskFinished(id, false, reason, 2))
+
+            val row = s.items.value.filterIsInstance<ChatItem.Error>().last()
+            assertTrue(row.text.contains(label), "expected <$label> in <${row.text}>")
+            assertFalse(row.text.isBlank())
+        }
+    }
+
+    @Test fun `unconfigured phone task is presented as a capability fact`() = runTest(UnconfinedTestDispatcher()) {
+        val s = session(null)
+        assertFalse(s.runPhoneTask("打开设置", null, "r-cap"))
+        val row = assertNotNull(s.items.value.filterIsInstance<ChatItem.Error>().lastOrNull())
+        assertTrue(row.text.contains("没有这个能力"), row.text)
+        assertFalse(row.text.contains("网络"), row.text)
+    }
+
+    @Test fun `phone task event records the failure kind`() = runTest(UnconfinedTestDispatcher()) {
+        val exp = ExperienceLog(File(createTempDirectory("events").toFile(), "events"))
+        val s = AgentSession(
+            scope = backgroundScope,
+            agent = { null },
+            runIds = RunIds(),
+            stopSignal = MutableStopSignal(),
+            trace = trace,
+            experience = exp,
+        )
+        s.listener.onEvent(AgentEvent.PhoneTaskStarted("t", "打开设置", null))
+        s.listener.onEvent(AgentEvent.Failed("t", AccessibilityDevice.NOT_CONNECTED))
+        s.listener.onEvent(AgentEvent.PhoneTaskFinished("t", false, AccessibilityDevice.NOT_CONNECTED, 1))
+
+        val event = assertNotNull(exp.recent(5).lastOrNull { it.channel == EventChannel.PHONE_TASK })
+        assertEquals(EventOutcome.BLOCKED, event.outcome)
+        assertEquals("precondition", event.meta["failureKind"])
+    }
+
+    @Test fun `chat turn exception is recorded even without a Failed event`() = runTest(UnconfinedTestDispatcher()) {
+        val exp = ExperienceLog(File(createTempDirectory("events").toFile(), "events"))
+        val s = AgentSession(
+            scope = backgroundScope,
+            agent = { ThrowingAgent() },
+            runIds = RunIds(),
+            stopSignal = MutableStopSignal(),
+            trace = trace,
+            experience = exp,
+        )
+        assertIs<AgentSession.Submit.Started>(s.submit("在吗"))
+        advanceUntilIdle()
+
+        val event = assertNotNull(exp.recent(5).lastOrNull { it.channel == EventChannel.CHAT })
+        assertEquals(EventOutcome.FAILED, event.outcome)
+        assertEquals("网络断了", event.reason)
+    }
+
+    private class ThrowingAgent : Agent {
+        override suspend fun handle(userMessage: String, listener: AgentListener, stop: StopSignal) {
+            throw IllegalStateException("网络断了")
+        }
+
+        override suspend fun runPhoneTask(
+            goal: String,
+            skillName: String?,
+            listener: AgentListener,
+            stop: StopSignal,
+        ): AgentEvent.PhoneTaskFinished = AgentEvent.PhoneTaskFinished("t", false, "", 0)
+
+        override suspend fun forgetTurn(userMessage: String) = Unit
     }
 }

@@ -43,8 +43,8 @@ class ProactiveEngine(
     private val log: (String) -> Unit = { Log.i(TAG, it) },
     /** 主动开口时顺带发一张图；null 表示这台设备发不了。 */
     private val sendImage: (suspend (description: String, selfie: Boolean?) -> String)? = null,
-    /** 主动开口时顺带发一条动态；null 表示这台设备发不了。 */
-    private val postDynamic: (suspend (text: String) -> String)? = null,
+    /** 主动开口时顺带发一条动态；null 表示这台设备发不了。配图由她在同一次调用里决定。 */
+    private val postDynamic: (suspend (text: String, photo: dev.lily.agent.DynamicPhoto?) -> String)? = null,
     /** 这个角色的钩子登记簿；null 表示这个角色不记钩子。 */
     private val hooks: HookStore? = null,
     /** 兑现钩子时回头重读当时那几句对话。 */
@@ -284,6 +284,7 @@ class ProactiveEngine(
                     name = current.persona.nameOr(appName),
                     now = clock(),
                     life = current.life,
+                    canSendImage = sendImage != null,
                 )
             }
             val response = withTimeout(COMPOSE_TIMEOUT_MS) {
@@ -379,10 +380,17 @@ class ProactiveEngine(
                         else {
                             val args = parseArgs(call.argumentsJson)
                             val text = args["text"].orEmpty().trim()
+                            val kind = args["photo_kind"].orEmpty().trim()
+                            val description = args["photo_description"].orEmpty().trim()
                             if (text.isEmpty()) {
                                 "要发的内容是空的，没发出去。"
                             } else {
-                                postDynamic?.invoke(text) ?: "这台设备发不了动态。"
+                                val photo = if (kind.isEmpty() && description.isEmpty()) {
+                                    null
+                                } else {
+                                    dev.lily.agent.DynamicPhoto(kind, description)
+                                }
+                                postDynamic?.invoke(text, photo) ?: "这台设备发不了动态。"
                             }
                         }
                     }

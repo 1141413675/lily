@@ -105,9 +105,6 @@ class NotificationPrivacyTest {
         n.showProactive("今晚还睡不睡", agentId = "a1", agentName = roleName)
         assertRedacted(posted(Notifier.ID_PROACTIVE), roleName, "今晚还睡不睡")
 
-        n.showFeedActivity("$roleName 赞了你的动态：凌晨三点的照片", agentName = roleName)
-        assertRedacted(posted(Notifier.ID_FEED), roleName, "凌晨三点", "照片")
-
         n.showReminder(9, "记得吃药")
         assertRedacted(posted(9), "吃药")
     }

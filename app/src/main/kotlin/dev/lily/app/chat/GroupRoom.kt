@@ -43,6 +43,8 @@ class GroupRoom(
     private val zone: (String) -> java.time.ZoneId = { java.time.ZoneId.systemDefault() },
     /** 提示词里的「此刻」；测试可以钉住，平时就是系统时间。 */
     private val clock: () -> Long = System::currentTimeMillis,
+    /** 群里的角色真的发出了一行：交给各自的经历事件流。 */
+    private val recordReply: (agentId: String, text: String, sticker: String?) -> Unit = { _, _, _ -> },
 ) {
     /** 消息线程：列表、id、落盘防抖与增删改撤回表情，和私聊共用同一份实现。 */
     private val thread = ChatThread(scope, historyFile, MAX_ITEMS)
@@ -126,15 +128,18 @@ class GroupRoom(
                     // 展示文本经出口守卫，系统提示不会漏进群里。
                     val parts = ReplyParser.parse(raw?.trim().orEmpty())
                     val reply = parts.display
-                    if (reply.isEmpty() && parts.stickerId == null) return@forEachIndexed
+                    val sticker = parts.stickerId?.let(stickerFile)?.takeIf { it.isNotBlank() }
+                    if (reply.isEmpty() && sticker == null) return@forEachIndexed
                     if (reply !in SILENT) {
                         thread.add(ChatItem.Assistant(thread.nextId(), reply, from = member))
                     }
                     parts.reaction?.let { emoji -> thread.reactLastUser(emoji) }
                     parts.effect?.let { _effects.value = it }
-                    parts.stickerId?.let(stickerFile)?.takeIf { it.isNotBlank() }?.let { file ->
+                    sticker?.let { file ->
                         thread.add(ChatItem.AssistantSticker(thread.nextId(), file, from = member))
                     }
+                    val shown = reply.takeIf { it !in SILENT }.orEmpty()
+                    if (shown.isNotEmpty() || sticker != null) recordReply(member, shown, sticker)
                     if (index != chat.memberIds.lastIndex) delay(BETWEEN_MS)
                 }
             } finally {

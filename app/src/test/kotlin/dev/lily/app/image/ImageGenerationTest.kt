@@ -1,16 +1,10 @@
 package dev.lily.app.image
 
 import dev.lily.app.life.LifeSettings
-import dev.lily.app.media.SceneryStore
 import dev.lily.app.portrait.AppearanceRefsStore
-import dev.lily.app.session.ChatItem
 import dev.lily.app.settings.AppSettings
 import dev.lily.app.settings.ImageSettings
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -22,8 +16,10 @@ import kotlin.concurrent.thread
 import kotlin.io.path.createTempDirectory
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** 生成链路与落盘配额的离线验证：不访问真实方舟，也不写应用目录。 */
@@ -36,7 +32,7 @@ class ImageGenerationTest {
         val payload = "fake-image".toByteArray()
         val json = """{"data":[{"b64_json":"${Base64.getEncoder().encodeToString(payload)}"}],""" +
             """"usage":{"generated_images":1,"input_images":0,"output_tokens":4200,"total_tokens":4200}}"""
-        val (server, port) = stubOnce(json)
+        val (server, port) = stubServer(json)
         try {
             val got = ImageGenerator().generate(
                 baseUrl = "http://127.0.0.1:$port",
@@ -58,7 +54,7 @@ class ImageGenerationTest {
         val payload = "fake-image".toByteArray()
         val json = """{"data":[{"b64_json":"${Base64.getEncoder().encodeToString(payload)}"}]}"""
         val captured = mutableListOf<String>()
-        val (server, port) = stubOnce(json, captured)
+        val (server, port) = stubServer(json, captured)
         try {
             val got = ImageGenerator().generate(
                 baseUrl = "http://127.0.0.1:$port",
@@ -84,7 +80,7 @@ class ImageGenerationTest {
         val payload = "fake-image".toByteArray()
         val json = """{"data":[{"b64_json":"${Base64.getEncoder().encodeToString(payload)}"}]}"""
         val captured = mutableListOf<String>()
-        val (server, port) = stubOnce(json, captured)
+        val (server, port) = stubServer(json, captured)
         val dir = createTempDirectory("refs").toFile()
         val first = File(dir, "face.jpg").apply { writeBytes(byteArrayOf(1, 2, 3)) }
         val second = File(dir, "life.jpg").apply { writeBytes(byteArrayOf(4, 5, 6)) }
@@ -248,14 +244,12 @@ class ImageGenerationTest {
         assertEquals(true, appearance.add(source))
         val refs = mutableListOf<List<File>>()
 
-        fun chatImages() = ChatImages(
-            scope = this,
+        fun chatImages(imagesDir: File) = ChatImages(
             settings = { dev.lily.app.settings.roleSettings(base = AppSettings(image = ImageSettings(enabled = true))) },
             items = { emptyList() },
             portraitFile = { portrait },
             appearanceRefs = { appearance.files() },
-            store = ChatImageStore(File(root, "images")),
-            scenery = SceneryStore(File(root, "scenery")),
+            store = ChatImageStore(imagesDir),
             post = {},
             generate = { _, references ->
                 refs += references
@@ -265,7 +259,7 @@ class ImageGenerationTest {
         )
 
         // 有外貌参考图：以参考图为准，头像不进参考列表。
-        chatImages().share("想看看你现在的样子", "")
+        chatImages(File(root, "images-1")).generateAndPost("想看看你现在的样子", selfie = true)
         assertEquals(1, refs.single().size)
         assertEquals(source.readBytes().toList(), refs.single().single().readBytes().toList())
         assertEquals(false, refs.single().any { it.absolutePath == portrait.absolutePath })
@@ -273,7 +267,7 @@ class ImageGenerationTest {
         // 没有参考图：退回头像当锚点。
         refs.clear()
         appearance.refs.value.forEach { appearance.remove(it.path) }
-        chatImages().share("想看看你现在的样子", "")
+        chatImages(File(root, "images-2")).generateAndPost("想看看你现在的样子", selfie = true)
         assertEquals(listOf(portrait.absolutePath), refs.single().map { it.absolutePath })
     }
 
@@ -323,192 +317,159 @@ class ImageGenerationTest {
     }
 
     @Test
-    fun chatImagesReusesOldPhotoForRecallAndGeneratesForWatchRequest() = runBlocking {
-        val root = createTempDirectory("chat-images").toFile()
-        val old = File(root, "old.jpg").apply { writeBytes(byteArrayOf(1, 2, 3)) }
-        val posted = mutableListOf<String>()
-        val prompts = mutableListOf<String>()
-        var generates = 0
-        val chatImages = ChatImages(
-            scope = this,
-            settings = { dev.lily.app.settings.roleSettings(base = AppSettings(image = ImageSettings(enabled = true))) },
-            items = { listOf(ChatItem.AssistantImage(1, old.absolutePath)) },
-            portraitFile = { null },
-            store = ChatImageStore(File(root, "images")),
-            scenery = SceneryStore(File(root, "scenery")),
-            post = { posted += it },
-            generate = { prompt, _ ->
-                generates++
-                prompts += prompt
-                "generated".toByteArray()
-            },
-            promptFor = { _, context, _ -> "prompt:$context" },
-        )
+    fun unconfiguredModelAndKeyAreReportedAsFacts() = runBlocking {
+        val modelMissing = assertFailsWith<ImageGenerationException> {
+            ImageGenerator().generate(
+                baseUrl = "http://127.0.0.1:1",
+                apiKey = "test-key",
+                model = "",
+                prompt = "窗边的下午",
+            )
+        }
+        assertTrue(modelMissing.reason.startsWith("未配置生图模型"), modelMissing.reason)
 
-        // 回忆过去：直接引用聊天里的原图，不调用生成。
-        chatImages.share("你昨天拍的那张照片呢", "")
-        assertEquals(listOf(old.absolutePath), posted)
-        assertEquals(0, generates)
-
-        // 想看此刻：按对话细节生成并落应用私有目录。
-        posted.clear()
-        chatImages.share("想看看你现在在喝什么", "我在喝咖啡")
-        assertEquals(1, generates)
-        assertTrue(prompts.single().contains("想看看你现在在喝什么"))
-        assertEquals(1, posted.size)
-        assertTrue(File(posted.single()).isFile)
-
-        // 不限次数：再要一张就再生成一张，不会撞上限。
-        posted.clear()
-        chatImages.share("再发一张照片", "")
-        assertEquals(2, generates)
-        assertEquals(1, posted.size)
-
-        assertEquals(ChatImages.ShareResult.IGNORED, chatImages.share("我今天拍的照片很好看", ""))
-        assertEquals(ChatImages.ShareResult.IGNORED, chatImages.share("别给我发张照片", ""))
-        assertEquals(2, generates)
+        val keyMissing = assertFailsWith<ImageGenerationException> {
+            ImageGenerator().generate(
+                baseUrl = "http://127.0.0.1:1",
+                apiKey = "",
+                model = ImageSettings.DEFAULT_MODEL,
+                prompt = "窗边的下午",
+            )
+        }
+        assertTrue(keyMissing.reason.startsWith("未配置生图密钥"), keyMissing.reason)
+        assertEquals(ImageSettings.DEFAULT_MODEL, keyMissing.model)
     }
 
     @Test
-    fun explicitImageFailureCanRetryWithoutRepostingTheUserMessage() = runBlocking {
-        val root = createTempDirectory("chat-images").toFile()
-        val posted = mutableListOf<String>()
-        val firstAttempt = CompletableDeferred<Unit>()
-        var attempts = 0
-        val chatImages = ChatImages(
-            scope = this,
-            settings = { dev.lily.app.settings.roleSettings(base = AppSettings(image = ImageSettings(enabled = true))) },
-            items = { emptyList() },
-            portraitFile = { null },
-            store = ChatImageStore(File(root, "images")),
-            scenery = SceneryStore(File(root, "scenery")),
-            post = { posted += it },
-            generate = { _, _ ->
-                if (++attempts == 1) {
-                    firstAttempt.await()
-                    null
-                } else {
-                    byteArrayOf(1, 2, 3)
-                }
-            },
-            promptFor = { _, _, _ -> "prompt" },
-        )
-
-        withTimeout(5_000) {
-            chatImages.afterReply("给我看看你在干嘛", "")
-            chatImages.feedback.first { it == ImageRequestFeedback.Generating }
-            firstAttempt.complete(Unit)
-            chatImages.feedback.first { it is ImageRequestFeedback.Failed }
-            assertTrue(posted.isEmpty())
-
-            chatImages.retry()
-            chatImages.feedback.first { it == null }
-            assertEquals(2, attempts)
-            assertEquals(1, posted.size)
+    fun emptyProviderResponseIsAFailureNotAnUnconfiguredFact() = runBlocking {
+        val (server, port) = stubServer("""{"data":[]}""")
+        try {
+            val e = assertFailsWith<ImageGenerationException> {
+                ImageGenerator().generate(
+                    baseUrl = "http://127.0.0.1:$port",
+                    apiKey = "test-key",
+                    model = ImageSettings.DEFAULT_MODEL,
+                    prompt = "窗边的下午",
+                )
+            }
+            // 已配置但供应商没回图：要能看出是哪个模型、为什么，而不是笼统的「未配置」。
+            assertEquals(ImageSettings.DEFAULT_MODEL, e.model)
+            assertTrue(e.reason.contains("接口没有返回图片数据"), e.reason)
+            assertFalse(e.reason.startsWith("未配置"))
+        } finally {
+            server.close()
         }
     }
 
     @Test
-    fun prefetchStartsGeneratingBeforeReplyAndPostsOnlyOnce() = runBlocking {
-        val root = createTempDirectory("chat-images").toFile()
-        val posted = mutableListOf<String>()
-        var generates = 0
-        val chatImages = ChatImages(
-            scope = this,
-            settings = { dev.lily.app.settings.roleSettings(base = AppSettings(image = ImageSettings(enabled = true))) },
-            items = { emptyList() },
-            portraitFile = { null },
-            store = ChatImageStore(File(root, "images")),
-            scenery = SceneryStore(File(root, "scenery")),
-            post = { posted += it },
-            generate = { _, _ ->
-                generates++
-                "generated".toByteArray()
-            },
-            promptFor = { _, _, _ -> "prompt" },
-        )
-
-        val text = "想看看你现在在喝什么"
-        chatImages.prefetch(text)
-        // 生成在回复之前就跑完了，但图片还不能抢在文字前面。
-        awaitTrue { generates == 1 }
-        assertTrue(posted.isEmpty())
-
-        chatImages.afterReply(text, "我在喝咖啡")
-        awaitTrue { posted.size == 1 }
-        assertEquals(1, generates)
-        assertEquals(null, chatImages.feedback.value)
+    fun httpFailureCarriesStatusAndSnippet() = runBlocking {
+        val (server, port) = stubServer("""{"error":{"message":"upstream exploded"}}""", status = 500)
+        try {
+            val e = assertFailsWith<ImageGenerationException> {
+                ImageGenerator().generate(
+                    baseUrl = "http://127.0.0.1:$port",
+                    apiKey = "test-key",
+                    model = ImageSettings.DEFAULT_MODEL,
+                    prompt = "窗边的下午",
+                )
+            }
+            assertTrue(e.reason.contains("500"), e.reason)
+            assertTrue(e.reason.contains("upstream exploded"), e.reason)
+        } finally {
+            server.close()
+        }
     }
 
     @Test
-    fun prefetchFailureFallsBackWithoutGeneratingTwice() = runBlocking {
+    fun missingModelNoticePointsAtUnifiedPanel() = runBlocking {
         val root = createTempDirectory("chat-images").toFile()
-        val posted = mutableListOf<String>()
-        var generates = 0
-        val chatImages = ChatImages(
-            scope = this,
+        val images = ChatImages(
             settings = { dev.lily.app.settings.roleSettings(base = AppSettings(image = ImageSettings(enabled = true))) },
             items = { emptyList() },
             portraitFile = { null },
             store = ChatImageStore(File(root, "images")),
-            scenery = SceneryStore(File(root, "scenery")),
-            post = { posted += it },
+            post = {},
             generate = { _, _ ->
-                generates++
-                null
+                throw ImageGenerationException("", "未配置生图模型，请先在统一接入面板选择生图模型")
             },
             promptFor = { _, _, _ -> "prompt" },
         )
+        images.generateAndPost("发张照片", selfie = true)
 
-        val text = "给我看看你现在在干嘛"
-        chatImages.prefetch(text)
-        awaitTrue { generates == 1 }
-        chatImages.afterReply(text, "刚坐下")
-
-        // 预热失败后只走图库兜底，不再打第二次生成接口。
-        withTimeout(5_000) { chatImages.feedback.first { it is ImageRequestFeedback.Failed } }
-        assertEquals(1, generates)
-        assertTrue(posted.isEmpty())
+        val notice = assertNotNull(images.notice.value)
+        assertTrue(notice.text.contains("未配置生图模型"), notice.text)
+        assertTrue(notice.text.contains("统一接入面板"), notice.text)
+        assertTrue(notice.openSettings)
     }
 
-    /** 等异步链路把状态推到预期，超时即失败；避免固定 sleep 拖慢测试。 */
-    private suspend fun awaitTrue(condition: () -> Boolean) {
-        withTimeout(5_000) { while (!condition()) delay(10) }
+    @Test
+    fun generationFailureNoticeNamesModelAndReason() = runBlocking {
+        val root = createTempDirectory("chat-images").toFile()
+        val images = ChatImages(
+            settings = { dev.lily.app.settings.roleSettings(base = AppSettings(image = ImageSettings(enabled = true))) },
+            items = { emptyList() },
+            portraitFile = { null },
+            store = ChatImageStore(File(root, "images")),
+            post = {},
+            generate = { _, _ ->
+                throw ImageGenerationException(ImageSettings.DEFAULT_MODEL, "HTTP 500：upstream exploded")
+            },
+            promptFor = { _, _, _ -> "prompt" },
+        )
+        images.generateAndPost("发张照片", selfie = true)
+
+        val notice = assertNotNull(images.notice.value)
+        assertTrue(notice.text.contains(ImageSettings.DEFAULT_MODEL), notice.text)
+        assertTrue(notice.text.contains("HTTP 500"), notice.text)
+        assertTrue(notice.text.contains("upstream exploded"), notice.text)
+        assertFalse(notice.openSettings)
+        images.dismissNotice()
+        assertNull(images.notice.value)
     }
 
-    /** 只回一次 JSON 的最小 HTTP 桩，避免额外测试依赖。 */
-    private fun stubOnce(json: String, captured: MutableList<String>? = null): Pair<ServerSocket, Int> {
-        val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+    /** 回同一份 JSON 的最小 HTTP 桩（可接多次请求），避免额外测试依赖。 */
+    private fun stubServer(
+        json: String,
+        captured: MutableList<String>? = null,
+        status: Int = 200,
+    ): Pair<ServerSocket, Int> {
+        val server = ServerSocket(0, 20, InetAddress.getByName("127.0.0.1"))
         thread(isDaemon = true) {
             runCatching {
-                server.accept().use { socket ->
-                    // ISO-8859-1 一字节一字符，按 Content-Length 读请求体不会因中文多字节卡住。
-                    val input = socket.getInputStream().bufferedReader(Charsets.ISO_8859_1)
-                    var contentLength = 0
-                    var line = input.readLine()
-                    while (line != null && line.isNotEmpty()) {
-                        if (line.startsWith("Content-Length:", ignoreCase = true)) {
-                            contentLength = line.substringAfter(':').trim().toIntOrNull() ?: 0
+                // 生成器在拿到空结果时会换一种 response_format 再试一次，桩要能接第二次。
+                while (!server.isClosed) {
+                    server.accept().use { socket ->
+                        // ISO-8859-1 一字节一字符，按 Content-Length 读请求体不会因中文多字节卡住。
+                        val input = socket.getInputStream().bufferedReader(Charsets.ISO_8859_1)
+                        var contentLength = 0
+                        var line = input.readLine()
+                        while (line != null && line.isNotEmpty()) {
+                            if (line.startsWith("Content-Length:", ignoreCase = true)) {
+                                contentLength = line.substringAfter(':').trim().toIntOrNull() ?: 0
+                            }
+                            line = input.readLine()
                         }
-                        line = input.readLine()
-                    }
-                    if (contentLength > 0) {
-                        val chars = CharArray(contentLength)
-                        var read = 0
-                        while (read < contentLength) {
-                            val n = input.read(chars, read, contentLength - read)
-                            if (n < 0) break
-                            read += n
+                        if (contentLength > 0) {
+                            val chars = CharArray(contentLength)
+                            var read = 0
+                            while (read < contentLength) {
+                                val n = input.read(chars, read, contentLength - read)
+                                if (n < 0) break
+                                read += n
+                            }
+                            captured?.add(
+                                String(chars, 0, read).toByteArray(Charsets.ISO_8859_1).toString(Charsets.UTF_8),
+                            )
                         }
-                        captured?.add(String(chars, 0, read).toByteArray(Charsets.ISO_8859_1).toString(Charsets.UTF_8))
-                    }
-                    val body = json.toByteArray()
-                    val header = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" +
-                        "Content-Length: ${body.size}\r\nConnection: close\r\n\r\n"
-                    socket.getOutputStream().apply {
-                        write(header.toByteArray())
-                        write(body)
-                        flush()
+                        val body = json.toByteArray()
+                        val header = "HTTP/1.1 $status ${if (status == 200) "OK" else "Error"}\r\n" +
+                            "Content-Type: application/json\r\n" +
+                            "Content-Length: ${body.size}\r\nConnection: close\r\n\r\n"
+                        socket.getOutputStream().apply {
+                            write(header.toByteArray())
+                            write(body)
+                            flush()
+                        }
                     }
                 }
             }

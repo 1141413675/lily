@@ -461,6 +461,8 @@ object RelationshipPrompt {
         name: String = dev.lily.app.persona.PersonaSettings.DEFAULT_NICKNAME,
         now: Long = System.currentTimeMillis(),
         life: LifeSettings = LifeSettings(),
+        /** 与 `send_image` 工具注入同一个判据：工具不在时不要提「顺手发一张图」。 */
+        canSendImage: Boolean = false,
     ): String =
         buildString {
             append("你是").append(name).append("。现在由你主动给用户发一条消息，只输出这条消息本身：中文，12-60 字，一到两句，")
@@ -470,7 +472,7 @@ object RelationshipPrompt {
             if (config.neutralTone) append("用中性、礼貌的语气。")
             append("\n")
             append("除了说话，你还可以顺手做一件事：")
-            append("send_image 给你此刻的样子或眼前的东西发一张图；")
+            if (canSendImage) append("send_image 给你此刻的样子或眼前的东西发一张图；")
             append("post_dynamic 往「动态」页写一条你今天的小记。")
             append("想做就做，不想做就只说话；不要为了用工具而硬凑。\n")
             append("\n")

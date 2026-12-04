@@ -16,8 +16,17 @@ import java.util.Base64
 import java.util.concurrent.TimeUnit
 
 /**
+ * 生图失败：带上实际使用的模型与可读原因，交给界面如实展示。
+ *
+ * 不做任何模型回退——用户选了哪个就发哪个，接口不认、没权限或超时都原样报出来。
+ */
+class ImageGenerationException(val model: String, val reason: String) : Exception(
+    if (model.isBlank()) reason else "$model：$reason",
+)
+
+/**
  * 方舟图片生成：沿用聊天模型的地址与 Key，模型由设置里的 `image.model` 决定。
- * 任何错误（无 Key、超时、限流、返回格式不符）都返回 null，由 [ChatImages] 静默降级。
+ * 失败时抛出 [ImageGenerationException]，由 [ChatImages] 把原因报给界面。
  *
  * 参考图可以给多张：官方支持 2–10 张，多图能同时锁住正脸、体型和日常穿搭，
  * 比只用一张头像 + 大段文字描述可靠得多。
@@ -46,7 +55,11 @@ class ImageGenerator(private val http: OkHttpClient = LlmClients.sharedHttp) {
         /** 哈希后的终端用户标识；只有支持的 Seedream 5.x 才会带上。 */
         safetyIdentifier: String = "",
     ): Output? = withContext(Dispatchers.IO) {
-        if (baseUrl.isBlank() || apiKey.isBlank() || prompt.isBlank()) return@withContext null
+        // 没配置就按事实报「未配置」，不混进「调用失败」里。
+        if (model.isBlank()) throw ImageGenerationException("", "未配置生图模型")
+        if (baseUrl.isBlank()) throw ImageGenerationException(model, "未配置生图服务地址")
+        if (apiKey.isBlank()) throw ImageGenerationException(model, "未配置生图密钥")
+        if (prompt.isBlank()) throw ImageGenerationException(model, "缺少画面描述")
         val client = http.newBuilder()
             .callTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -54,19 +67,26 @@ class ImageGenerator(private val http: OkHttpClient = LlmClients.sharedHttp) {
         val url = baseUrl.trimEnd('/') + "/images/generations"
         val usable = ImageReferences.usable(references)
         try {
+            var lastFailure = ImageGenerationException(model, "接口没有返回图片数据")
             // 优先直接要 base64；个别部署不支持 b64 时用 URL 再试一次。
             for (format in listOf("b64_json", "url")) {
                 try {
-                    return@withContext post(
+                    val output = post(
                         client, url, apiKey, model, prompt, usable, format, size, safetyIdentifier,
-                    )?.takeIf { it.bytes.isNotEmpty() }
+                    )
+                    if (output != null && output.bytes.isNotEmpty()) return@withContext output
+                    lastFailure = ImageGenerationException(model, "接口没有返回图片数据")
                 } catch (e: HttpResponseException) {
-                    if (e.code != 400) break
+                    lastFailure = ImageGenerationException(model, e.describe())
+                    // 只有 400 可能是这种返回格式不被接受，换下一种再试；其余直接报。
+                    if (e.code != 400) throw lastFailure
                 }
             }
-            null
+            throw lastFailure
+        } catch (e: ImageGenerationException) {
+            throw e
         } catch (e: Exception) {
-            null
+            throw ImageGenerationException(model, e.message?.take(200) ?: e.javaClass.simpleName)
         }
     }
 
@@ -114,9 +134,9 @@ class ImageGenerator(private val http: OkHttpClient = LlmClients.sharedHttp) {
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
                 // 只记状态码与响应体片段，便于分辨 Key / 模型名 / 参数问题；不含 Key。
-                val snippet = runCatching { response.body?.string()?.take(300) }.getOrNull()
+                val snippet = runCatching { response.body?.string()?.take(300) }.getOrNull().orEmpty()
                 android.util.Log.w("Lily", "image generation HTTP ${response.code}: $snippet")
-                throw HttpResponseException(response.code)
+                throw HttpResponseException(response.code, snippet)
             }
             val root = JSONObject(response.body?.string().orEmpty())
             val first = root.optJSONArray("data")?.optJSONObject(0) ?: return null
@@ -155,7 +175,12 @@ class ImageGenerator(private val http: OkHttpClient = LlmClients.sharedHttp) {
         return if (png) "image/png" else "image/jpeg"
     }
 
-    private class HttpResponseException(val code: Int) : Exception("HTTP $code")
+    private class HttpResponseException(val code: Int, val snippet: String) : Exception("HTTP $code") {
+        fun describe(): String = buildString {
+            append("HTTP ").append(code)
+            if (snippet.isNotBlank()) append("：").append(snippet)
+        }
+    }
 
     companion object {
         private const val TIMEOUT_SECONDS = 120L

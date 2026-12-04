@@ -14,14 +14,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.io.path.createTempDirectory
 
-/** 动态自动进记忆：规则兜底、去重、来源字段、心情分流，以及她的短回应只来一次。 */
+/** 动态自动进记忆：规则兜底、去重、来源字段与心情分流。 */
 class FeedMemoryTest {
 
     private val scope = CoroutineScope(Dispatchers.Unconfined)
@@ -102,32 +100,6 @@ class FeedMemoryTest {
     }
 
     @Test
-    fun reactionHappensOnceAndUsesHerName() = runBlocking {
-        val store = FeedStore(createTempDirectory("feed").toFile())
-        val settings = roleSettings()
-        val reactions = FeedReactions(store, { settings }, unconfigured, scope)
-        val post = store.addMine("今天加班到现在。", emptyList(), 1_000L)!!
-
-        val comment = reactions.reactNow(post.id)
-        assertNotNull(comment)
-        assertEquals(settings.persona.name, comment!!.who)
-        assertTrue(store.posts.value.single().likedByHer)
-
-        assertNull(reactions.reactNow(post.id))
-        assertEquals(1, store.posts.value.single().comments.size)
-    }
-
-    @Test
-    fun reactionSanitizeRejectsGreetings() {
-        val store = FeedStore(createTempDirectory("feed").toFile())
-        val reactions = FeedReactions(store, { roleSettings() }, unconfigured, scope)
-        assertNull(reactions.sanitize("晚安，早点睡"))
-        assertNull(reactions.sanitize("  "))
-        assertEquals("这张拍得好看。", reactions.sanitize("「这张拍得好看。」"))
-        assertFalse(reactions.sanitize("看到啦。").isNullOrBlank())
-    }
-
-    @Test
     fun modelFactsAreWrittenAndMoodApplied() = runBlocking {
         val memory = FileMemoryStore(createTempDirectory("memory").toFile())
         val store = FeedStore(createTempDirectory("feed").toFile())
@@ -150,18 +122,5 @@ class FeedMemoryTest {
         val note = memory.list().single()
         assertEquals("喜欢猫", note.title)
         assertEquals(post.id, note.extraFrontmatter[FeedMemory.SOURCE_KEY])
-    }
-
-    @Test
-    fun modelCompletesReactionWhenConfigured() = runBlocking {
-        val store = FeedStore(createTempDirectory("feed").toFile())
-        val settings = configured()
-        val reactions = FeedReactions(store, { settings }, fakeClient("这张拍得好看。"), scope)
-        val post = store.addMine("随手拍的。", emptyList(), 1_000L)!!
-
-        val comment = reactions.reactNow(post.id)
-
-        assertEquals("这张拍得好看。", comment!!.text)
-        assertTrue(store.posts.value.single().likedByHer)
     }
 }

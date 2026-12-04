@@ -19,6 +19,10 @@ object AgentTools {
     const val PHONE_TASK = "phone_task"
     const val SEND_IMAGE = "send_image"
     const val POST_DYNAMIC = "post_dynamic"
+    const val FEED_READ = "feed_read"
+    const val FEED_LIKE = "feed_like"
+    const val FEED_COMMENT = "feed_comment"
+    const val FEED_REPLY = "feed_reply"
     const val NOTE_FOLLOWUP = "note_followup"
     const val HEALTH_QUERY = "health_query"
     const val CALENDAR_QUERY = "calendar_query"
@@ -139,10 +143,51 @@ object AgentTools {
         ),
         ToolSpec(
             POST_DYNAMIC,
-            "发一条动态到「动态」页，写你今天做了什么、看到了什么、心情如何。可以主动调用，不用等用户要求。",
+            "发一条动态到「动态」页，写你今天做了什么、看到了什么、心情如何。可以主动调用，不用等用户要求。" +
+                "配不配图由你决定：想配就在同一次调用里给 photo_kind 与 photo_description；不填就是纯文字动态。",
             schema(
                 listOf("text"),
                 "text" to str("动态正文，一到两句中文，不超过 45 字；用第一人称，不写问候语"),
+                "photo_kind" to str(
+                    "可选配图类型：selfie 自拍、candid 别人拍、scene 景物。" +
+                        "要露脸但当前没有外貌参考图、或设置里不许露脸时，只能生成 scene；这是生图能力限制，会如实告诉你",
+                ),
+                "photo_description" to str("配了图时必填，一句中文说明画面内容，如 窗边的热茶和一本翻开的书"),
+            ),
+        ),
+        ToolSpec(
+            FEED_READ,
+            "看「动态」页最近的动态：用户发的、你自己发的内容，以及每条下面的评论。想了解对方近况、或用户提到动态时用。",
+            schema(
+                emptyList(),
+                "limit" to int("最多看几条，默认 10"),
+            ),
+        ),
+        ToolSpec(
+            FEED_LIKE,
+            "给动态页里的一条动态点赞。要不要赞、赞哪条，都由你判断；不调这个工具就是没赞。",
+            schema(
+                listOf("post_id"),
+                "post_id" to str("动态 id，先用 feed_read 看到"),
+            ),
+        ),
+        ToolSpec(
+            FEED_COMMENT,
+            "在动态页的一条动态下留一句评论。说什么、评不评，都由你判断；不调这个工具就是没评论。",
+            schema(
+                listOf("post_id", "text"),
+                "post_id" to str("动态 id，先用 feed_read 看到"),
+                "text" to str("评论内容，一句中文，不超过 120 字"),
+            ),
+        ),
+        ToolSpec(
+            FEED_REPLY,
+            "回复动态下面的一条评论（通常是用户在你动态下的评论）。回不回、说什么，都由你判断。",
+            schema(
+                listOf("post_id", "comment_id", "text"),
+                "post_id" to str("评论所在动态的 id"),
+                "comment_id" to str("要回复的那条评论 id，先用 feed_read 看到"),
+                "text" to str("回复内容，一句中文，不超过 120 字"),
             ),
         ),
         ToolSpec(

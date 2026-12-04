@@ -170,7 +170,12 @@ class Harness(
     val lastInteraction: () -> Long? = { null },
     /** 「她的身体」：发图与发动态。null 表示这台设备没有这项能力。 */
     val sendImage: (suspend (description: String, selfie: Boolean?) -> String)? = null,
-    val postDynamic: (suspend (text: String) -> String)? = null,
+    val postDynamic: (suspend (text: String, photo: DynamicPhoto?) -> String)? = null,
+    /** 动态页：看、赞、评论、回复评论。null 表示这台设备没有动态。 */
+    val feedRead: (suspend (limit: Int) -> String)? = null,
+    val feedLike: (suspend (postId: String) -> String)? = null,
+    val feedComment: (suspend (postId: String, text: String) -> String)? = null,
+    val feedReply: (suspend (postId: String, commentId: String, text: String) -> String)? = null,
     /** 健康数据：null 表示这台设备没接健康数据。 */
     val healthQuery: (suspend (metric: String, date: String?) -> String)? = null,
     /** 每轮注入的健康小节。 */
@@ -202,6 +207,10 @@ class Harness(
         safetyAudit = { safetyAudit += it },
         sendImage = sendImage,
         postDynamic = postDynamic,
+        feedRead = feedRead,
+        feedLike = feedLike,
+        feedComment = feedComment,
+        feedReply = feedReply,
         healthQuery = healthQuery,
         healthContext = healthContext,
         mediaControl = mediaControl,
@@ -221,6 +230,7 @@ class Harness(
 fun builtInToolNames(
     sendImage: Boolean = false,
     postDynamic: Boolean = false,
+    feed: Boolean = false,
     health: Boolean = false,
     calendar: Boolean = false,
     media: Boolean = false,
@@ -231,6 +241,10 @@ fun builtInToolNames(
         when (it.name) {
             AgentTools.SEND_IMAGE -> sendImage
             AgentTools.POST_DYNAMIC -> postDynamic
+            AgentTools.FEED_READ,
+            AgentTools.FEED_LIKE,
+            AgentTools.FEED_COMMENT,
+            AgentTools.FEED_REPLY -> feed
             // 联网工具也一样：没接搜索/抓取就不出现在清单里，她也就不会假装查得到。
             AgentTools.WEB_SEARCH, AgentTools.READ_URL -> web
             // 健康数据同理：设备没接上就不出现，她也就不会假装读得到。

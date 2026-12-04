@@ -233,4 +233,15 @@ class RelationshipTest {
         val neutral = RelationshipPrompt.section(relationship(), RelationSettings(neutralTone = true))
         assertTrue(neutral.contains("中性语气"))
     }
+
+    @Test
+    fun `proactive opening mentions sending an image only when the tool exists`() {
+        val trigger = ProactiveTrigger.Absence(6)
+        val without = RelationshipPrompt.opening(relationship(), RelationSettings(), trigger, canSendImage = false)
+        assertFalse(without.contains("send_image"))
+        assertFalse(without.contains("发一张图"))
+
+        val with = RelationshipPrompt.opening(relationship(), RelationSettings(), trigger, canSendImage = true)
+        assertTrue(with.contains("send_image"))
+    }
 }

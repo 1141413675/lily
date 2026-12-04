@@ -51,6 +51,12 @@ class LilyAgent(
     private val persona: String = Prompts.DEFAULT_PERSONA,
     /** Persona context that changes without rebuilding the agent: relationship state and its boundaries. */
     private val contextNotes: () -> String = { "" },
+    /**
+     * 她自己的作息与今天安排：每轮注入一小节。
+     *
+     * 生成不出来时必须返回空串——宁可这一轮不知道，也不要塞一份默认日程。
+     */
+    private val lifeContext: suspend () -> String = { "" },
     /** Local audit of hard refusals and confirmation decisions. */
     private val safetyAudit: SafetyAudit = SafetyAudit.NONE,
     /** Refusal ledger and the hourly retry cap; the agent only asks whether a retry is allowed. */
@@ -66,7 +72,15 @@ class LilyAgent(
     /** 生成并发出一张图；null 表示这台设备发不了图。 */
     private val sendImage: (suspend (description: String, selfie: Boolean?) -> String)? = null,
     /** 发一条动态；null 表示这台设备发不了动态。 */
-    private val postDynamic: (suspend (text: String) -> String)? = null,
+    private val postDynamic: (suspend (text: String, photo: DynamicPhoto?) -> String)? = null,
+    /** 看动态页；null 表示这台设备没有动态。 */
+    private val feedRead: (suspend (limit: Int) -> String)? = null,
+    /** 给动态点赞；null 表示这台设备没有动态。 */
+    private val feedLike: (suspend (postId: String) -> String)? = null,
+    /** 在动态下评论；null 表示这台设备没有动态。 */
+    private val feedComment: (suspend (postId: String, text: String) -> String)? = null,
+    /** 回复动态下的评论；null 表示这台设备没有动态。 */
+    private val feedReply: (suspend (postId: String, commentId: String, text: String) -> String)? = null,
     /**
      * 记下一件以后要回头问的事；null 表示这台设备没有登记簿（工具不会出现在清单里）。
      */
@@ -158,6 +172,10 @@ class LilyAgent(
             phoneTasks = config.phoneTasks,
             sendImage = sendImage,
             postDynamic = postDynamic,
+            feedRead = feedRead,
+            feedLike = feedLike,
+            feedComment = feedComment,
+            feedReply = feedReply,
             healthQuery = healthQuery,
             calendarQuery = calendarQuery,
             mediaControl = mediaControl,
@@ -288,6 +306,11 @@ class LilyAgent(
             // 这两项是「角色的身体」：设备给不了就不出现在清单里，角色也就不会假装能做。
             AgentTools.SEND_IMAGE -> sendImage != null
             AgentTools.POST_DYNAMIC -> postDynamic != null
+            // 动态页也是「她的身体」：没有动态数据就不给这些工具，她也就不会假装看得到。
+            AgentTools.FEED_READ,
+            AgentTools.FEED_LIKE,
+            AgentTools.FEED_COMMENT,
+            AgentTools.FEED_REPLY -> feedRead != null && feedLike != null && feedComment != null && feedReply != null
             // 没有登记簿就不提这个工具，角色也就不会假装能记住事。
             AgentTools.NOTE_FOLLOWUP -> noteFollowUp != null
             // 没接健康数据就不出现在清单里，角色也就不会假装读得到。
@@ -387,6 +410,9 @@ class LilyAgent(
         // —— 易变段：以下内容每轮都可能不同，放在稳定段之后，不破坏前缀缓存 ——
         val context = quietly("") { contextNotes() }.trim()
         if (context.isNotEmpty()) append("\n\n").append(context)
+        // 她今天给自己排的作息与时段：跟着时间走，和关系状态一样每轮重算。
+        val life = quietly("") { lifeContext() }.trim()
+        if (life.isNotEmpty()) append("\n\n").append(life)
         // 只在这一轮可能带着强烈痛苦时加：措辞只影响语气，不改变人设。
         if (care) append("\n\n").append(CareSignal.INSTRUCTION)
         // 日程小节：今天有什么事。时间统一放到系统提示最末尾，避免重复两处。

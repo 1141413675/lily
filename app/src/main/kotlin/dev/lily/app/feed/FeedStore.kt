@@ -50,8 +50,6 @@ class FeedStore(private val dir: File) {
         val memoryIds: List<String> = emptyList(),
         /** 是否已做过记忆抽取；用户新帖为 false，抽取后置 true。 */
         val memoryChecked: Boolean = true,
-        /** 角色该在什么时候回应这条（用户动态）；0 表示不需要或已回应完。 */
-        val reactionDueAt: Long = 0L,
     )
 
     companion object {
@@ -190,7 +188,7 @@ class FeedStore(private val dir: File) {
 
     /**
      * 生成图落盘到 `feed/images`；与用户的配图共用同一目录，删动态时一起清。
-     * 失败返回 null，调用方退回纯文字动态。
+     * 失败返回 null，由调用方把原因告诉角色。
      */
     @Synchronized
     fun saveImage(bytes: ByteArray): String? {
@@ -208,33 +206,6 @@ class FeedStore(private val dir: File) {
             runCatching { target.delete() }
             null
         }
-    }
-
-    /** 补上动态的图片（工具发完动态后再异步生成）；只对还没有图的动态生效。 */
-    @Synchronized
-    fun attachImage(id: String, path: String): Boolean {
-        if (path.isBlank()) return false
-        val current = _posts.value
-        val post = current.firstOrNull { it.id == id }
-        // 动态不在了、或者已经有图：这张文件没人引用，删掉，不留孤儿图。
-        if (post == null || post.images.isNotEmpty()) return discardImage(path)
-        if (!commit(current.map { if (it.id == id) it.copy(images = listOf(path)) else it })) {
-            return discardImage(path)
-        }
-        return true
-    }
-
-    private fun discardImage(path: String): Boolean {
-        runCatching { File(path).delete() }
-        return false
-    }
-
-    /** 记下角色该在什么时候回应这条用户动态；0 表示取消。 */
-    @Synchronized
-    fun setReactionDue(id: String, dueAt: Long): Boolean {
-        val current = _posts.value
-        if (current.none { it.id == id }) return false
-        return commit(current.map { if (it.id == id) it.copy(reactionDueAt = dueAt) else it })
     }
 
     /** 记录本动态抽取到的记忆；空列表也要落 `memoryChecked`，避免反复调用模型。 */    @Synchronized
@@ -317,7 +288,6 @@ class FeedStore(private val dir: File) {
                     }.orEmpty(),
                     // 旧数据没有这个字段：角色的动态不抽取，用户动态留待补抽取。
                     memoryChecked = o.optBoolean("memoryChecked", author != AUTHOR_ME),
-                    reactionDueAt = o.optLong("reactionDueAt"),
                 )
             }.sortedByDescending { it.at }
         } catch (e: Exception) {
@@ -358,8 +328,7 @@ class FeedStore(private val dir: File) {
                         .put("comments", comments)
                         .put("source", p.source)
                         .put("memoryIds", JSONArray(p.memoryIds))
-                        .put("memoryChecked", p.memoryChecked)
-                        .put("reactionDueAt", p.reactionDueAt),
+                        .put("memoryChecked", p.memoryChecked),
                 )
             }
             JSONObject().put("posts", array).toString().toByteArray(Charsets.UTF_8)

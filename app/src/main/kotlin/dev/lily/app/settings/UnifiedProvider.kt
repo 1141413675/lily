@@ -133,12 +133,6 @@ data class UnifiedProvider(
     /** 这一家能不能生图。 */
     val supportsImage: Boolean get() = vendor.supportsImage
 
-    /** 实际要发的生图模型：没挑、或挑的不是这家的，就用这家自己的第一个。 */
-    val effectiveImageModel: String
-        get() = imageModel.trim().takeIf { vendor.ownsImageModel(it) }
-            ?: vendor.imageModels.firstOrNull()
-            ?: ""
-
     /** 语音密钥填成了方舟密钥——那把钥匙调不了豆包语音。 */
     val voiceKeyLooksArkOnly: Boolean get() = voiceApiKey.trim().startsWith("ark-", ignoreCase = true)
 

@@ -3,8 +3,6 @@ package dev.lily.app.feed
 import dev.lily.app.media.PhotoStore
 import dev.lily.app.storage.Persistence
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -114,28 +112,6 @@ class FeedPublisherTest {
             assertTrue(feed.store.posts.value.isEmpty())
             assertTrue(feed.files().isEmpty())
             assertTrue(feed.published.isEmpty())
-        } finally {
-            feed.close()
-        }
-    }
-
-    @Test
-    fun `attaching to a missing or already illustrated post deletes the file`() {
-        val feed = TempFeed()
-        try {
-            val orphan = File(feed.store.imagesDir().apply { mkdirs() }, "orphan.jpg").apply { writeText("x") }
-            assertFalse(feed.store.attachImage("fd-missing", orphan.absolutePath))
-            assertFalse("没人引用的图不能留下", orphan.exists())
-
-            val post = requireNotNull(feed.store.addMine("纯文字", emptyList(), 1L))
-            val first = File(feed.store.imagesDir(), "first.jpg").apply { writeText("1") }
-            assertTrue(feed.store.attachImage(post.id, first.absolutePath))
-            assertEquals(listOf(first.absolutePath), feed.store.posts.value.single().images)
-
-            val second = File(feed.store.imagesDir(), "second.jpg").apply { writeText("2") }
-            assertFalse("已有图就不再补", feed.store.attachImage(post.id, second.absolutePath))
-            assertFalse(second.exists())
-            assertEquals(listOf(first.absolutePath), feed.store.posts.value.single().images)
         } finally {
             feed.close()
         }

@@ -1,6 +1,8 @@
 package dev.lily.app.session
 
 import dev.lily.agent.PaymentSafety
+import dev.lily.agent.Prompts
+import dev.lily.hands.AccessibilityDevice
 import dev.lily.api.Agent
 import dev.lily.api.AgentEvent
 import dev.lily.api.AgentListener
@@ -12,6 +14,11 @@ import dev.lily.api.SafetyBlock
 import dev.lily.api.UserChannel
 import dev.lily.app.MessageSource
 import dev.lily.app.RunIds
+import dev.lily.app.experience.EventAction
+import dev.lily.app.experience.EventActor
+import dev.lily.app.experience.EventChannel
+import dev.lily.app.experience.EventOutcome
+import dev.lily.app.experience.ExperienceLog
 import dev.lily.app.text.ChatEffect
 import dev.lily.app.text.ChatEffects
 import dev.lily.app.text.ReplyParser
@@ -42,6 +49,29 @@ data class SessionTexts(
     val approvedTask: (String) -> String = { "本次任务都允许：$it" },
     val denied: (String) -> String = { "已拒绝：$it" },
 )
+
+/**
+ * 手机任务结束时的失败类型。
+ *
+ * 原来只有「成功 / 失败 + 一段中文」，界面分不清是没这个能力、条件不满足、被安全策略拦下、
+ * 用户自己停下，还是执行中出了错。类型先在这里定出来，界面照它给不同的话。
+ */
+enum class PhoneTaskFailure {
+    /** 没有这个能力：模型没配、技能不存在、聊天技能不能当手机任务跑。 */
+    CAPABILITY,
+
+    /** 前置条件不满足：无障碍服务没开、要打开的应用没装。 */
+    PRECONDITION,
+
+    /** 被安全策略或系统拦截。 */
+    BLOCKED,
+
+    /** 用户主动停止或拒绝确认。 */
+    ABORTED,
+
+    /** 能力与条件都在，执行过程中失败（模型报错、卡住、超步数等）。 */
+    EXECUTION,
+}
 
 class PendingQuestion(val id: Long, val taskId: String, val question: String, val takeover: Boolean) {
     internal val answer = CompletableDeferred<String>()
@@ -76,6 +106,8 @@ class AgentSession(
     private val historyFile: File? = null,
     /** 表情库查询：模型写 `[[sticker:id]]` 时用它换成本地图片路径。 */
     private val stickerFile: (String) -> String? = { null },
+    /** 角色经历事件流；null 表示不记录（旧装配与部分单测）。 */
+    private val experience: ExperienceLog? = null,
 ) : UserChannel, ApprovalGateway {
 
     private val running = AtomicBoolean(false)
@@ -108,6 +140,16 @@ class AgentSession(
     /** Phone tasks started but without PhoneTaskFinished yet. */
     private val openRuns = LinkedHashSet<String>()
 
+    /** 手机任务的元信息：目标、技能、最近一次失败原因，按 taskId 暂存到任务结束。 */
+    private val taskGoals = HashMap<String, String>()
+    private val taskSkills = HashMap<String, String?>()
+    private val taskFailures = HashMap<String, String>()
+    private val phoneTaskIds = HashSet<String>()
+
+    /** 本轮是否已经通过 AgentEvent.Failed 写过失败事件，避免兜底再写一遍。 */
+    @Volatile
+    private var turnFailureRecorded = false
+
     /** Trace first, then the UI. */
     val listener: AgentListener = object : AgentListener {
         override fun onEvent(event: AgentEvent) {
@@ -116,14 +158,44 @@ class AgentSession(
             } catch (e: Exception) {
                 // A full disk must not stop the task.
             }
+            var finished: AgentEvent.PhoneTaskFinished? = null
+            var finishedGoal: String? = null
+            var finishedSkill: String? = null
+            var finishedFailure: String? = null
+            var chatFailure: String? = null
+            var phoneFailure: PhoneTaskFailure? = null
+            var phoneEventFailed = false
             synchronized(openRuns) {
                 when (event) {
-                    is AgentEvent.PhoneTaskStarted -> openRuns += event.taskId
-                    is AgentEvent.PhoneTaskFinished -> openRuns -= event.taskId
+                    is AgentEvent.PhoneTaskStarted -> {
+                        openRuns += event.taskId
+                        phoneTaskIds += event.taskId
+                        taskGoals[event.taskId] = event.goal
+                        taskSkills[event.taskId] = event.skillName
+                        taskFailures.remove(event.taskId)
+                    }
+                    is AgentEvent.PhoneTaskFinished -> {
+                        openRuns -= event.taskId
+                        phoneTaskIds -= event.taskId
+                        finished = event
+                        finishedGoal = taskGoals.remove(event.taskId)
+                        finishedSkill = taskSkills.remove(event.taskId)
+                        finishedFailure = taskFailures.remove(event.taskId)
+                    }
+                    is AgentEvent.Failed -> {
+                        if (event.taskId in phoneTaskIds) {
+                            taskFailures[event.taskId] = event.message
+                            phoneEventFailed = true
+                        } else {
+                            chatFailure = event.message
+                        }
+                    }
                     else -> Unit
                 }
             }
             if (event is AgentEvent.PhoneTaskFinished) onTaskEnd(event.taskId)
+            finished?.let { phoneFailure = recordPhoneTask(it, finishedGoal, finishedSkill, finishedFailure) }
+            chatFailure?.let(::recordChatFailure)
             StepText.status(event)?.let { _status.value = it }
             if (event is AgentEvent.Reply) {
                 // 真正的那一行要来了：保留逐字显示的位置，用同一 id 换成正稿，避免闪一下。
@@ -150,11 +222,23 @@ class AgentSession(
                     thread.remove(streamId)
                 }
                 sticker?.let { thread.add(ChatItem.AssistantSticker(thread.nextId(), it)) }
+                recordChatReply(parts, sticker)
                 _events.tryEmit(event.copy(text = parts.display))
             } else {
                 // 失败时保留已经显示的内容，只把「这一行还在长」的状态清掉。
                 if (event is AgentEvent.Failed) clearStreaming()
-                StepText.chatItem(event, thread.nextId())?.let(thread::add)
+                val terminalPhoneFailure = event is AgentEvent.PhoneTaskFinished && !event.success
+                // 手机任务的过程失败不单独刷一行；结束时按类型给一句可见的结果。
+                if (!terminalPhoneFailure && !phoneEventFailed) {
+                    StepText.chatItem(event, thread.nextId())?.let(thread::add)
+                }
+                if (terminalPhoneFailure) {
+                    val kind = phoneFailure ?: PhoneTaskFailure.EXECUTION
+                    val reason = finishedFailure?.takeIf { it.isNotBlank() }
+                        ?: event.summary.takeIf { it.isNotBlank() }
+                        ?: "执行失败"
+                    thread.add(ChatItem.Error(thread.nextId(), phoneFailureText(kind, event.steps, reason)))
+                }
                 _events.tryEmit(event)
             }
         }
@@ -186,6 +270,145 @@ class AgentSession(
     private fun clearStreaming() {
         streamingId = null
         streamingTask = null
+    }
+
+    /** 聊天出口：角色真正发出去的那一行（文字、表情，或只贴了一个反应）。 */
+    private fun recordChatReply(parts: ReplyParts, sticker: String?) {
+        val log = experience ?: return
+        val summary = when {
+            parts.display.isNotBlank() -> parts.display
+            sticker != null -> "发了一个表情"
+            parts.reaction != null -> "给用户的消息贴了表情 ${parts.reaction}"
+            else -> return
+        }
+        log.record(
+            actor = EventActor.SELF,
+            channel = EventChannel.CHAT,
+            action = EventAction.SEND_MESSAGE,
+            target = "user",
+            summary = summary,
+            artifacts = listOfNotNull(sticker),
+            meta = buildMap {
+                parts.reaction?.let { put("reaction", it) }
+                parts.stickerId?.let { put("sticker", it) }
+            },
+        )
+    }
+
+    /** 聊天这一轮没发出去：保留原始失败文本，不自己判成功。 */
+    private fun recordChatFailure(message: String) {
+        turnFailureRecorded = true
+        val log = experience ?: return
+        val aborted = message == texts.stopped || message == Prompts.STOPPED
+        log.record(
+            actor = EventActor.SELF,
+            channel = EventChannel.CHAT,
+            action = EventAction.SEND_MESSAGE,
+            target = "user",
+            summary = if (aborted) "回复被中止" else "回复失败",
+            outcome = if (aborted) EventOutcome.ABORTED else EventOutcome.FAILED,
+            reason = message,
+        )
+    }
+
+    /**
+     * 会话之外发生的失败（动态发布、动态配图等）也要在聊天里留一行可见结果，
+     * 不能只写进事件流再静默吞掉。
+     */
+    fun postFailure(text: String) {
+        val message = text.trim()
+        if (message.isNotEmpty()) thread.add(ChatItem.Error(thread.nextId(), message))
+    }
+
+    /**
+     * 手机任务结束：成功、被拦（未配置 / 正忙 / 安全拒绝）、被用户停下、执行失败分开记。
+     *
+     * 失败原因取任务进行中最后一次 `Failed` 的原文；没有就退回结束事件自带的 summary。
+     */
+    private fun recordPhoneTask(
+        event: AgentEvent.PhoneTaskFinished,
+        goal: String?,
+        skill: String?,
+        failure: String?,
+    ): PhoneTaskFailure? {
+        val reason = failure?.takeIf { it.isNotBlank() } ?: event.summary.takeIf { it.isNotBlank() }
+        val kind = if (event.success) null else classifyPhoneTaskFailure(reason.orEmpty())
+        val log = experience ?: return kind
+        val outcome = when (kind) {
+            null -> EventOutcome.SUCCESS
+            PhoneTaskFailure.CAPABILITY,
+            PhoneTaskFailure.BLOCKED,
+            PhoneTaskFailure.PRECONDITION,
+            -> EventOutcome.BLOCKED
+            PhoneTaskFailure.ABORTED -> EventOutcome.ABORTED
+            PhoneTaskFailure.EXECUTION -> EventOutcome.FAILED
+        }
+        val summary = buildString {
+            append("手机任务")
+            if (!goal.isNullOrBlank()) append("「").append(goal).append("」")
+            append(if (event.success) "完成" else "未完成")
+            if (reason != null) append("：").append(reason)
+        }
+        log.record(
+            actor = EventActor.SELF,
+            channel = EventChannel.PHONE_TASK,
+            action = EventAction.RUN_TASK,
+            target = goal,
+            summary = summary,
+            outcome = outcome,
+            reason = reason,
+            artifacts = listOf("trace:${event.taskId}"),
+            meta = buildMap {
+                put("taskId", event.taskId)
+                if (event.steps > 0) put("steps", event.steps.toString())
+                skill?.let { put("skill", it) }
+                kind?.let { put("failureKind", it.name.lowercase()) }
+            },
+        )
+        return kind
+    }
+
+    /** 把任务结束时的中文原因归到五类里；归不进去的按执行失败算。 */
+    private fun classifyPhoneTaskFailure(reason: String): PhoneTaskFailure {
+        val text = reason.trim()
+        return when {
+            text == texts.stopped || text == Prompts.STOPPED ||
+                text == Prompts.CONFIRM_DECLINED || text.contains("用户已停止") ||
+                text.contains("用户拒绝") || text.contains("没有确认") -> PhoneTaskFailure.ABORTED
+
+            text == PaymentSafety.REFUSAL || text.startsWith("操作被拦截") ||
+                text.contains("安全策略") || text.contains("支付密码") ||
+                text.contains("系统保护") -> PhoneTaskFailure.BLOCKED
+
+            text == AccessibilityDevice.NOT_CONNECTED || text.contains("无障碍") ||
+                text.contains("未找到应用") || text.contains("没有安装") ||
+                text.contains("未安装") -> PhoneTaskFailure.PRECONDITION
+
+            text == texts.busy || text.contains("已有任务") ||
+                text.contains("正在执行") -> PhoneTaskFailure.PRECONDITION
+
+            text == texts.notConfigured || text.contains("还没有配置") ||
+                text.contains(Prompts.SKILL_NOT_FOUND) ||
+                text.contains(Prompts.CHAT_SKILL_PHONE_REFUSED) -> PhoneTaskFailure.CAPABILITY
+
+            else -> PhoneTaskFailure.EXECUTION
+        }
+    }
+
+    private fun phoneFailureText(kind: PhoneTaskFailure, steps: Int, reason: String): String {
+        val why = reason.takeIf { it.isNotBlank() }
+        return when (kind) {
+            PhoneTaskFailure.CAPABILITY ->
+                "手机任务没做成：没有这个能力${why?.let { "（$it）" }.orEmpty()}"
+            PhoneTaskFailure.PRECONDITION ->
+                "手机任务没做成：前置条件不满足${why?.let { "（$it）" }.orEmpty()}"
+            PhoneTaskFailure.BLOCKED ->
+                "手机任务被安全策略拦下${why?.let { "（$it）" }.orEmpty()}"
+            PhoneTaskFailure.ABORTED ->
+                "手机任务已由你中止${why?.let { "（$it）" }.orEmpty()}"
+            PhoneTaskFailure.EXECUTION ->
+                "手机任务执行失败（${if (steps > 0) "$steps 步" else "中途"}）${why?.let { "：$it" }.orEmpty()}"
+        }
     }
 
     /**
@@ -393,8 +616,19 @@ class AgentSession(
         }
     }
 
-    /** 角色那条消息（文字、图片、语音）——用户贴表情时，模型要知道。 */
-    private fun isHers(item: ChatItem): Boolean =
+    /**
+     * 动态通知：把一行观察放进角色下一轮的上下文，不触发回复。
+     *
+     * 复用 [Agent.noteReaction] 的历史通道：它本来就是「记一行、下一轮看得见、不触发回复」；
+     * 看不看、回不回，仍由角色自己决定。
+     */
+    fun noteFeed(note: String) {
+        val line = note.trim()
+        if (line.isEmpty()) return
+        scope.launch { runCatching { agent()?.noteReaction(line) } }
+    }
+
+    /** 角色那条消息（文字、图片、语音）——用户贴表情时，模型要知道。 */    private fun isHers(item: ChatItem): Boolean =
         item is ChatItem.Assistant || item is ChatItem.AssistantImage ||
             item is ChatItem.AssistantVoice || item is ChatItem.AssistantSticker
 
@@ -449,11 +683,27 @@ class AgentSession(
      * also mirrored to the conversation log so the dream job sees it, with [source] telling where
      * the line came from.
      */
-    fun postAssistant(text: String, source: MessageSource = MessageSource.PROACTIVE) {
+    fun postAssistant(
+        text: String,
+        source: MessageSource = MessageSource.PROACTIVE,
+        experienceMeta: Map<String, String> = emptyMap(),
+    ) {
         val message = text.trim()
         if (message.isEmpty()) return
         thread.add(ChatItem.Assistant(thread.nextId(), message, source = source))
         logUtterance("assistant", message, source)
+        // 主动开口、动态私信、看图问答都从这里落进聊天；统一在出口记一条。
+        experience?.record(
+            actor = EventActor.SELF,
+            channel = EventChannel.CHAT,
+            action = EventAction.SEND_MESSAGE,
+            target = "user",
+            summary = message,
+            meta = buildMap {
+                put("source", source.name.lowercase())
+                putAll(experienceMeta)
+            },
+        )
     }
 
     /** 本地发送的表情：只进聊天列表，不触发模型回合。 */
@@ -556,6 +806,13 @@ class AgentSession(
      */
     fun runPhoneTask(goal: String, skill: String?, runId: String?): Boolean {
         val id = runId?.takeIf(RunIds::isValid) ?: runIds.generate()
+        // 先登记成手机任务：即使还没开始就被拦下，Failed 也不会被误记成聊天失败。
+        synchronized(openRuns) {
+            phoneTaskIds += id
+            taskGoals[id] = goal
+            taskSkills[id] = skill
+            taskFailures.remove(id)
+        }
         // Same hard refusal as the agent, so a debug/skill entry cannot bypass it even unconfigured.
         PaymentSafety.instruction(goal)?.let { hit ->
             safetyAudit.blocked(SafetyBlock("task", goal, hit.rule, hit.matched))
@@ -644,6 +901,7 @@ class AgentSession(
     /** 占住这一轮；返回 false 说明已有任务在跑。拿到之后必须紧接着 [startTurn]。 */
     private fun claim(): Boolean {
         if (!running.compareAndSet(false, true)) return false
+        turnFailureRecorded = false
         stopSignal.reset()
         _status.value = null
         _busy.value = true
@@ -681,6 +939,8 @@ class AgentSession(
                 withContext(NonCancellable) {
                     val open = synchronized(openRuns) { openRuns.toList().also { openRuns.clear() } }
                     open.forEach { fail(it, failure ?: texts.stopped) }
+                    // 事件流里已经写过就不再重复；没写过（例如直接抛出的网络/IO 异常）在这里兜底。
+                    if (failure != null && !turnFailureRecorded) recordChatFailure(failure)
                     if (failure != null && open.isEmpty()) {
                         // 用户主动停下不算发送失败；只有真正没送出去、角色也没回时才标失败。
                         val unanswered = userRowId != null && !spokeAfter(userRowId)

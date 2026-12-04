@@ -49,9 +49,9 @@ class RuntimeCapabilitiesTest {
         assertEquals(CapabilityTransport.DOUBAO_VOICE, ark.voice().transport)
         assertEquals(CapabilityTransport.DEEPSEEK_VOICE, deepSeek.voice().transport)
 
-        // 生图：DeepSeek 没有生图接口，默认仍指向火山 Seedream
+        // 生图：DeepSeek 没有生图接口；统一面板没选模型时不做默认兜底
         assertEquals(ModelVendor.ARK.baseUrl, deepSeek.image().baseUrl)
-        assertEquals(ImageSettings.DEFAULT_MODEL, deepSeek.image().model)
+        assertEquals("", deepSeek.image().model)
     }
 
     @Test
@@ -72,8 +72,68 @@ class RuntimeCapabilitiesTest {
     }
 
     @Test
+    fun `整包生图模型取统一面板里选的那个`() {
+        val runtime = RuntimeCapabilities(
+            AppSettings(
+                provisioning = ProvisioningMode.UNIFIED,
+                unified = UnifiedProvider(
+                    vendor = ModelVendor.ARK,
+                    apiKey = "ark-key",
+                    imageModel = "doubao-seedream-5-0-pro-260628",
+                ),
+            ),
+        )
+        val image = runtime.image()
+        assertEquals("doubao-seedream-5-0-pro-260628", image.model)
+        assertEquals("ark-key", image.apiKey)
+        assertTrue(image.available)
+    }
+
+    @Test
+    fun `整包生图模型不做任何自动替换`() {
+        // 用户选了什么就发什么；是不是这一家的、接口认不认，都留给请求结果说话。
+        for (model in listOf("deepseek-chat", "my-custom-image-model")) {
+            val runtime = RuntimeCapabilities(
+                AppSettings(
+                    provisioning = ProvisioningMode.UNIFIED,
+                    unified = UnifiedProvider(
+                        vendor = ModelVendor.ARK,
+                        apiKey = "ark-key",
+                        imageModel = model,
+                    ),
+                ),
+            )
+            assertEquals("imageModel=$model", model, runtime.image().model)
+        }
+    }
+
+    @Test
+    fun `整包没选生图模型时按未配置处理`() {
+        val runtime = RuntimeCapabilities(
+            AppSettings(
+                provisioning = ProvisioningMode.UNIFIED,
+                unified = UnifiedProvider(vendor = ModelVendor.ARK, apiKey = "ark-key"),
+            ),
+        )
+        val image = runtime.image()
+        // 不悄悄补成包里的默认模型，也不假装这项可用。
+        assertEquals("", image.model)
+        assertFalse(image.available)
+    }
+
+    @Test
     fun `整包生图用整包那一把密钥`() {
-        val image = unified(ModelVendor.ARK, "ark-key").image()
+        val runtime = RuntimeCapabilities(
+            AppSettings(
+                provisioning = ProvisioningMode.UNIFIED,
+                unified = UnifiedProvider(
+                    vendor = ModelVendor.ARK,
+                    apiKey = "ark-key",
+                    imageModel = ImageSettings.DEFAULT_MODEL,
+                ),
+            ),
+        )
+        val image = runtime.image()
         assertEquals(ModelVendor.ARK.baseUrl, image.baseUrl)
         assertEquals("ark-key", image.apiKey)
         assertTrue(image.available)
@@ -97,8 +157,8 @@ class RuntimeCapabilitiesTest {
         // 不能拿 DeepSeek 的 Key 去调 Seedream
         assertEquals("", image.apiKey)
         assertFalse(image.available)
-        // 地址与模型仍默认指向火山 Seedream，用户补一把 Key 就能用
+        // 地址仍指向火山 Seedream；没选模型就不补默认，补上 Key 与模型后才能用
         assertEquals(ModelVendor.ARK.baseUrl, image.baseUrl)
-        assertEquals(ImageSettings.DEFAULT_MODEL, image.model)
+        assertEquals("", image.model)
     }
 }

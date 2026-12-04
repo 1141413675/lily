@@ -544,12 +544,16 @@ internal fun UnifiedSection(
     if (provider.supportsImage) {
         UnifiedModelField(
             label = stringResource(R.string.models_ark_model_image),
-            value = form.imageModel.ifBlank { provider.effectiveImageModel },
+            // 这里就显示真正会发出去的模型；没选就留空，不能拿包里的默认伪装成已选。
+            value = form.imageModel,
             vendor = form.vendor,
             purpose = dev.lily.app.settings.ModelPurpose.IMAGE,
             hint = stringResource(R.string.models_purpose_image),
             onChange = { onChange(form.copy(imageModel = it)) },
         )
+        if (form.imageModel.isBlank()) {
+            SettingsNote("还没有选择生图模型；不选的话发图不可用，请先选一个。")
+        }
     } else {
         SettingsNote(stringResource(R.string.models_unified_no_image_hint))
     }
@@ -602,11 +606,17 @@ private fun VendorCapabilitySummary(
     }
     SettingsNote(stringResource(R.string.models_capability_hint))
     pack.capabilities.forEach { binding ->
+        // 生图真正发出去的是统一面板里选的那个模型；没选就留空，不显示包里的默认。
+        val model = if (binding.capability == dev.lily.app.settings.VendorCapability.IMAGE) {
+            form.imageModel.trim()
+        } else {
+            binding.model
+        }
         SettingsRow(
             title = binding.capability.displayName,
             description = listOfNotNull(
                 binding.provider.takeIf { it.isNotBlank() },
-                binding.model.takeIf { it.isNotBlank() },
+                model.takeIf { it.isNotBlank() },
                 binding.note.takeIf { it.isNotBlank() },
             ).joinToString(" · ").ifBlank { null },
             trailing = { SettingsValue(capabilityStatus(binding)) },

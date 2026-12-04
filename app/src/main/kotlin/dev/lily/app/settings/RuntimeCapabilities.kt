@@ -350,13 +350,17 @@ class RuntimeCapabilities(
             img.model != ImageSettings.DEFAULT_MODEL
         if (packed && !override) {
             val key = if (unified.vendor.supportsImage) unified.apiKey.trim() else ""
+            // 统一面板里选了哪个生图模型就发哪个，不做任何自动替换：
+            // 模型名不对、没有权限或调用失败，都由这次请求如实报出来。
+            // 留空表示用户还没选，按「未配置」处理，不能悄悄补成包里的默认。
+            val model = unified.imageModel.trim()
             return ResolvedCapability(
                 capability = VendorCapability.IMAGE,
                 transport = binding.transport,
                 baseUrl = binding.baseUrl,
-                model = binding.model.ifBlank { ImageSettings.DEFAULT_MODEL },
+                model = model,
                 apiKey = key,
-                available = binding.available && key.isNotBlank(),
+                available = binding.available && key.isNotBlank() && model.isNotBlank(),
             )
         }
         val key = imageKey()

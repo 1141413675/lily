@@ -8,6 +8,11 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import dev.lily.app.R
 import dev.lily.app.chat.Emoji
+import dev.lily.app.experience.EventAction
+import dev.lily.app.experience.EventActor
+import dev.lily.app.experience.EventChannel
+import dev.lily.app.experience.EventOutcome
+import dev.lily.app.experience.ExperienceLog
 import dev.lily.app.persona.PersonaPrompt
 import dev.lily.app.relationship.RelationshipStore
 import dev.lily.app.settings.RoleSettings
@@ -71,6 +76,8 @@ class CallController(
     private val echoCancellationAvailable: () -> Boolean = {
         android.media.audiofx.AcousticEchoCanceler.isAvailable()
     },
+    /** 角色经历事件流；null 表示不记录。 */
+    private val experience: ExperienceLog? = null,
 ) {
     private val recorder = AecRecorder(context)
     private val api = VoiceApi()
@@ -101,6 +108,9 @@ class CallController(
     private var callStartedAt = 0L
     private var connectedAt = 0L
     private var missStreak = 0
+    /** 本轮语音识别连续失败的次数：偶发一次不打扰，连续失败才把整通判为不可继续。 */
+    private var asrFailStreak = 0
+    private var lastAsrFailure: String? = null
     private var recorded = false
     private var pendingSpeech: String? = null
 
@@ -343,7 +353,6 @@ class CallController(
             fallbackName = context.getString(R.string.app_name),
             replyMode = current.replyMode,
             life = current.life,
-            imagesEnabled = current.image.enabled,
         )
     }
 
@@ -373,6 +382,8 @@ class CallController(
     private fun connect(mood: AgentMood) {
         connectedAt = clock()
         missStreak = 0
+        asrFailStreak = 0
+        lastAsrFailure = null
         // 接通就切到通信音频路径：播放走 VOICE_COMMUNICATION，系统回声消除才有参考信号。
         enterCallAudio()
         startCallService(connectedAt)
@@ -442,12 +453,65 @@ class CallController(
                 incoming = _state.value.incoming,
             ),
         )
+        recordCallEnd(outcome, reason, endedAt)
+    }
+
+    /** 一通电话的收尾：接通 / 未接 / 取消 / 失败分开记，原因照抄现有通话结果。 */
+    private fun recordCallEnd(outcome: CallOutcome, reason: String?, endedAt: Long) {
+        val log = experience ?: return
+        val eventOutcome = when (outcome) {
+            CallOutcome.CONNECTED -> EventOutcome.SUCCESS
+            CallOutcome.CANCELED -> EventOutcome.ABORTED
+            else -> EventOutcome.FAILED
+        }
+        val reasonText = when (outcome) {
+            CallOutcome.CONNECTED -> null
+            CallOutcome.CANCELED -> reason ?: "振铃中取消"
+            CallOutcome.MISSED -> reason ?: "未接听"
+            CallOutcome.FAILED -> reason ?: "通话失败"
+        }
+        val summary = when (outcome) {
+            CallOutcome.CONNECTED -> "通话结束"
+            CallOutcome.CANCELED -> "通话取消"
+            CallOutcome.MISSED -> "通话未接听"
+            CallOutcome.FAILED -> "通话失败"
+        }
+        log.record(
+            actor = EventActor.SELF,
+            channel = EventChannel.CALL,
+            action = EventAction.CALL,
+            target = "user",
+            summary = summary,
+            outcome = eventOutcome,
+            reason = reasonText,
+            artifacts = listOf("call:$callStartedAt"),
+            meta = buildMap {
+                put("result", outcome.name.lowercase())
+                put("mode", mode.name.lowercase())
+                put("turns", turns.size.toString())
+                put("incoming", _state.value.incoming.toString())
+                if (connectedAt > 0) put("durationMs", (endedAt - connectedAt).coerceAtLeast(0).toString())
+            },
+        )
     }
 
     private fun noteTurn(fromMe: Boolean, text: String, audio: String? = null) {
         val line = text.trim()
         if (line.isEmpty()) return
         turns += CallTurn(clock(), fromMe, line, audio)
+        // 逐轮记录：免提与实时两条通道都经过这里。
+        experience?.record(
+            actor = if (fromMe) EventActor.USER else EventActor.SELF,
+            channel = EventChannel.CALL,
+            action = EventAction.CALL,
+            target = "user",
+            summary = line,
+            artifacts = listOfNotNull(audio),
+            meta = buildMap {
+                put("mode", mode.name.lowercase())
+                put("from", if (fromMe) "user" else "self")
+            },
+        )
     }
 
     private fun stopAll() {
@@ -648,7 +712,19 @@ class CallController(
             val userAudio = withContext(Dispatchers.IO) {
                 logs.saveAudio(callStartedAt, turnSerial++, recording)
             }
-            val text = transcribe(utterance) ?: continue
+            val text = transcribe(utterance)
+            if (text == null) {
+                // 逐轮识别失败不把技术细节甩到用户脸上；连续失败才明确说整通进行不下去。
+                asrFailStreak++
+                if (asrFailStreak >= 2) {
+                    failCall("语音识别连续失败，通话无法继续：${lastAsrFailure ?: "识别不可用"}")
+                    break
+                }
+                _state.value = _state.value.copy(phase = CallState.Phase.LISTENING)
+                continue
+            }
+            asrFailStreak = 0
+            lastAsrFailure = null
             if (spoken.isEcho(text)) {
                 // 外放残响被识别成用户的话：整轮丢弃，不上屏、不进对话。
                 userAudio?.let { runCatching { File(it).delete() } }
@@ -893,7 +969,8 @@ class CallController(
                 }
             }
             if (fallbacks.isEmpty()) {
-                say(failure?.let { "$it 兜底也没有配置，去设置里补上语音识别。" } ?: "还没有配置语音识别。")
+                lastAsrFailure = failure?.let { "$it 兜底也没有配置，去设置里补上语音识别。" }
+                    ?: "还没有配置语音识别。"
                 return null
             }
             var last = failure
@@ -914,7 +991,7 @@ class CallController(
                 if (text.isNotBlank()) return text
                 last = (last ?: "识别失败") + " 兜底 ${config.vendor.displayName} 也没有识别出内容。"
             }
-            say(last ?: "没有识别出内容。")
+            lastAsrFailure = last ?: "没有识别出内容。"
             return null
         } finally {
             recording.delete()
@@ -980,7 +1057,8 @@ class CallController(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            say(e.message ?: "朗读失败")
+            // 主用与兜底朗读都失败：整通已经无法继续，明确结束并说明原因，不再逐轮刷提示。
+            failCall("语音朗读不可用，通话无法继续：${e.message ?: "朗读失败"}")
         }
     }
 
@@ -1014,11 +1092,11 @@ class CallController(
                 } catch (e2: CancellationException) {
                     throw e2
                 } catch (e2: Exception) {
-                    say(e2.message ?: "朗读失败")
+                    failCall("语音朗读不可用，通话无法继续：${e2.message ?: "朗读失败"}")
                     return
                 }
             }
-            say(e.message ?: "朗读失败")
+            failCall("语音朗读不可用，通话无法继续：${e.message ?: "朗读失败"}")
         } finally {
             speaker.stopPcm()
         }
@@ -1056,17 +1134,16 @@ class CallController(
     }
 
     private fun abort(message: String) {
-        val wasConnected = connectedAt > 0
         stopAll()
         _state.value = CallLifecycle.failed(_state.value, message)
-        record(if (wasConnected) CallOutcome.CONNECTED else CallOutcome.FAILED, message)
+        // 接通后发生麦克风中断也是通话级失败，结果记 FAILED 并带上原因，不记成正常结束。
+        record(CallOutcome.FAILED, message)
     }
 
     private fun failCall(message: String) {
-        val wasConnected = connectedAt > 0
         stopAll()
         _state.value = CallLifecycle.failed(_state.value, message)
-        record(if (wasConnected) CallOutcome.CONNECTED else CallOutcome.FAILED, message)
+        record(CallOutcome.FAILED, message)
     }
 
     private companion object {

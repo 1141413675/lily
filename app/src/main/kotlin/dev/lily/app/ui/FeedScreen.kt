@@ -143,17 +143,12 @@ import java.time.format.DateTimeFormatter
 
 /**
  * 动态页：两个人各自发，按时间倒序。
- * 用户动态发布后自动抽记忆、角色自动点赞评论；卡片上显示「已记入记忆 · N 条」，可跳去记忆。
+ * 用户动态发布后自动抽记忆；看不看、赞不赞、评不评，由角色在对话里自己决定。
+ * 卡片上显示「已记入记忆 · N 条」，可跳去记忆。
  */
 class FeedViewModel(private val graph: AppGraph, private val context: Context) : ViewModel() {
 
     enum class PublishResult { SAVED, ATTACHMENT_FAILED, STORE_FAILED, EMPTY }
-
-    fun ensureHerPost() {
-        graph.feed.refresh()
-        // 上次没来得及回应的用户动态，打开动态页时补上。
-        graph.feedReactions.processDue()
-    }
 
     fun extractPending() = graph.feedMemory.extractPending()
 
@@ -193,20 +188,13 @@ class FeedViewModel(private val graph: AppGraph, private val context: Context) :
         }
     }
 
-    /** 评论落库；[parentId] 是回复的父评论，评论角色的动态时由角色决定回评论还是私聊。 */
+    /** 评论落库；角色看不看、回不回，由她在对话里自己决定，系统只把这条动态告诉她。 */
     fun comment(post: FeedStore.Post, text: String, parentId: String?, onComplete: (Boolean) -> Unit) {
         viewModelScope.launch {
             val updated = withContext(Dispatchers.IO) {
-                graph.feedStore.addComment(post.id, "你", text, System.currentTimeMillis(), parentId)
+                graph.commentOnFeed(post.id, text, parentId)
             }
             onComplete(updated != null)
-            if (updated != null && post.author == FeedStore.AUTHOR_HER) {
-                // 怎么接由角色自己选（评论区回复 / 私聊 / 不回），这里只把话头递过去。
-                val saved = updated.comments.lastOrNull {
-                    it.who == "你" && it.text == text.trim().take(120)
-                }
-                graph.feedReactions.respondToComment(post.id, saved?.id, text)
-            }
         }
     }
 
@@ -255,7 +243,6 @@ fun FeedScreen(
     val loadFailed by graph.feedStore.loadFailed.collectAsStateWithLifecycle()
     val herProfile by graph.agentDirectory.primary.collectAsStateWithLifecycle()
     val profile by graph.myProfile.state.collectAsStateWithLifecycle()
-    val writing by graph.feed.writing.collectAsStateWithLifecycle()
     val saved by graph.savedPosts.items.collectAsStateWithLifecycle()
     val palette = LocalLilyPalette.current
     val herName = herProfile.persona.nameOr(stringResource(R.string.app_name))
@@ -278,13 +265,13 @@ fun FeedScreen(
     val refreshState = rememberPullToRefreshState()
     val refreshScope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
-    // 动态都是本机的，没有远端可拉。下拉做的是真实的事：重新检查角色今天要不要发、
-    // 补做还没跑完的回应；320ms 只是让手势有落点，避免指示器一闪而过。
+    // 动态都是本机的，没有远端可拉。下拉做的是真实的事：补做还没跑完的记忆抽取；
+    // 320ms 只是让手势有落点，避免指示器一闪而过。
     val refresh: () -> Unit = {
         if (!refreshing) {
             refreshing = true
             refreshScope.launch {
-                vm.ensureHerPost()
+                vm.extractPending()
                 delay(320)
                 refreshing = false
             }
@@ -293,7 +280,6 @@ fun FeedScreen(
 
     LaunchedEffect(loadFailed) {
         if (!loadFailed) {
-            vm.ensureHerPost()
             vm.extractPending()
         }
     }
@@ -382,29 +368,15 @@ fun FeedScreen(
                     },
                 )
             } else if (posts.isEmpty()) {
-                if (writing) {
-                    // 角色正在写：三个点就够了，不必写成一句话。
-                    Column(
-                        Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = Space.block),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        PulsingDots(
-                            color = palette.ink2,
-                            dotSize = 7.dp,
-                            description = "${herName}正在写今天的事",
-                        )
-                    }
-                } else {
-                    LilyEmptyState(
-                        text = "${herName}还没发过。",
-                        detail = "发第一条，或者等${herName}先开口。",
-                        modifier = Modifier.fillMaxWidth()
-                            .padding(horizontal = Space.page, vertical = Space.block),
-                        icon = Icons.Outlined.AutoStories,
-                        actionLabel = "发第一条",
-                        onAction = { composing = true },
-                    )
-                }
+                LilyEmptyState(
+                    text = "${herName}还没发过。",
+                    detail = "发第一条，或者等${herName}先开口。",
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(horizontal = Space.page, vertical = Space.block),
+                    icon = Icons.Outlined.AutoStories,
+                    actionLabel = "发第一条",
+                    onAction = { composing = true },
+                )
             } else {
                 PullToRefreshBox(
                     isRefreshing = refreshing,

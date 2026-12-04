@@ -49,6 +49,14 @@ class RoleSettings(
     /** 发图：整包/Key 是全局的，开关是这个角色的（没单独定过就跟全局默认）。 */
     val image: ImageSettings get() = base.image.copy(enabled = imagesEnabled ?: base.image.enabled)
 
+    /**
+     * `send_image` 会不会真的挂上。
+     *
+     * 工具注入、提示词里的能力说明和主动开口的「顺手发一张图」都只认这一个判据：
+     * 开关开着，且运行时确实有生图模型和密钥；缺一项就当这个能力不存在。
+     */
+    val canSendImage: Boolean get() = image.enabled && runtime.of(VendorCapability.IMAGE).available
+
     /** 明暗主题是全局的，聊天背景可以按角色各自一份。 */
     val appearance: dev.lily.app.appearance.AppearanceSettings
         get() = profile.chatBackground?.let { local ->

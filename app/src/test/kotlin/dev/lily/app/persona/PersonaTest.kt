@@ -165,13 +165,19 @@ class PersonaTest {
     }
 
     @Test
-    fun imageAbilityIsDeclaredOnlyWhenImageSendingIsOn() {
-        val on = PersonaPrompt.rewrite(Prompts.DEFAULT_PERSONA, PersonaSettings(), imagesEnabled = true)
+    fun imageAbilityIsDeclaredOnlyWhenTheToolIsActuallyAvailable() {
+        val on = PersonaPrompt.rewrite(Prompts.DEFAULT_PERSONA, PersonaSettings(), canSendImage = true)
         assertTrue(on.contains("### 发图"))
         assertTrue(on.contains("你有发图能力"))
-        assertTrue(on.contains("不要说自己不能发图"))
 
-        // 关闭发图时不能让她答应一个不会发生的动作。
-        assertFalse(PersonaPrompt.section(PersonaSettings()).contains("### 发图"))
+        // 工具不在时：能力段整段不出现，也不能反过来写「你不能发图」。
+        val off = PersonaPrompt.rewrite(Prompts.DEFAULT_PERSONA, PersonaSettings(), canSendImage = false)
+        assertFalse(off.contains("### 发图"))
+        assertFalse(off.contains("你有发图能力"))
+        assertFalse(off.contains("不要说自己不能发图"))
+        assertFalse(off.contains("不能生成图片"))
+        assertFalse(off.contains("你没有发图能力"))
+        // 被直接问到时仍要有一句可核对的事实，避免她编造或回避。
+        assertTrue(off.contains("没配置生图模型"))
     }
 }

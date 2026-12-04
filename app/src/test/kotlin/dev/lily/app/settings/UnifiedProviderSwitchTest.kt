@@ -37,6 +37,48 @@ class UnifiedProviderSwitchTest {
     )
 
     @Test
+    fun `打开统一面板不会自动补生图模型`() {
+        // 新装设置里没有任何生图模型；打开面板也不能悄悄填上厂商默认。
+        val opened = SettingsForm.of(AppSettings())
+        assertEquals("", opened.unified.imageModel)
+    }
+
+    @Test
+    fun `切换厂商后未选择的生图模型仍为空`() {
+        // 用户从未选过生图模型：打开面板、再切到能生图的 OpenAI，仍应是「未选择」。
+        val opened = SettingsForm.of(AppSettings())
+        val switched = opened.unified.switchVendor(ModelVendor.OPENAI)
+        assertEquals(ModelVendor.OPENAI, switched.vendor)
+        assertEquals("", switched.imageModel)
+    }
+
+    @Test
+    fun `切换厂商时别家的生图模型被清空而不是换成新家默认`() {
+        val ark = SettingsForm.UnifiedForm(
+            vendor = ModelVendor.ARK,
+            imageModel = ImageSettings.DEFAULT_MODEL,
+        )
+        assertEquals("", ark.switchVendor(ModelVendor.OPENAI).imageModel)
+        assertEquals("", ark.switchVendor(ModelVendor.DEEPSEEK).imageModel)
+    }
+
+    @Test
+    fun `打开面板时别家遗留的生图模型不会被当成已选`() {
+        val form = SettingsForm.UnifiedForm.of(
+            UnifiedProvider(vendor = ModelVendor.OPENAI, imageModel = ImageSettings.DEFAULT_MODEL),
+        )
+        assertEquals("", form.imageModel)
+    }
+
+    @Test
+    fun `用户自己选过的生图模型打开面板后仍在`() {
+        val form = SettingsForm.UnifiedForm.of(
+            UnifiedProvider(vendor = ModelVendor.ARK, imageModel = ImageSettings.DEFAULT_MODEL),
+        )
+        assertEquals(ImageSettings.DEFAULT_MODEL, form.imageModel)
+    }
+
+    @Test
     fun `换到没有生图接口的厂商时发图保持原样`() {
         val settings = baseForm(ModelVendor.DEEPSEEK).toSettings()!!
         val image = RuntimeCapabilities(settings).image()
@@ -46,10 +88,14 @@ class UnifiedProviderSwitchTest {
     }
 
     @Test
-    fun `换到能生图的厂商时，没单独指定才用整包`() {
+    fun `换到能生图的厂商时，统一面板选的模型才生效`() {
         val settings = SettingsForm(
             provisioning = ProvisioningMode.UNIFIED,
-            unified = SettingsForm.UnifiedForm(vendor = ModelVendor.OPENAI, apiKey = "sk-openai"),
+            unified = SettingsForm.UnifiedForm(
+                vendor = ModelVendor.OPENAI,
+                apiKey = "sk-openai",
+                imageModel = "gpt-image-1",
+            ),
         ).toSettings()!!
         val image = RuntimeCapabilities(settings).image()
         assertEquals(ModelVendor.OPENAI.baseUrl, image.baseUrl)

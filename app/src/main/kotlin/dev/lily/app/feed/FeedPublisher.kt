@@ -4,7 +4,7 @@ import dev.lily.app.media.PhotoStore
 import java.io.File
 
 /**
- * 「发一条动态」是一个事务：附件先复制进图片目录，再落文字，成功后通知回应与记忆。
+ * 「发一条动态」是一个事务：附件先复制进图片目录，再落文字，成功后通知记忆。
  *
  * 以前这套顺序和失败清理写在界面里（先落文字、再补图、失败再删孤儿图），
  * 换个入口（工具、自动发帖）就得再写一遍，漏一步就会留下没人引用的图片，
@@ -13,7 +13,7 @@ import java.io.File
 class FeedPublisher(
     private val store: FeedStore,
     private val photos: PhotoStore,
-    /** 动态真正落库之后才回调：让角色过一会儿来点赞、抽取记忆。 */
+    /** 动态真正落库之后才回调：抽取记忆；互动由角色自己在对话里决定。 */
     private val onPublished: (FeedStore.Post) -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
 ) {

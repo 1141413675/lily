@@ -19,7 +19,7 @@ class CompanionAbilityTest {
 
     private fun harness(
         sendImage: (suspend (String, Boolean?) -> String)? = { _, _ -> "已经发出去了。" },
-        postDynamic: (suspend (String) -> String)? = { "动态已经发出去了。" },
+        postDynamic: (suspend (String, DynamicPhoto?) -> String)? = { _, _ -> "动态已经发出去了。" },
     ) = Harness(sendImage = sendImage, postDynamic = postDynamic)
 
     @Test
@@ -68,7 +68,7 @@ class CompanionAbilityTest {
     @Test
     fun postDynamicResultGoesBackToTheModel() = runTest {
         val posted = mutableListOf<String>()
-        val h = harness(postDynamic = { text ->
+        val h = harness(postDynamic = { text, _ ->
             posted += text
             "动态已经发出去了。"
         })
@@ -84,7 +84,7 @@ class CompanionAbilityTest {
     @Test
     fun theSameAbilityRunsOnlyOncePerTurn() = runTest {
         var dynamicCalls = 0
-        val h = harness(postDynamic = { _ ->
+        val h = harness(postDynamic = { _, _ ->
             dynamicCalls++
             "动态已经发出去了。"
         })
@@ -108,7 +108,7 @@ class CompanionAbilityTest {
         var dynamics = 0
         val h = harness(
             sendImage = { _, _ -> images++; "已经发出去了。" },
-            postDynamic = { dynamics++; "动态已经发出去了。" },
+            postDynamic = { _, _ -> dynamics++; "动态已经发出去了。" },
         )
         h.chat.tools(
             ToolCall("c1", AgentTools.SEND_IMAGE, """{"description":"雨"}"""),
@@ -123,8 +123,70 @@ class CompanionAbilityTest {
     }
 
     @Test
+    fun postDynamicCarriesOptionalPhotoInTheSameCall() = runTest {
+        val photos = mutableListOf<DynamicPhoto?>()
+        val h = harness(postDynamic = { _, photo ->
+            photos += photo
+            "动态已经发出去了。"
+        })
+        h.chat.tools(
+            ToolCall(
+                "c1",
+                AgentTools.POST_DYNAMIC,
+                """{"text":"今天去了书店","photo_kind":"scene","photo_description":"书架和一杯茶"}""",
+            ),
+        )
+        h.chat.reply("发好了")
+
+        h.agent.handle("发条动态", h.events, h.stop)
+
+        assertEquals("scene", photos.single()?.kind)
+        assertEquals("书架和一杯茶", photos.single()?.description)
+    }
+
+    @Test
+    fun postDynamicWithoutPhotoPassesNullAndDoesNotInventOne() = runTest {
+        val photos = mutableListOf<DynamicPhoto?>()
+        val h = harness(postDynamic = { _, photo ->
+            photos += photo
+            "动态已经发出去了。"
+        })
+        h.chat.tools(ToolCall("c1", AgentTools.POST_DYNAMIC, """{"text":"今天去了书店"}"""))
+        h.chat.reply("发好了")
+
+        h.agent.handle("发条动态", h.events, h.stop)
+
+        assertEquals(null, photos.single())
+    }
+
+    @Test
+    fun feedToolsAreOfferedOnlyWhenTheDeviceHasFeed() = runTest {
+        val off = Harness(postDynamic = { _, _ -> "ok" })
+        off.chat.reply("好")
+        off.agent.handle("在吗", off.events, off.stop)
+        val offNames = off.chat.requests[0].tools.map { it.name }
+        assertFalse(AgentTools.FEED_READ in offNames)
+        assertFalse(AgentTools.FEED_LIKE in offNames)
+
+        val on = Harness(
+            postDynamic = { _, _ -> "ok" },
+            feedRead = { "动态页还没有动态。" },
+            feedLike = { "已经赞了。" },
+            feedComment = { _, _ -> "评论已经发出去了。" },
+            feedReply = { _, _, _ -> "回复已经发出去了。" },
+        )
+        on.chat.reply("好")
+        on.agent.handle("在吗", on.events, on.stop)
+        val onNames = on.chat.requests[0].tools.map { it.name }
+        assertTrue(AgentTools.FEED_READ in onNames)
+        assertTrue(AgentTools.FEED_LIKE in onNames)
+        assertTrue(AgentTools.FEED_COMMENT in onNames)
+        assertTrue(AgentTools.FEED_REPLY in onNames)
+    }
+
+    @Test
     fun aFailedToolCallBecomesAnErrorResultTheModelSees() = runTest {
-        val h = harness(postDynamic = { error("发不出去") })
+        val h = harness(postDynamic = { _, _ -> error("发不出去") })
         h.chat.tools(ToolCall("c1", AgentTools.POST_DYNAMIC, """{"text":"今天"}"""))
         h.chat.reply("没发出去")
 

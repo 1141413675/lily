@@ -79,9 +79,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -95,7 +92,7 @@ import dev.lily.app.MessageSource
 import dev.lily.app.R
 import dev.lily.app.appearance.AppearanceSettings
 import dev.lily.app.appearance.ChatBackdrop
-import dev.lily.app.image.ImageRequestFeedback
+import dev.lily.app.image.ChatImageStore
 import dev.lily.app.media.StickerStore
 import dev.lily.app.persona.AgentDirectory
 import dev.lily.app.persona.PersonaPrompt
@@ -135,7 +132,8 @@ internal fun ChatScreen(
     val question by session.question.collectAsStateWithLifecycle()
     val approval by session.approval.collectAsStateWithLifecycle()
     val settings by conversation.effectiveSettings.collectAsStateWithLifecycle()
-    val imageFeedback by conversation.chatImages.feedback.collectAsStateWithLifecycle()
+    // 发图失败只在这一轮确实尝试过之后才出现；她决定不发、或根本没调工具时这里是空的。
+    val imageNotice by conversation.chatImages.notice.collectAsStateWithLifecycle()
     val voice = conversation.voice
     val voiceSend by voice.send.collectAsStateWithLifecycle()
     val stickers by graph.stickers.stickers.collectAsStateWithLifecycle()
@@ -325,7 +323,6 @@ internal fun ChatScreen(
                     fallbackName = context.getString(R.string.app_name),
                     replyMode = s.replyMode,
                     life = s.life,
-                    imagesEnabled = s.image.enabled,
                 )
             },
         )
@@ -639,6 +636,33 @@ internal fun ChatScreen(
             if (approval != null) {
                 ApprovalCard(approval!!, session)
             } else {
+                // 发图失败：一行朴素提示贴在输入框上方，不用浮层，也不放回旧的提示条。
+                imageNotice?.let { notice ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = Space.page, end = Space.sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            notice.text,
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (notice.openSettings) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                        if (notice.openSettings) {
+                            TextButton(onClick = onOpenSettings, modifier = Modifier.tapTarget()) {
+                                Text("去设置")
+                            }
+                        }
+                        TextButton(
+                            onClick = { conversation.chatImages.dismissNotice() },
+                            modifier = Modifier.tapTarget(),
+                        ) { Text("知道了") }
+                    }
+                }
                 if (notConnected) {
                     // 只有真正要发却发不出去时才说；不在聊天里常驻一条配置横幅。
                     Row(
@@ -653,9 +677,6 @@ internal fun ChatScreen(
                         )
                         TextButton(onClick = onOpenSettings, modifier = Modifier.tapTarget()) { Text("去设置") }
                     }
-                }
-                imageFeedback?.let { feedback ->
-                    ChatImageFeedbackRow(feedback, conversation.chatImages::retry, conversation.chatImages::dismissFeedback)
                 }
                 if (looking) {
                     Text(
@@ -767,56 +788,6 @@ internal fun ChatScreen(
                 onDismiss = { showVisionIntro = false },
                 body = VisionPrivacy.CHAT_DISCLOSURE,
             )
-        }
-    }
-}
-
-@Composable
-private fun ChatImageFeedbackRow(
-    feedback: ImageRequestFeedback,
-    onRetry: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val palette = LocalLilyPalette.current
-    Row(
-        Modifier.fillMaxWidth().padding(start = Space.page, end = Space.sm),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // 还在生成是过程，用转圈说；文字只留「在弄什么」这个主语。
-        if (feedback is ImageRequestFeedback.Generating) {
-            SpinningArc(
-                color = palette.ink2,
-                size = 14.dp,
-                strokeWidth = 2.dp,
-                description = "正在生成图片",
-            )
-            Spacer(Modifier.size(Space.md))
-            Text(
-                "图片",
-                style = MaterialTheme.typography.labelMedium,
-                color = palette.ink2,
-            )
-            Spacer(Modifier.weight(1f))
-        } else {
-            val message = when (feedback) {
-                ImageRequestFeedback.Generating -> ""
-                ImageRequestFeedback.Disabled -> "角色发图已关闭，可在「我的」中开启"
-                is ImageRequestFeedback.Failed -> "图片没能生成，请重试"
-            }
-            Text(
-                message,
-                Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
-                style = MaterialTheme.typography.labelMedium,
-                color = palette.ink2,
-            )
-        }
-        if (feedback is ImageRequestFeedback.Failed) {
-            TextButton(onClick = onRetry) { Text("重试") }
-        }
-        if (feedback != ImageRequestFeedback.Generating) {
-            IconButton(onClick = onDismiss) {
-                Icon(Icons.Outlined.Close, contentDescription = "关闭图片提示")
-            }
         }
     }
 }

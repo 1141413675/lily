@@ -1,19 +1,10 @@
 package dev.lily.app.feed
 
 import dev.lily.agent.DayPart
-import dev.lily.api.ChatRequest
-import dev.lily.api.ChatResponse
-import dev.lily.api.LlmClient
-import dev.lily.api.LlmException
-import dev.lily.api.ModelConfig
 import dev.lily.app.life.FeedTexts
 import dev.lily.app.life.LifeSettings
 import dev.lily.app.settings.AppSettings
 import dev.lily.app.settings.SettingsForm
-import dev.lily.llm.LlmClientFactory
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -24,7 +15,7 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import kotlin.io.path.createTempDirectory
 
-/** 动态流：频率约束、无 Key 兜底、间隔去重、点赞评论落盘。 */
+/** 动态流：点赞评论落盘、模板不越时段、收藏与关系状态。 */
 class FeedTest {
 
     private val zone = ZoneId.of("Asia/Shanghai")
@@ -39,30 +30,6 @@ class FeedTest {
 
     private fun at(hour: Int, minute: Int = 0): Long =
         ZonedDateTime.of(2026, 11, 22, hour, minute, 0, 0, zone).toInstant().toEpochMilli()
-
-    private fun engine(
-        dir: java.io.File = createTempDirectory("feed").toFile(),
-        settings: () -> dev.lily.app.settings.RoleSettings = { dev.lily.app.settings.roleSettings(life = life) },
-        now: Long = at(10),
-        llm: LlmClientFactory = LlmClientFactory { cfg -> client(cfg) { throw LlmException("not used") } },
-    ): Pair<FeedEngine, FeedStore> {
-        val store = FeedStore(dir)
-        val engine = FeedEngine(
-            store = store,
-            settings = settings,
-            llm = llm,
-            scope = CoroutineScope(Dispatchers.Unconfined),
-            clock = { now },
-            zone = zone,
-        )
-        return engine to store
-    }
-
-    private fun client(cfg: ModelConfig, block: suspend (ChatRequest) -> ChatResponse): LlmClient =
-        object : LlmClient {
-            override val config: ModelConfig = cfg
-            override suspend fun complete(request: ChatRequest): ChatResponse = block(request)
-        }
 
     @Test
     fun templateNeverUsesWrongGreeting() {
@@ -80,56 +47,6 @@ class FeedTest {
         val text = FeedTexts.template(life, DayPart.LATE_NIGHT, at(23, 30))
         assertTrue(text.contains("夜深") || text.contains("醒着") || text.contains("灯"))
         assertFalse(text.contains("早"))
-    }
-
-    @Test
-    fun engineWritesTemplateWithoutKey() = runBlocking {
-        val (engine, store) = engine()
-        val post = engine.refreshNow()
-        assertNotNull(post)
-        assertEquals(FeedStore.SOURCE_TEMPLATE, post!!.source)
-        assertTrue(post.text.isNotBlank())
-        assertEquals(1, store.posts.value.size)
-    }
-
-    @Test
-    fun enginePostsAtNightToo() = runBlocking {
-        // 发帖不看钟点：凌晨两点照样能写一条，只是模板按深夜选词。
-        val (engine, store) = engine(now = at(2, 30))
-        val post = engine.refreshNow()
-        assertNotNull(post)
-        assertTrue(post!!.text.isNotBlank())
-        assertEquals(1, store.posts.value.size)
-    }
-
-    @Test
-    fun engineDoesNotRepeatWithinFourHours() = runBlocking {
-        val (engine, store) = engine()
-        assertNotNull(engine.refreshNow())
-        assertNull(engine.refreshNow())
-        assertEquals(1, store.posts.value.size)
-    }
-
-    @Test
-    fun modelFailureFallsBackToTemplate() = runBlocking {
-        val configured = dev.lily.app.settings.roleSettings(
-            life = life,
-            base = AppSettings(
-                chat = dev.lily.app.settings.ModelSettings(model = "m", apiKey = "k"),
-            ),
-        )
-        val (engine, _) = engine(settings = { configured })
-        val post = engine.refreshNow()
-        assertNotNull(post)
-        assertEquals(FeedStore.SOURCE_TEMPLATE, post!!.source)
-    }
-
-    @Test
-    fun sanitizeDropsGreetingsAndKeepsBody() {
-        val (engine, _) = engine()
-        assertNull(engine.sanitize("晚安，早点睡"))
-        assertNull(engine.sanitize("   "))
-        assertEquals("今天在书店待了一下午。", engine.sanitize("「今天在书店待了一下午。」"))
     }
 
     @Test
@@ -267,47 +184,122 @@ class FeedTest {
     }
 
     @Test
-    fun draftParsesPhotoSpecAndRejectsBrokenJson() {
-        val (engine, _) = engine()
-        val draft = engine.parseDraft(
-            """{"text":"下午在窗边看书。","photo":{"kind":"selfie","description":"窗边的自拍，手里拿着书"}}""",
-        )
-        assertEquals("下午在窗边看书。", draft?.text)
-        assertEquals("窗边的自拍，手里拿着书", draft?.photo?.description)
-        assertEquals(dev.lily.app.image.FeedPhotoKind.SELFIE, draft?.photo?.kind)
-
-        // 没有 JSON 时按纯文字处理，老模型也能用。
-        assertEquals("今天在书店待了一下午。", engine.parseDraft("今天在书店待了一下午。")?.text)
-        // 有 JSON 外壳但正文坏了：交给模板，别把花括号发出去。
-        assertNull(engine.parseDraft("""{"photo":{"kind":"scene"}}"""))
-    }
-
-    @Test
-    fun candidNeedsACompanionInTheScene() {
-        val (engine, _) = engine()
-        // 一个人吃饭不该冒出「他拍」。
-        assertFalse(engine.hasCompanion(LifeSettings(doing = "在小书店选书"), "一个人在餐厅吃汉堡"))
-        assertTrue(engine.hasCompanion(LifeSettings(doing = "和朋友吃饭"), "餐厅的桌上"))
-        assertTrue(engine.hasCompanion(LifeSettings(), "她让我帮她拍一张"))
-    }
-
-    @Test
-    fun reactionDueSurvivesReloadAndClears() {
-        val dir = createTempDirectory("feed").toFile()
-        val store = FeedStore(dir)
-        val post = store.addMine("刚发的动态", emptyList(), at(14))!!
-        assertTrue(store.setReactionDue(post.id, at(15)))
-
-        val reloaded = FeedStore(dir).posts.value.single()
-        assertEquals(at(15), reloaded.reactionDueAt)
-
-        assertTrue(reloaded.let { store.setReactionDue(it.id, 0L) })
-        assertEquals(0L, FeedStore(dir).posts.value.single().reactionDueAt)
-    }
-
-    @Test
     fun petNameExtractsName() {
         assertEquals("年糕", FeedTexts.petName("一只叫年糕的橘猫"))
         assertEquals("年糕", FeedTexts.petName("年糕"))
+    }
+
+    @Test
+    fun likeAndCommentAreIndependentChoices() {
+        val store = FeedStore(createTempDirectory("feed").toFile())
+        val post = store.addMine("刚发的动态", emptyList(), at(14))!!
+        val reactions = FeedReactions(store, clock = { at(15) }, zone = zone)
+
+        assertTrue(reactions.like(post.id, experience = null).ok)
+        val likedOnly = store.posts.value.single()
+        assertTrue(likedOnly.likedByHer)
+        assertTrue("只点赞不该自动评论", likedOnly.comments.isEmpty())
+
+        val second = store.addMine("又一条", emptyList(), at(16))!!
+        assertTrue(reactions.comment(second.id, "看到了", "她", experience = null).ok)
+        val commentedOnly = store.posts.value.first { it.id == second.id }
+        assertEquals(1, commentedOnly.comments.size)
+        assertFalse("只评论不该自动点赞", commentedOnly.likedByHer)
+    }
+
+    @Test
+    fun sheCanKeepReplyingAsDeepAsSheChooses() {
+        val store = FeedStore(createTempDirectory("feed").toFile())
+        val post = store.addMine("今天走了很远。", emptyList(), at(14))!!
+        val root = store.addComment(post.id, "你", "去了哪？", at(15), null)!!.comments.single()
+        val reactions = FeedReactions(store, clock = { at(16) }, zone = zone)
+
+        assertTrue(reactions.reply(post.id, root.id, "城西的河边", "她", experience = null).ok)
+        val herReply = store.posts.value.single().comments.last()
+        // 用户接着回，她还能再跟——跟不跟、跟几层由她决定，没有强制层数。
+        store.addComment(post.id, "你", "那边好看吗", at(17), herReply.id)
+        val userReply = store.posts.value.single().comments.last()
+        assertTrue(reactions.reply(post.id, userReply.id, "傍晚很好看", "她", experience = null).ok)
+        assertEquals(4, store.posts.value.single().comments.size)
+    }
+
+    @Test
+    fun feedReadShowsUserPostAndCommentsForHer() {
+        val store = FeedStore(createTempDirectory("feed").toFile())
+        val post = store.addMine("今天加班到现在。", emptyList(), at(21))!!
+        store.addComment(post.id, "你", "辛苦了", at(22), null)
+        val reactions = FeedReactions(store, clock = { at(22) }, zone = zone)
+
+        val text = reactions.read()
+
+        assertTrue(post.id in text)
+        assertTrue("用户" in text)
+        assertTrue("今天加班到现在" in text)
+        assertTrue("辛苦了" in text)
+    }
+
+    @Test
+    fun noLikeOrCommentHappensWithoutTheTool() {
+        val store = FeedStore(createTempDirectory("feed").toFile())
+        val post = store.addMine("刚发的动态", emptyList(), at(14))!!
+        val reactions = FeedReactions(store, clock = { at(15) }, zone = zone)
+
+        // 只看一眼不会自动互动。
+        reactions.read()
+        val untouched = store.posts.value.single()
+        assertFalse(untouched.likedByHer)
+        assertTrue(untouched.comments.isEmpty())
+
+        // 她真的调了工具才生效。
+        assertTrue(reactions.like(post.id, experience = null).ok)
+        assertTrue(reactions.comment(post.id, "拍得真好", "她", experience = null).ok)
+        val acted = store.posts.value.single()
+        assertTrue(acted.likedByHer)
+        assertEquals(listOf("拍得真好"), acted.comments.map { it.text })
+    }
+
+    @Test
+    fun replyTargetsTheCommentAndUnknownIdsFailLoudly() {
+        val store = FeedStore(createTempDirectory("feed").toFile())
+        val post = store.addMine("今天走了很远。", emptyList(), at(14))!!
+        val root = store.addComment(post.id, "你", "去了哪？", at(15), null)!!.comments.single()
+        val reactions = FeedReactions(store, clock = { at(16) }, zone = zone)
+
+        assertTrue(reactions.reply(post.id, root.id, "城西的河边", "她", experience = null).ok)
+        val reply = store.posts.value.single().comments.last()
+        assertEquals(root.id, reply.parentId)
+        assertEquals("城西的河边", reply.text)
+
+        val missing = reactions.reply(post.id, "c-missing", "回一句", "她", experience = null)
+        assertFalse(missing.ok)
+        assertTrue(missing.message, "没有这条评论" in missing.message)
+        assertEquals(2, store.posts.value.single().comments.size)
+    }
+
+    @Test
+    fun actionsWriteFeedEventsForSuccessAndFailure() {
+        val root = createTempDirectory("feed").toFile()
+        val store = FeedStore(root)
+        val post = store.addMine("今天有点累。", emptyList(), at(14))!!
+        val experience = dev.lily.app.experience.ExperienceLog(java.io.File(root, "events"))
+        val reactions = FeedReactions(store, clock = { at(15) }, zone = zone)
+
+        assertTrue(reactions.like(post.id, experience).ok)
+        assertTrue(reactions.comment(post.id, "早点休息", "她", experience).ok)
+        assertFalse(reactions.comment("fd-missing", "在吗", "她", experience).ok)
+
+        val events = experience.recent(10)
+        assertTrue(events.all { it.channel == dev.lily.app.experience.EventChannel.FEED })
+        assertEquals(
+            setOf(
+                dev.lily.app.experience.EventAction.LIKE,
+                dev.lily.app.experience.EventAction.COMMENT,
+            ),
+            events.filter { it.outcome == dev.lily.app.experience.EventOutcome.SUCCESS }
+                .map { it.action }.toSet(),
+        )
+        val failed = events.last { it.outcome == dev.lily.app.experience.EventOutcome.FAILED }
+        assertEquals(dev.lily.app.experience.EventAction.COMMENT, failed.action)
+        assertTrue(failed.reason.orEmpty(), "没有这条动态" in failed.reason.orEmpty())
     }
 }
