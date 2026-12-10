@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>媒体链接播放测试页</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; padding: 16px; font: 14px/1.6 -apple-system, "PingFang SC", "Noto Sans SC", sans-serif;
+         background: #f6f4ef; color: #2b2129; }
+  h1 { font-size: 17px; margin: 0 0 4px; }
+  p.sub { margin: 0 0 16px; color: #6b6470; font-size: 12px; }
+  .row { display: flex; gap: 8px; margin-bottom: 12px; }
+  input { flex: 1; padding: 10px 12px; border: 1px solid #d3c4a6; border-radius: 10px;
+          background: #fff; font-size: 14px; min-height: 24px; }
+  button { padding: 10px 16px; border: 0; border-radius: 10px; background: #6e8fa8; color: #fff;
+           font-size: 14px; min-height: 44px; }
+  .card { background: #fff; border: 1px solid #e6e0d2; border-radius: 12px; padding: 12px;
+          margin-bottom: 12px; }
+  .card h2 { font-size: 13px; margin: 0 0 8px; color: #57453a; }
+  .frame { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #2b2129; border-radius: 8px;
+           overflow: hidden; }
+  .frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+  audio-frame .frame { aspect-ratio: auto; height: 100px; background: #f0ece2; }
+  .verdict { font-size: 12px; color: #6b6470; margin-top: 8px; }
+  .ok { color: #3c6a3b; } .no { color: #86483a; } .unknown { color: #8a6a2f; }
+  code { background: #f0ece2; padding: 1px 4px; border-radius: 4px; word-break: break-all; }
+</style>
+</head>
+<body>
+<h1>媒体链接播放测试页</h1>
+<p class="sub">只使用平台公开的嵌入地址。逐条结论见 docs/world/media-embed.md，验证日期 2026-12-10。</p>
+
+<div class="row">
+  <input id="link" placeholder="粘贴视频或音乐链接，例如 https://www.bilibili.com/video/BV1xx411c7mD">
+  <button id="go">试播</button>
+</div>
+
+<div class="card" id="result" style="display:none">
+  <h2 id="result-title">识别结果</h2>
+  <div class="frame" id="result-frame"></div>
+  <div class="verdict" id="result-verdict"></div>
+</div>
+
+<div class="card">
+  <h2>哔哩哔哩 · 官方外链播放器（player.bilibili.com/player.html）</h2>
+  <div class="frame"><iframe src="https://player.bilibili.com/player.html?bvid=BV1GJ411x7h7&autoplay=0" allowfullscreen></iframe></div>
+  <div class="verdict">响应：HTTP 200 text/html，标题「External Player - 哔哩哔哩嵌入式外链播放器」，无 X-Frame-Options、无 frame-ancestors。判定：<span class="ok">可嵌入</span>；App 内实际能否出声、能否全屏，<span class="unknown">未验证</span>（需真机）。</div>
+</div>
+
+<div class="card audio-frame">
+  <h2>网易云音乐 · 官方外链播放器（music.163.com/outchain/player）</h2>
+  <div class="frame"><iframe src="https://music.163.com/outchain/player?type=2&id=1901371647&auto=0&height=100"></iframe></div>
+  <div class="verdict">响应：302 → <code>music.163.com/m/outchain/player</code> → 200 text/html，无 framing 限制头。判定：<span class="ok">可嵌入</span>；未登录能否播放完整曲目，<span class="unknown">未验证</span>。</div>
+</div>
+
+<div class="card">
+  <h2>腾讯视频 · iframe 播放页（v.qq.com/iframe/player.html）</h2>
+  <div class="frame"><iframe src="https://v.qq.com/iframe/player.html?vid=k0024abcdef&tiny=0" allowfullscreen></iframe></div>
+  <div class="verdict">响应：HTTP 200 text/html，无 framing 限制头。判定：<span class="ok">地址可嵌入</span>；vid 需为真实剧集 id，无效 vid 会显示占位，<span class="unknown">未验证</span>。</div>
+</div>
+
+<div class="card">
+  <h2>QQ 音乐 · 旧 iframe 播放页</h2>
+  <div class="verdict">响应：<code>y.qq.com/iframe/player.html</code> 返回 <span class="no">HTTP 404</span>，旧接口已下线。判定：<span class="no">不可嵌入</span>，降级为跳转 QQ 音乐 App。</div>
+</div>
+
+<div class="card">
+  <h2>抖音 · 分享页</h2>
+  <div class="verdict">响应：<span class="no">X-Frame-Options: DENY</span> + CSP <code>frame-ancestors</code> 白名单不含第三方站点。判定：<span class="no">不可嵌入</span>，降级为跳转抖音 App 或复制链接到浏览器。</div>
+</div>
+
+<script>
+const rules = [
+  { name: '哔哩哔哩', test: /bilibili\.com\/video\/(BV[0-9A-Za-z]+)|b23\.tv\/([0-9A-Za-z]+)/,
+    embed: m => m[1] ? `https://player.bilibili.com/player.html?bvid=${m[1]}&autoplay=0`
+                     : `https://player.bilibili.com/player.html?bvid=`,
+    note: '官方外链播放器，可嵌入' },
+  { name: '网易云音乐', test: /music\.163\.com\/(?:#\/)?(?:song|m\/song)\?id=(\d+)/,
+    embed: m => `https://music.163.com/outchain/player?type=2&id=${m[1]}&auto=0&height=100`,
+    note: '官方外链播放器，可嵌入' },
+  { name: '腾讯视频', test: /v\.qq\.com\/x\/(?:cover|page)\/([0-9A-Za-z]+)\.html/,
+    embed: m => `https://v.qq.com/iframe/player.html?vid=${m[1]}&tiny=0`,
+    note: 'iframe 播放页可用，需真实 vid' },
+  { name: '抖音', test: /douyin\.com|iesdouyin\.com/,
+    embed: null, note: 'X-Frame-Options: DENY，不可嵌入，只能跳转' },
+  { name: 'QQ 音乐', test: /y\.qq\.com/,
+    embed: null, note: '旧 iframe 播放页已 404，只能跳转' },
+];
+
+document.getElementById('go').onclick = () => {
+  const url = document.getElementById('link').value.trim();
+  const box = document.getElementById('result');
+  const frame = document.getElementById('result-frame');
+  const verdict = document.getElementById('result-verdict');
+  const title = document.getElementById('result-title');
+  if (!url) { box.style.display = 'none'; return; }
+  box.style.display = 'block';
+  frame.innerHTML = '';
+  const hit = rules.find(r => r.test.test(url));
+  if (!hit) {
+    title.textContent = '未识别';
+    verdict.innerHTML = '<span class="unknown">不在测试范围内</span>：既不是三家可嵌入的平台，也不是两家只能跳转的平台。';
+    return;
+  }
+  title.textContent = hit.name;
+  if (hit.embed) {
+    const src = hit.embed(url.match(hit.test));
+    frame.innerHTML = `<iframe src="${src}" allowfullscreen></iframe>`;
+    verdict.innerHTML = `<span class="ok">${hit.note}</span>　嵌入地址：<code>${src}</code>`;
+  } else {
+    verdict.innerHTML = `<span class="no">${hit.note}</span>`;
+  }
+};
+</script>
+</body>
+</html>
