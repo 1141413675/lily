@@ -1,0 +1,31 @@
+Microsoft Fluent Emoji — bundled sticker assets
+================================================
+
+Source: https://github.com/microsoft/fluentui-emoji
+License: MIT (full text: app/src/main/assets/licenses/fluent-MIT.txt)
+Copyright (c) Microsoft Corporation.
+
+What is bundled
+---------------
+The complete Fluent Emoji set, including all advertised skin-tone variants:
+  - 1,595 base emoji
+  - 1,550 skin-tone variants
+  - 3,145 sticker images in total
+
+Only the "Flat" visual style is bundled, rendered from the official SVGs to
+256×256 transparent PNGs. The 3D and High Contrast variants are intentionally
+omitted to keep the APK size reasonable; Flat is the primary visual style used
+in the app.
+
+Chinese metadata
+----------------
+Chinese names, emotion/scene tags and Chinese group names are generated from
+Unicode CLDR Chinese annotations (plus a small manual table for 42 sequences
+that CLDR does not cover). The catalog is shipped as
+app/src/main/assets/stickers/fluent/catalog.json.
+
+Runtime behavior
+----------------
+The assets are copied into the app's private files directory on first launch
+(see StickerStore.seedBundled). The MIT license and this notice are retained in
+the APK under app/src/main/assets/licenses/.

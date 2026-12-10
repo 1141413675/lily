@@ -1,5 +1,6 @@
 package dev.lily.app.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
@@ -14,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
@@ -21,11 +23,12 @@ import androidx.compose.ui.unit.dp
 /**
  * 全 app 统一的按钮与胶囊。
  *
- * 规范见 DESIGN.md §5：
- * - 「主按钮：`accent` 实心 + `accentInk` 字 + 胶囊/12 圆角，**每屏唯一**」
- * - 「次按钮：`surface2` 底 + `ink` 字」
- * - 「选中态：`accentSoft` 底 + `accentOnSoft` 字」
- * - 「触控热区 ≥48dp」
+ * - 主按钮：`accent` 实心 + `accentInk` 字，**每屏唯一**
+ * - 次按钮：`surface2` 底 + `ink` 字
+ * - 幽灵按钮：透明底 + 1dp `line-2` 描边
+ * - 危险按钮：`dangerSoft` 底 + `onDangerSoft` 字
+ * - 选中态：反色实心（`accent` 底 + `accentInk` 字）
+ * - 触控热区 ≥48dp
  *
  * 直接用 Material3 的 Button / OutlinedButton / TextButton / FilterChip 会同时踩四个坑：
  * 高度默认 40dp（chip 32dp）不到 48dp、圆角默认 8dp 不在刻度表里、
@@ -94,6 +97,64 @@ internal fun LilySecondaryButton(
     }
 }
 
+/** 幽灵按钮：透明底 + 1dp 描边。试听、重置、停用这类不推进主流程的操作。 */
+@Composable
+internal fun LilyGhostButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    icon: ImageVector? = null,
+    text: String,
+) {
+    val palette = LocalLilyPalette.current
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        shape = ButtonShape,
+        modifier = modifier.heightIn(min = SizeTokens.touchTarget),
+        border = BorderStroke(SizeTokens.hairline, if (enabled) palette.line2 else palette.line),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = Color.Transparent,
+            contentColor = palette.ink,
+            disabledContentColor = palette.ink3,
+        ),
+    ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(IconSize.md))
+        }
+        Text(text)
+    }
+}
+
+/** 危险按钮：dangerSoft 底 + onDangerSoft 字。删除、退回、清空这类不可逆操作。 */
+@Composable
+internal fun LilyDangerButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    icon: ImageVector? = null,
+    text: String,
+) {
+    val palette = LocalLilyPalette.current
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        shape = ButtonShape,
+        modifier = modifier.heightIn(min = SizeTokens.touchTarget),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = palette.dangerSoft,
+            contentColor = palette.onDangerSoft,
+            disabledContainerColor = palette.surface2,
+            disabledContentColor = palette.ink3,
+        ),
+    ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(IconSize.md))
+        }
+        Text(text)
+    }
+}
+
 /** 文字按钮：默认 ink2，点进去才是主色。 */
 @Composable
 internal fun LilyTextButton(
@@ -144,7 +205,7 @@ internal fun LilyDangerTextButton(
     }
 }
 
-/** 选择胶囊：选中 accentSoft 底 + accentOnSoft 字，未选中 surface2 底 + ink 字。 */
+/** 选择胶囊：选中 = 反色实心（accent 底 + accentInk 字），未选中 surface2 底 + ink 字。 */
 @Composable
 internal fun LilyChip(
     selected: Boolean,
@@ -164,8 +225,8 @@ internal fun LilyChip(
         colors = FilterChipDefaults.filterChipColors(
             containerColor = palette.surface2,
             labelColor = palette.ink,
-            selectedContainerColor = palette.accentSoft,
-            selectedLabelColor = palette.accentOnSoft,
+            selectedContainerColor = palette.accent,
+            selectedLabelColor = palette.accentInk,
         ),
     )
 }
@@ -187,8 +248,8 @@ internal fun LilyIconAction(
         Icon(
             icon,
             contentDescription = contentDescription,
-            tint = tint ?: palette.ink2,
-            modifier = Modifier.size(IconSize.md),
+            tint = tint ?: palette.ink,
+            modifier = Modifier.size(IconSize.lg),
         )
     }
 }

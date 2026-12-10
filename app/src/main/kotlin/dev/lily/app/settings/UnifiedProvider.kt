@@ -66,8 +66,8 @@ data class UnifiedProvider(
     /** 火山引擎 Secret Access Key。只在本机加密保存。 */
     val secretAccessKey: String = "",
 ) {
-    /** 填了模型 Key 才算配好。 */
-    val enabled: Boolean get() = apiKey.isNotBlank()
+    /** 本机服务可以没有 Key；自定义厂商由聊天表单的完整连接配置判断。 */
+    val enabled: Boolean get() = apiKey.isNotBlank() || vendor.keyOptional
 
     /** 填了语音 Key 才会接管朗读、识别与通话。 */
     val voiceEnabled: Boolean get() = voiceApiKey.isNotBlank()

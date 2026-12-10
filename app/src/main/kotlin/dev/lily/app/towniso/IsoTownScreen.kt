@@ -1,0 +1,463 @@
+package dev.lily.app.towniso
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
+import android.graphics.Rect
+import androidx.compose.foundation.Canvas as ComposeCanvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.lily.app.town.Facing
+import dev.lily.app.town.LpcSheet
+import java.time.LocalTime
+import kotlin.math.hypot
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * 等距小镇：全部在 360×520 的低分辨率画布上按规则画，再整数倍放大。
+ * 交互：点地面走、点她说话、切时段看光、开网格对位。
+ */
+
+/** 被建筑挡住时补画的那一遍：压暗成冷色，表示"人在后面" */
+private val dimPaint = Paint().apply {
+    isAntiAlias = false
+    isFilterBitmap = false
+    colorFilter = ColorMatrixColorFilter(
+        ColorMatrix().apply { setScale(0.60f, 0.60f, 0.72f, 1f) }
+    )
+}
+
+private const val ACTOR = 44f          // 64px 图集内容高 47px，44 下采样≈1.6 米
+
+private fun loadSheet(bytes: ByteArray, cols: Int): LpcSheet {
+    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size).asImageBitmap()
+    return LpcSheet(bmp, cols, 4)
+}
+
+private fun periodName(hour: Int): String = when (hour) {
+    in 5..8 -> "清晨"
+    in 9..11 -> "上午"
+    in 12..15 -> "午后"
+    in 16..18 -> "黄昏"
+    in 19..21 -> "夜里"
+    else -> "深夜"
+}
+
+private val lines = listOf(
+    "你来啦，我正要去找你。",
+    "风很软，陪我走一段？",
+    "面包店刚出炉，你闻到没有。",
+    "广场的灯亮了，去看看？"
+)
+
+@Composable
+internal fun IsoTownScreen(onExit: () -> Unit = {}) {
+    val ctx = LocalContext.current
+    val playerWalk = remember { loadSheet(ctx.assets.open("town/lpc/player_walk.png").readBytes(), 9) }
+    val playerIdle = remember { loadSheet(ctx.assets.open("town/lpc/player_idle.png").readBytes(), 2) }
+    val girlWalk = remember { loadSheet(ctx.assets.open("town/lpc/girl_walk.png").readBytes(), 9) }
+    val girlIdle = remember { loadSheet(ctx.assets.open("town/lpc/girl_idle.png").readBytes(), 2) }
+
+    val frame = remember { Bitmap.createBitmap(CW, CH, Bitmap.Config.ARGB_8888) }
+    val canvas = remember { Canvas(frame) }
+    val paint = remember { Paint().apply { isAntiAlias = false; isFilterBitmap = false } }
+    val rect = remember { Rect() }
+
+    var hour by remember { mutableIntStateOf(LocalTime.now().hour) }
+    var tick by remember { mutableIntStateOf(0) }
+    var pi by remember { mutableFloatStateOf(8f) }
+    var pj by remember { mutableFloatStateOf(11f) }
+    var moving by remember { mutableStateOf(false) }
+    var facing by remember { mutableStateOf(Facing.RIGHT) }
+    var gi by remember { mutableFloatStateOf(10.2f) }
+    var gj by remember { mutableFloatStateOf(11.4f) }
+    var gFacing by remember { mutableStateOf(Facing.RIGHT) }
+    var gMoving by remember { mutableStateOf(false) }
+    var gAct by remember { mutableStateOf("在镇口发呆") }
+    val brain = remember { NpcBrain() }
+
+    // 可走图：房子、池塘、喷泉、摊子、长椅、花坛都进网格，点哪儿都得绕
+    val nav = remember { buildNav() }
+    var pPath by remember { mutableStateOf<List<Pair<Float, Float>>>(emptyList()) }
+    var pWp by remember { mutableIntStateOf(0) }
+    var gPath by remember { mutableStateOf<List<Pair<Float, Float>>>(emptyList()) }
+    var gWp by remember { mutableIntStateOf(0) }
+    var bubble by remember { mutableStateOf<String?>(null) }
+    var sayIdx by remember { mutableIntStateOf(-1) }
+    var showGrid by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        var last = 0L
+        while (true) {
+            withFrameNanos { now ->
+                val dt = if (last == 0L) 0f else ((now - last) / 1_000_000_000f).coerceAtMost(0.05f)
+                last = now
+                tick++
+                val step = 2.6f * dt       // 米/秒，走到 1 米大约 0.4 秒
+
+                // 玩家：顺着 A* 给出的路点一格一格走
+                if (pWp < pPath.size) {
+                    val wx = pPath[pWp].first
+                    val wy = pPath[pWp].second
+                    val di = wx - pi
+                    val dj = wy - pj
+                    val dist = hypot(di, dj)
+                    if (dist <= step || dist < 0.05f) {
+                        pi = wx; pj = wy; pWp++
+                        if (pWp >= pPath.size) moving = false
+                    } else {
+                        pi += di / dist * step
+                        pj += dj / dist * step
+                        moving = true
+                        facing = faceOf(di - dj, di + dj)
+                    }
+                } else {
+                    moving = false
+                }
+
+                // 她：同一套寻路，叫她过来才动
+                if (gWp < gPath.size) {
+                    val wx = gPath[gWp].first
+                    val wy = gPath[gWp].second
+                    val di = wx - gi
+                    val dj = wy - gj
+                    val dist = hypot(di, dj)
+                    if (dist <= step || dist < 0.05f) {
+                        gi = wx; gj = wy; gWp++
+                        if (gWp >= gPath.size) gMoving = false
+                    } else {
+                        gi += di / dist * step
+                        gj += dj / dist * step
+                        gMoving = true
+                        gFacing = faceOf(di - dj, di + dj)
+                    }
+                } else {
+                    gMoving = false
+                    // 到了就站一会儿，然后自己挑下一个去处
+                    if (brain.manual > 0f) {
+                        brain.manual -= dt
+                    } else {
+                        brain.wait -= dt
+                        if (brain.wait <= 0f) {
+                            val poi = brain.pick(gi, gj, hour)
+                            val spot = nav.nearestFree(poi.i, poi.j)
+                            val path = nav.path(gi, gj, spot.first, spot.second)
+                            if (path.isNotEmpty()) {
+                                gPath = path
+                                gWp = 0
+                                gAct = poi.name
+                            }
+                            brain.rest()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    BoxWithConstraints(
+        Modifier.fillMaxSize().background(Color(0xFF171720)).systemBarsPadding()
+    ) {
+        val unit = maxWidth / CW                    // dp per 虚拟像素
+        val townH = unit * CH
+        val dpPerPx = maxWidth.value / CW
+        val dens = LocalDensity.current.density
+
+        Column(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(townH)
+                    .pointerInput(Unit) {
+                        detectTapGestures { pt ->
+                            val widthPx = size.width.toFloat()
+                            val heightPx = size.height.toFloat()
+                            val vx = pt.x / widthPx * CW
+                            val vy = pt.y / heightPx * CH
+                            val cam = camXOf(pi, pj)
+                            val wx = vx - CW / 2f + cam
+                            val gy = sy(gi, gj, 0.9f)
+                            if (hypot(wx - sx(gi, gj), vy - gy) < 22f) {
+                                brain.manual = 6f
+                                sayIdx = (sayIdx + 1) % lines.size
+                                bubble = lines[sayIdx]
+                            } else {
+                                val di = (wx / MH + (vy - OY) / MV) / 2f
+                                val dj = ((vy - OY) / MV - wx / MH) / 2f
+                                val goal = nav.nearestFree(
+                                    di.coerceIn(0.5f, MAP_I - 0.5f),
+                                    dj.coerceIn(6.3f, MAP_J - 0.5f)
+                                )
+                                pPath = nav.path(pi, pj, goal.first, goal.second)
+                                pWp = 0
+                                android.util.Log.d(
+                                    "nav",
+                                    "from=(${pi.format1()},${pj.format1()}) goal=(${goal.first.format1()},${goal.second.format1()}) " +
+                                        "pts=${pPath.size} " + pPath.joinToString(" ") { "(${it.first.format1()},${it.second.format1()})" }
+                                )
+                                bubble = null
+                            }
+                        }
+                    }
+            ) {
+                ComposeCanvas(Modifier.fillMaxSize()) {
+                    val cam = camXOf(pi, pj)
+                    canvas.save()
+                    canvas.translate(CW / 2f - cam, 0f)
+                    val pen = Pen(canvas)
+                    drawTown(
+                        pen, hour, showGrid,
+                        listOf(
+                            Actor(gi + gj + 0.5f, sx(gi, gj), sy(gi, gj)) { c, dim ->
+                                actor(c, paint, rect, girlIdle, girlWalk, gi, gj, tick, gMoving, gFacing, dim)
+                            },
+                            Actor(pi + pj + 0.5f, sx(pi, pj), sy(pi, pj)) { c, dim ->
+                                actor(c, paint, rect, playerIdle, playerWalk, pi, pj, tick, moving, facing, dim)
+                            }
+                        )
+                    )
+                    // 调试：开着网格就把寻路结果画出来，能看清他是怎么绕开房子的
+                    if (showGrid && pPath.isNotEmpty()) {
+                        var prevI = pi
+                        var prevJ = pj
+                        for (wp in pPath) {
+                            pen.lineTo(K.GLOW, sx(prevI, prevJ), sy(prevI, prevJ, 0.05f), sx(wp.first, wp.second), sy(wp.first, wp.second, 0.05f))
+                            pen.dot(K.GLOW, sx(wp.first, wp.second) - 1f, sy(wp.first, wp.second, 0.05f) - 1f)
+                            prevI = wp.first
+                            prevJ = wp.second
+                        }
+                        val last = pPath.last()
+                        pen.tile(last.first - 0.4f, last.second - 0.4f, 0.8f, 0.8f, K.GLOW, 0.02f)
+                    }
+                    canvas.restore()
+
+                    drawImage(
+                        image = frame.asImageBitmap(),
+                        srcOffset = IntOffset.Zero,
+                        srcSize = IntSize(CW, CH),
+                        dstOffset = IntOffset.Zero,
+                        dstSize = IntSize(size.width.toInt(), size.height.toInt()),
+                        filterQuality = FilterQuality.None
+                    )
+                }
+
+                bubble?.let { b ->
+                    val cam = camXOf(pi, pj)
+                    val bxPx = (sx(gi, gj) - cam + CW / 2f) * dpPerPx * dens
+                    val byPx = sy(gi, gj, 1.9f) * dpPerPx * dens
+                    Text(
+                        text = b,
+                        fontSize = 12.sp,
+                        color = Color(0xFF2B2129),
+                        modifier = Modifier
+                            .offset { IntOffset(bxPx.roundToInt() - 200, byPx.roundToInt() - 70) }
+                            .background(Color(0xFFF7F0DF), RoundedCornerShape(4.dp))
+                            .border(1.dp, Color(0xFF2B2129), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                    )
+                }
+
+                Text(
+                    text = "${periodName(hour)} · ${hour}:00",
+                    color = Color(0xFFF7F0DF),
+                    fontSize = 11.sp,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 10.dp, end = 10.dp)
+                        .background(Color(0xCC2B2129), RoundedCornerShape(3.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+
+            // 下半屏：和她在镇口的对话卡，和房间那屏是同一套语言
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("小林 · $gAct", color = Color(0xFFF7F0DF), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MiniChip("换时段") { hour = (hour + 4) % 24 }
+                        MiniChip("网格") { showGrid = !showGrid }
+                    }
+                }
+
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .background(Color(0xFF211E28), RoundedCornerShape(6.dp))
+                        .border(1.dp, Color(0xFF3A3440), RoundedCornerShape(6.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Bubble("你今天来得早，我还没吃完早饭。", mine = false)
+                    Bubble("那正好，一起。", mine = true)
+                    Bubble(bubble ?: "她把手插进口袋，往面包店那边偏了偏头。", mine = false)
+                }
+
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "说点什么…",
+                        color = Color(0xFF8C8496),
+                        fontSize = 13.sp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .background(Color(0xFF211E28), RoundedCornerShape(6.dp))
+                            .border(1.dp, Color(0xFF3A3440), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 10.dp, vertical = 9.dp)
+                    )
+                    MiniChip("叫她过来") {
+                        // 站在同一条景深线上并排，不然等距画面里会“重叠成一个人”
+                        brain.manual = 6f
+                        val spot = nav.nearestFree(pi + 1.0f, pj - 1.0f)
+                        gPath = nav.path(gi, gj, spot.first, spot.second)
+                        gWp = 0
+                    }
+                    MiniChip("说话") {
+                        sayIdx = (sayIdx + 1) % lines.size
+                        bubble = lines[sayIdx]
+                    }
+                    MiniChip("退出", onClick = onExit)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Bubble(text: String, mine: Boolean) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start
+    ) {
+        Text(
+            text = text,
+            color = if (mine) Color(0xFF211E28) else Color(0xFFE8E0D2),
+            fontSize = 13.sp,
+            modifier = Modifier
+                .background(
+                    if (mine) Color(0xFFE9C977) else Color(0xFF2E2A36),
+                    RoundedCornerShape(6.dp)
+                )
+                .padding(horizontal = 10.dp, vertical = 7.dp)
+        )
+    }
+}
+
+@Composable
+private fun MiniChip(label: String, onClick: () -> Unit) {
+    Text(
+        text = label,
+        color = Color(0xFFF7F0DF),
+        fontSize = 12.sp,
+        modifier = Modifier
+            .background(Color(0xFF2E2A36), RoundedCornerShape(5.dp))
+            .border(1.dp, Color(0xFF4A4356), RoundedCornerShape(5.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 7.dp)
+    )
+}
+
+private fun Float.format1(): String = String.format(java.util.Locale.US, "%.1f", this)
+
+/** 屏幕坐标里的朝向：dx 是等距横向 (di-dj)，dy 是纵向 (di+dj) */
+private fun faceOf(dx: Float, dy: Float): Facing = when {
+    kotlin.math.abs(dx) >= kotlin.math.abs(dy) -> if (dx >= 0f) Facing.RIGHT else Facing.LEFT
+    dy >= 0f -> Facing.DOWN
+    else -> Facing.UP
+}
+
+private fun camXOf(pi: Float, pj: Float): Float {
+    val lo = sx(0f, MAP_J) + CW / 2f - 10f
+    val hi = sx(MAP_I, 0f) - CW / 2f + 10f
+    return sx(pi, pj).coerceIn(lo, hi)
+}
+
+/** LPC 帧按脚底锚点画进低分辨率画布，2:1 下采样，关过滤保持像素 */
+private fun actor(
+    c: Canvas,
+    paint: Paint,
+    rect: Rect,
+    idle: LpcSheet,
+    walk: LpcSheet,
+    i: Float,
+    j: Float,
+    tick: Int,
+    moving: Boolean,
+    facing: Facing,
+    dim: Boolean = false
+) {
+    val x = sx(i, j)
+    val y = sy(i, j)
+    val sheet = if (moving) walk else idle
+    val col = if (moving) (tick / 5) % sheet.cols else (tick / 30) % sheet.cols
+    val row = when (facing) {
+        Facing.UP -> 0
+        Facing.LEFT -> 1
+        Facing.DOWN -> 2
+        Facing.RIGHT -> 3
+    }
+    rect.set(col * 64, row * 64, col * 64 + 64, row * 64 + 64)
+    val top = (y - ACTOR * 0.97f).toInt()
+    c.drawBitmap(
+        sheet.image.asAndroidBitmap(),
+        rect,
+        Rect((x - ACTOR / 2f).toInt(), top, (x + ACTOR / 2f).toInt(), top + ACTOR.toInt()),
+        if (dim) dimPaint else paint
+    )
+}

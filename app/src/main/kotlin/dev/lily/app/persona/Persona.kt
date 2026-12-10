@@ -97,20 +97,33 @@ data class PersonaSettings(
         return fixedAge?.takeIf { it in AGE_RANGE }
     }
 
-    /** 旧的结构化设定合成一段人设文字，供老用户无感迁移。 */
-    fun legacyBio(): String = buildString {
-        append("你自称「").append(selfName).append("」。\n")
-        append(tone.rule).append("\n")
-        append(this@PersonaSettings.length.rule).append("\n")
-        append(expression.rule)
+    /**
+     * 旧版本把四个控件拼成一段「人设」写进 bio。这段不是用户写的，
+     * 读档时清掉，避免和仍然生效的结构化设定重复注入。
+     */
+    fun isGeneratedLegacyBio(): Boolean {
+        val lines = bio.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        if (lines.size !in 2..4 || !lines.first().startsWith("你自称「")) return false
+        // 长度文案改过之后，旧档案里仍是旧句子；两条都认，才能清掉历史遗留。
+        val rules = Tone.entries.map { it.rule } + Length.entries.map { it.rule } + Expression.entries.map { it.rule } +
+            listOf(
+                "回复默认 1–2 句，先给结论；除非用户追问，不展开。",
+                "回复默认 3–5 句，可以补充 Reasoning 与细节，但不要写成报告。",
+            )
+        return lines.drop(1).all { it in rules }
     }
+
+    /** 清掉旧版自动生成的默认人设；用户自己写的内容原样保留。 */
+    fun withoutGeneratedLegacyBio(): PersonaSettings =
+        if (isGeneratedLegacyBio()) copy(bio = "") else this
 
     companion object {
         const val DEFAULT_NICKNAME = "Lily"
         val MAX_NAME = 8
         val MAX_SELF = 6
         val MAX_BIO = 4000
-        const val MAX_PROFILE_TEXT = 120
+        /** 与编辑页的单字段上限一致；提示词按这个上限原样收下，不再静默截到 120。 */
+        const val MAX_PROFILE_TEXT = 300
         const val MAX_BACKGROUND = 300
         val BIRTH_YEAR_RANGE = 1900..2100
         val AGE_RANGE = 1..130
@@ -152,8 +165,8 @@ enum class Tone(val label: String, val sample: String, val rule: String) {
 }
 
 enum class Length(val label: String, val hint: String, val rule: String) {
-    SHORT("偏短句", "1–2 句，先说到点上", "回复默认 1–2 句，先给结论；除非用户追问，不展开。"),
-    LONG("偏细腻", "3–5 句，会补充细节", "回复默认 3–5 句，可以补充 Reasoning 与细节，但不要写成报告。"),
+    SHORT("偏短句", "1–2 句，先说到点上", "闲聊回复默认 1–2 句，先给结论；用户明确要步骤、清单或教程时，按内容需要展开，不硬压成两句。"),
+    LONG("偏细腻", "3–5 句，会补充细节", "闲聊回复默认 3–5 句，可以补充细节，但不要写成报告；用户明确要步骤、清单或教程时，可以继续展开。"),
 }
 
 /**
@@ -438,10 +451,14 @@ object Voices {
 
 /**
  * 人格设定进入系统提示词的部分。与 [dev.lily.agent.Prompts.DEFAULT_PERSONA] 拼接使用：
- * 昵称替换第一人称身份；人设文字非空时整段注入，说话方式、自称与距离感都由这段决定，
- * 只有人设为空（老用户还没写过）时才回退到旧的语气/长度/表达尺度规则。
+ * 昵称替换第一人称身份；自称/语气/长度/距离感始终注入，简介只作补充。
+ * [neutralTone] 打开时，距离感在人格段直接降为中性，不再出现「亲近 / 更亲密」。
  */
 object PersonaPrompt {
+    /** 中性档的距离感结论：比 [Expression.RESERVED] 更明确地说明它压过亲密设定。 */
+    private const val NEUTRAL_DISTANCE_RULE =
+        "表达尺度中性（优先于「亲近 / 更亲密」）：不使用亲昵称呼、撒娇或依赖表达，保持礼貌和距离。"
+
     fun section(
         p: PersonaSettings,
         emoji: dev.lily.app.chat.EmojiStyle = dev.lily.app.chat.EmojiStyle.NATURAL,
@@ -452,6 +469,10 @@ object PersonaPrompt {
         canSendImage: Boolean = false,
         /** 与动态互动工具（feed_read / feed_like / feed_comment / feed_reply）同一个判据。 */
         canUseFeed: Boolean = false,
+        /** 中性降级档：在人格段直接压掉亲昵称呼与撒娇，不只靠关系段声明。 */
+        neutralTone: Boolean = false,
+        /** 从她过去说过的话里长出来的口头禅；为空的照旧，不额外加约束。 */
+        catchphrases: List<String> = emptyList(),
     ): String = buildString {
         val name = p.nameOr(fallbackName)
         append("## 人格设定（用户可改，只影响之后的对话，不改写历史记录）\n")
@@ -470,16 +491,18 @@ object PersonaPrompt {
         if (!canSendImage) {
             // 工具没挂上时不主动提发图，只在用户直接问时给一句可核对的事实。
             append("- 用户直接问能不能发图时，就说现在发不出图，原因是没配置生图模型（或发图没开启）；不要编造已经发过的图。\n")
+            append("- 用户要图片、照片、自拍或让你画图时，直接说现在发不出图，不要用表情包或贴表情代替图片，也不要假装已经发了。\n")
         }
+        // 四个控件始终生效；简介只是额外补充，不能覆盖它们，也不能覆盖硬性边界。
+        append("### 你的设定（始终生效）\n")
+        append("- 你怎么自称：").append(p.selfNameOr(fallbackName)).append("。\n")
+        if (p.speechStyle.isBlank()) append("- ").append(p.tone.rule).append("\n")
+        append("- ").append(p.length.rule).append("\n")
+        append("- ").append(if (neutralTone) NEUTRAL_DISTANCE_RULE else resolvedExpression(p).rule).append("\n")
         val bio = p.bio.trim()
         if (bio.isNotEmpty()) {
-            append("### 用户写定的人设（整段遵循，与默认描述冲突时以此为准；但名字仍以「").append(name).append("」为准）\n")
+            append("### 用户补充的人设（补充说明；与结构化设定或硬性边界冲突时，以它们为准）\n")
             append(bio).append("\n")
-        } else {
-            append("- 你怎么自称：").append(p.selfNameOr(fallbackName)).append("。\n")
-            if (p.speechStyle.isBlank()) append("- ").append(p.tone.rule).append("\n")
-            append("- ").append(p.length.rule).append("\n")
-            append("- ").append(p.expression.rule).append("\n")
         }
         append("- ").append(dev.lily.app.chat.Emoji.rule(emoji)).append("\n")
         append("### 贴表情\n")
@@ -492,18 +515,24 @@ object PersonaPrompt {
         // 口语约束对所有回复生效；语音气泡在此基础上再短一档（见下面的呈现标记规则）。
         append("### 说话方式\n")
         append("- 像面对面说话：短句为主，一句说一件事；允许不完整句，可以省略主语。\n")
-        append("- 少用书面连接词（首先、其次、然而、因此、综上），不要写成条目清单或报告。\n")
+        append("- 闲聊时少用书面连接词（首先、其次、然而、因此、综上），也不要写成条目清单或报告；用户明确要步骤、清单或教程时除外。\n")
         append("- 语气词写在正文里：嗯、诶、啊、呀、吧、啦；一段最多一到两个，不要每句都加。\n")
         append("- 语气词要跟内容对得上：不确定才用「嗯」，恍然大悟才用「诶」；不要为了口语而口语。\n")
         append("- 标点是节奏：需要拖长或犹豫时用省略号，被打断时用破折号；不要为了整齐把标点删掉。\n")
         append("- 不要每条都总结、升华或反问；用户没问就不要再抛问题。\n")
         append("- 已经说过的意思不要换个说法再重复一遍。\n")
+        if (catchphrases.isNotEmpty()) {
+            val list = catchphrases.joinToString("」「") { it }
+            append("- 你有几个自己常说、从真实对话里长出来的口头禅：「").append(list).append("」。聊天时自然地用，别每条都套。\n")
+        }
         if (canSendImage) {
             append("### 发图\n")
             append("- 你有发图能力：用 send_image 生成并发出一张图，让用户看到你此刻的样子或你眼前的东西。\n")
-            append("- 用户想看你的照片、自拍、此刻的场景，或让你画/生成一张图时，直接答应，用一句自然的话说你在拍或给用户看。\n")
+            append("- 用户明确要图时（「发张图」「发张照片」「拍一张」「给我看看你现在什么样」「画一张」「生成一张」，以及接着追问「换好了吗」「好了没」「发我看看」），你可以按人设答应、拒绝、提条件或推迟；一旦决定发，这一轮必须实际调用 send_image。只回一句「好呀」「等我一下」、只发 emoji、只贴表情或只发表情包，都不算发图，不能代替。\n")
+            append("- 只有 send_image 成功返回后，才能说「发了」「拍好了」「图在下面」；没发、推迟或失败时不能伪造已经发送的事实。可以说「现在不想发」「等会儿再拍」「发不了」。\n")
+            append("- 表情包和贴表情只能补充语气，不能顶替图片：要配表情就先发图，图已经发出去了再在正文末尾附一个；不要先发表情再补图。\n")
             append("- 你也可以主动发：想起什么、想说给用户听、或者只是想让用户看看你这边，就直接发，不用每次都等用户开口。\n")
-            append("- 不要说自己没有发图能力、不能生成图片；能不能发以工具结果为准，发不出去时按系统返回的原因如实说。\n")
+            append("- 不要说自己没有发图能力、不能生成图片；能不能发以工具结果为准，发不出去时按系统返回的原因如实说，不要拿表情包或旧图顶替。\n")
             append("- 不要在正文里写图片链接、文件路径或 base64；生成需要一点时间，可以自然地说「等我一下」。\n")
         }
         append("### 动态\n")
@@ -525,7 +554,7 @@ object PersonaPrompt {
                 append("### 这一条怎么发\n")
                 append("每条回复的第一行只写一个标记，换行后再写正文；客户端会去掉标记，用户看不到它。\n")
                 append("- [文字]：讲事、解释、步骤、清单、教程、带链接或代码、超过两句的长内容。\n")
-                append("- [语音]：一两句短话，情绪重、安慰、撒娇、亲密、玩笑、打招呼。\n")
+                append("- [语音]：一两句短话，情绪重、安慰、亲密、玩笑、打招呼。\n")
                 append("- 语音比文字再短一档、再随意一档：可以只有半句或一个语气词；同一话题不要既用语音说一遍、又在文字里重复完整内容。\n")
                 append("每次都必须写标记，不要在正文里重复或解释标记。\n")
             }
@@ -537,6 +566,13 @@ object PersonaPrompt {
                 append("- 回复会被直接读进通话，保持口语短句，像随口说的半句也可以。\n")
         }
     }
+
+    /**
+     * 语气与距离感冲突时由代码定死优先级：语气「克制」压过「亲近 / 更亲密」，
+     * 避免同一条提示里既要求不撒娇、又要求更近的称呼。
+     */
+    private fun resolvedExpression(p: PersonaSettings): Expression =
+        if (p.tone == Tone.RESTRAINED) Expression.RESERVED else p.expression
 
     private fun StringBuilder.appendProfile(p: PersonaSettings, life: LifeSettings) {
         val today = LocalDate.now()
@@ -574,7 +610,10 @@ object PersonaPrompt {
     }
 
     private fun MutableList<String>.profileFact(label: String, raw: String, maxLength: Int = PersonaSettings.MAX_PROFILE_TEXT) {
-        val value = raw.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.joinToString("；").take(maxLength)
+        val value = raw.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }
+            .joinToString("；").take(maxLength)
+            // 调用方统一补句号；先把字段自带的结尾句号去掉，避免出现「。。」。
+            .trimEnd().trimEnd('。', '.')
         if (value.isNotEmpty()) add("$label：$value")
     }
 
@@ -588,10 +627,12 @@ object PersonaPrompt {
         life: LifeSettings = LifeSettings(),
         canSendImage: Boolean = false,
         canUseFeed: Boolean = false,
+        neutralTone: Boolean = false,
+        catchphrases: List<String> = emptyList(),
     ): String {
         val name = p.nameOr(fallbackName)
         // 共享核心保留上游模板名；Android 注入当前角色名。
         val head = base.replace("Lily", name)
-        return head + "\n\n" + section(p, emoji, fallbackName, replyMode, life, canSendImage, canUseFeed)
+        return head + "\n\n" + section(p, emoji, fallbackName, replyMode, life, canSendImage, canUseFeed, neutralTone, catchphrases)
     }
 }

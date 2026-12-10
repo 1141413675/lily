@@ -46,6 +46,19 @@ class CallModePolicyTest {
     }
 
     @Test
+    fun `unsupported voice falls back and promises the selected voice`() {
+        val plan = CallModePolicy.resolve(
+            CallMode.REALTIME,
+            realtimeConfigured = true,
+            echoCancellationAvailable = true,
+            voiceSupported = false,
+        )
+        assertEquals(CallMode.TURN, plan.mode)
+        assertEquals(CallModePolicy.VOICE_UNSUPPORTED_REASON, plan.fallback)
+        assertTrue(plan.fallback?.contains("你选的音色") == true)
+    }
+
+    @Test
     fun `fallback reasons differ by cause`() {
         val unconfigured = CallModePolicy.resolve(CallMode.REALTIME, false, true).fallback
         val noAec = CallModePolicy.resolve(CallMode.REALTIME, true, false).fallback

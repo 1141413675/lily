@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
@@ -22,9 +23,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.CardGiftcard
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Mood
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -57,38 +66,93 @@ import dev.lily.app.media.StickerStore
 import java.io.File
 
 /** 输入区下方会展开的面板；同时只会开一个。 */
-enum class ComposerTray { NONE, STICKERS, IMAGES }
+enum class ComposerTray { NONE, STICKERS, ATTACH }
 
 /**
- * 表情面板：像微信一样贴着输入框下方展开，只有表情网格和底部两个入口，
- * 不加标题、不再按标签分层（标签只作为整理信息留在管理页）。
+ * 表情面板：像微信一样贴着输入框下方展开，按分组翻页。
+ *
+ * 分组多时用顶部横滑标签切换，一屏只铺当前组；6 列比聊天气泡（104dp）小一档，
+ * 一屏能多看到几个。标签只作为整理信息留在管理页。
  */
 @Composable
 internal fun StickerTray(
+    groups: List<StickerStore.Group>,
     stickers: List<StickerStore.Sticker>,
     onSend: (StickerStore.Sticker) -> Unit,
     onAdd: () -> Unit,
     onManage: () -> Unit,
 ) {
-    // 面板在输入框下方，贴屏幕底，自己让出导航条安全区。
-    Surface(modifier = Modifier.fillMaxWidth().navigationBarsPadding(), color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
+    var selectedTopId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedSubId by rememberSaveable { mutableStateOf<String?>(null) }
+    // 顶级组：默认组、9 个官方大组、用户自建组；大组本身不挂表情，网格用它的子组。
+    val visible = groups.filter { group ->
+        group.parentId == null && (
+            stickers.any { it.groupId == group.id } ||
+                groups.any { sub -> sub.parentId == group.id && stickers.any { it.groupId == sub.id } }
+            )
+    }
+    val current = visible.firstOrNull { it.id == selectedTopId } ?: visible.firstOrNull()
+    val subGroups = current?.let { top ->
+        groups.filter { sub -> sub.parentId == top.id && stickers.any { it.groupId == sub.id } }
+    }.orEmpty()
+    val currentSub = subGroups.firstOrNull { it.id == selectedSubId } ?: subGroups.firstOrNull()
+    val shown = when {
+        current == null -> emptyList()
+        subGroups.isNotEmpty() -> stickers.filter { it.groupId == currentSub?.id }
+        else -> stickers.filter { it.groupId == current.id }
+    }
+    val palette = LocalLilyPalette.current
+    Surface(modifier = Modifier.fillMaxWidth().navigationBarsPadding(), color = palette.surface) {
         Column(Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.sm)) {
             if (stickers.isEmpty()) {
                 Text(
-                    "还没有表情。点下面的「添加」从相册导一张。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    "还没有表情。点左下角的加号，一张一张导入。",
+                    color = palette.ink3,
+                    fontSize = TypeScale.caption.size,
+                    lineHeight = TypeScale.caption.line,
                     modifier = Modifier.padding(vertical = Space.xl),
                 )
             } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(4),
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp),
-                    horizontalArrangement = Arrangement.spacedBy(Space.sm),
-                    verticalArrangement = Arrangement.spacedBy(Space.sm),
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(Space.xs),
                 ) {
-                    items(stickers, key = { it.id }) { s ->
-                        StickerTile(s.file, Modifier.fillMaxWidth().aspectRatio(1f)) { onSend(s) }
+                    visible.forEach { group ->
+                        LilyChip(
+                            selected = group.id == current?.id,
+                            onClick = {
+                                selectedTopId = group.id
+                                selectedSubId = null
+                            },
+                            label = group.name,
+                        )
+                    }
+                }
+                // 官方大组下再横滑一层子组；自建组没有子组，直接显示自己的网格。
+                if (subGroups.isNotEmpty()) {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(Space.xs),
+                    ) {
+                        subGroups.forEach { sub ->
+                            LilyChip(
+                                selected = sub.id == currentSub?.id,
+                                onClick = { selectedSubId = sub.id },
+                                label = sub.name,
+                            )
+                        }
+                    }
+                }
+                if (current != null) {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(6),
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp).padding(top = Space.xs),
+                        horizontalArrangement = Arrangement.spacedBy(Space.xs),
+                        verticalArrangement = Arrangement.spacedBy(Space.xs),
+                    ) {
+                        items(shown, key = { it.id }) { s ->
+                            StickerTile(s.file, Modifier.fillMaxWidth().aspectRatio(1f)) { onSend(s) }
+                        }
                     }
                 }
             }
@@ -96,141 +160,247 @@ internal fun StickerTray(
                 Modifier.fillMaxWidth().padding(top = Space.sm),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
-                    Modifier.heightIn(min = SizeTokens.touchTarget)
-                        .clip(RoundedCornerShape(Radius.sm))
-                        .clickable(onClick = onAdd)
-                        .padding(horizontal = Space.sm),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Outlined.Add, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(IconSize.md))
-                    Text("添加", modifier = Modifier.padding(start = Space.xs),
-                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                }
+                LilyIconButton(
+                    icon = Icons.Outlined.Add,
+                    contentDescription = "导入表情",
+                    onClick = onAdd,
+                )
                 Spacer(Modifier.weight(1f))
-                Text(
-                    "表情管理",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.heightIn(min = SizeTokens.touchTarget)
-                        .clip(RoundedCornerShape(Radius.sm))
-                        .clickable(onClick = onManage)
-                        .padding(horizontal = Space.sm)
-                        .wrapContentHeight(Alignment.CenterVertically),
+                LilyIconButton(
+                    icon = Icons.Outlined.Tune,
+                    contentDescription = "表情管理",
+                    onClick = onManage,
                 )
             }
         }
     }
 }
 
-/** 图片面板：微信附件面板那样两个方格，相册 / 拍照，没有标题和说明。 */
+/** 加号面板：语音、视频、相册、拍照、礼物、转账、表情。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ImageTray(onGallery: () -> Unit, onCamera: () -> Unit) {
-    Surface(modifier = Modifier.fillMaxWidth().navigationBarsPadding(), color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.md),
-            horizontalArrangement = Arrangement.spacedBy(Space.md),
+internal fun AttachTray(
+    onVoiceCall: () -> Unit,
+    onVideoCall: () -> Unit,
+    onGallery: () -> Unit,
+    onCamera: () -> Unit,
+    onGift: () -> Unit,
+    onTransfer: () -> Unit,
+    onStickers: () -> Unit,
+) {
+    val palette = LocalLilyPalette.current
+    Surface(modifier = Modifier.fillMaxWidth().navigationBarsPadding(), color = palette.surface) {
+        FlowRow(
+            Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.lg),
+            horizontalArrangement = Arrangement.spacedBy(Space.lg),
+            verticalArrangement = Arrangement.spacedBy(Space.lg),
         ) {
-            TrayAction(Icons.Outlined.PhotoLibrary, "相册", onGallery, Modifier)
-            TrayAction(Icons.Outlined.PhotoCamera, "拍照", onCamera, Modifier)
-            Spacer(Modifier.weight(1f))
+            TrayAction(Icons.Outlined.Call, "语音", onVoiceCall)
+            TrayAction(Icons.Outlined.Videocam, "视频", onVideoCall)
+            TrayAction(Icons.Outlined.PhotoLibrary, "图片", onGallery)
+            TrayAction(Icons.Outlined.PhotoCamera, "拍摄", onCamera)
+            TrayAction(Icons.Outlined.CardGiftcard, "礼物", onGift)
+            TrayAction(Icons.Outlined.SwapHoriz, "转账", onTransfer)
+            TrayAction(Icons.Outlined.Mood, "表情", onStickers)
         }
     }
 }
 
 @Composable
-private fun TrayAction(icon: ImageVector, title: String, onClick: () -> Unit, modifier: Modifier) {
+private fun TrayAction(icon: ImageVector, title: String, onClick: () -> Unit) {
+    val palette = LocalLilyPalette.current
     Column(
-        modifier.clip(RoundedCornerShape(Radius.md)).clickable(onClick = onClick)
+        Modifier.clip(RoundedCornerShape(Radius.md)).clickable(onClick = onClick)
             .padding(vertical = Space.xs),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
             Modifier.size(56.dp).clip(RoundedCornerShape(Radius.md))
-                .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                .background(palette.surface2),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(IconSize.xl))
+            Icon(icon, contentDescription = title, tint = palette.ink, modifier = Modifier.size(IconSize.xl))
         }
-        Text(title, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 6.dp))
+        Text(
+            title,
+            color = palette.ink2,
+            fontSize = TypeScale.label.size,
+            lineHeight = TypeScale.label.line,
+            modifier = Modifier.padding(top = 6.dp),
+        )
     }
 }
 
-/** 表情素材库（设计稿 08 / 表情库）：导入、按标签筛选、看用量、改标签、删除。 */
+/** 表情素材库（设计稿 08 / 表情库）：导入、按分组展示、看用量、改分组标签、删除。 */
 @Composable
 internal fun StickerLibraryScreen(
     store: StickerStore,
+    groups: List<StickerStore.Group>,
     stickers: List<StickerStore.Sticker>,
     onBack: () -> Unit,
     onImport: () -> Unit,
 ) {
     var editing by remember { mutableStateOf<StickerStore.Sticker?>(null) }
     var deleting by remember { mutableStateOf<StickerStore.Sticker?>(null) }
+    var groupDialog by remember { mutableStateOf(false) }
+    var creatingGroup by remember { mutableStateOf(false) }
+    var renamingGroup by remember { mutableStateOf<StickerStore.Group?>(null) }
 
     Column(Modifier.fillMaxSize()) {
-        // 顶栏照微信「表情管理」：返回、居中标题、右侧「完成」。
-        Row(
-            Modifier.fillMaxWidth().padding(start = Space.xs, end = Space.sm, top = Space.sm),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack, modifier = Modifier.size(SizeTokens.touchTarget)) {
-                Icon(Icons.Outlined.ArrowBack, "返回", modifier = Modifier.size(IconSize.md))
-            }
-            Text(
-                "表情管理",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(onClick = onBack) { Text("完成") }
-        }
-        // 4 列纯网格，无卡片、无说明；最后一个格子是「＋」导入。
+        LilyTopBar(
+            title = "表情管理",
+            onBack = onBack,
+            wide = true,
+            action = {
+                LilyIconButton(
+                    icon = Icons.Outlined.Folder,
+                    contentDescription = "分组",
+                    onClick = { groupDialog = true },
+                )
+                LilyIconButton(
+                    icon = Icons.Outlined.Check,
+                    contentDescription = "完成",
+                    onClick = onBack,
+                )
+            },
+        )
+        // 4 列纯网格，按分组分段，无卡片、无说明；最后一个格子是「＋」导入。
         LazyVerticalGrid(
             columns = GridCells.Fixed(4),
             modifier = Modifier.fillMaxWidth().weight(1f),
-            contentPadding = PaddingValues(start = Space.xl, end = Space.xl, top = Space.md, bottom = Space.md),
-            horizontalArrangement = Arrangement.spacedBy(Space.md),
-            verticalArrangement = Arrangement.spacedBy(Space.md),
+            contentPadding = PaddingValues(start = Space.xl, end = Space.xl, top = Space.lg, bottom = Space.lg),
+            horizontalArrangement = Arrangement.spacedBy(Space.lg),
+            verticalArrangement = Arrangement.spacedBy(Space.lg),
         ) {
-            items(stickers, key = { it.id }) { s ->
-                StickerTile(s.file, Modifier.fillMaxWidth().aspectRatio(1f)) { editing = s }
+            groups.forEach { group ->
+                val groupStickers = stickers.filter { it.groupId == group.id }
+                if (groupStickers.isEmpty()) return@forEach
+                item(key = "group-${group.id}", span = { GridItemSpan(maxLineSpan) }) {
+                    Text(
+                        store.groupLabel(group),
+                        color = LocalLilyPalette.current.ink3,
+                        fontSize = TypeScale.label.size,
+                        lineHeight = TypeScale.label.line,
+                    )
+                }
+                items(groupStickers, key = { it.id }) { s ->
+                    StickerTile(s.file, Modifier.fillMaxWidth().aspectRatio(1f)) { editing = s }
+                }
             }
             item {
                 Box(
                     Modifier.fillMaxWidth().aspectRatio(1f)
                         .clip(RoundedCornerShape(Radius.md))
-                        .border(SizeTokens.hairline, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(Radius.md))
+                        .border(SizeTokens.hairline, LocalLilyPalette.current.line2, RoundedCornerShape(Radius.md))
                         .clickable(onClick = onImport),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         Icons.Outlined.Add,
-                        "添加表情",
-                        tint = MaterialTheme.colorScheme.outline,
+                        "导入表情",
+                        tint = LocalLilyPalette.current.ink2,
                         modifier = Modifier.size(32.dp),
                     )
                 }
             }
         }
         Text(
-            "点表情可改标签或删除；删除只影响本机表情库，不涉及聊天记录。",
-            style = CaptionTextStyle,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            "点一张可以改名字、含义、分组和标签；删除只影响本机表情库，不涉及聊天记录。",
+            color = LocalLilyPalette.current.ink3,
+            fontSize = TypeScale.caption.size,
+            lineHeight = TypeScale.caption.line,
             modifier = Modifier.padding(horizontal = Space.xl, vertical = Space.sm),
         )
     }
     editing?.let { s ->
-        StickerEditDialog(s, onTags = { store.setTags(s.id, it); editing = store.stickers.value.firstOrNull { st -> st.id == s.id } },
-            onDelete = { editing = null; deleting = s }, onDismiss = { editing = null })
+        StickerEditDialog(
+            sticker = s,
+            groups = store.selectableGroups(),
+            groupLabel = store::groupLabel,
+            onGroup = { store.setGroup(s.id, it); editing = store.stickers.value.firstOrNull { st -> st.id == s.id } },
+            onTags = { store.setTags(s.id, it); editing = store.stickers.value.firstOrNull { st -> st.id == s.id } },
+            onUpdate = { name, meaning ->
+                store.update(s.id, name, meaning)
+                editing = store.stickers.value.firstOrNull { st -> st.id == s.id }
+            },
+            onDelete = { editing = null; deleting = s },
+            onDismiss = { editing = null },
+        )
     }
     deleting?.let { s ->
+        // 删除前先按聊天记录算出真实引用数；有引用时只摘索引，旧消息里的表情仍能显示。
+        val refs = remember(s.id) { store.referenceCount(s.id) }
         ConfirmDangerDialog(
             title = "删掉这个表情？",
-            text = "只从本机表情库删除，聊天记录里已经发出的不受影响。",
+            text = if (refs > 0) {
+                "聊天记录里有 $refs 条消息用过这个表情。删除后它不再出现在表情面板，" +
+                    "但这 $refs 条旧消息里的表情会保留，聊天记录一条不少。"
+            } else {
+                "只从本机表情库删除，聊天记录里没有用到它，不受影响。"
+            },
             confirmLabel = "删除",
             onConfirm = { store.remove(s.id) },
             onDismiss = { deleting = null },
+        )
+    }
+    if (groupDialog) {
+        LilyDialogFrame(
+            title = "表情分组",
+            onDismiss = { groupDialog = false },
+            confirm = { TextButton(onClick = { groupDialog = false; creatingGroup = true }) { Text("新建分组") } },
+            dismiss = { TextButton(onClick = { groupDialog = false }) { Text("关闭") } },
+        ) {
+            Column(Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                store.editableGroups().forEach { group ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(group.name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { groupDialog = false; renamingGroup = group }) { Text("改名") }
+                    }
+                }
+            }
+            Text(
+                "官方分组按 Unicode 标准固定，不能改名；删除表情不会删掉分组，表情可以在编辑里换组。",
+                style = CaptionTextStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+    if (creatingGroup) {
+        LilyInputDialog(
+            title = "新建分组",
+            initial = "",
+            hint = "按场景起名，比如 安抚、晚安",
+            maxLength = StickerStore.MAX_GROUP_NAME,
+            confirmLabel = "建好",
+            validate = { raw ->
+                val name = raw.trim()
+                when {
+                    name.isEmpty() -> "分组名不能为空"
+                    groups.any { it.name == name } -> "已经有同名分组了"
+                    else -> null
+                }
+            },
+            onDismiss = { creatingGroup = false; groupDialog = true },
+            onConfirm = { store.createGroup(it); creatingGroup = false; groupDialog = true },
+        )
+    }
+    renamingGroup?.let { group ->
+        LilyInputDialog(
+            title = "改分组名",
+            initial = group.name,
+            hint = "最多 ${StickerStore.MAX_GROUP_NAME} 个字",
+            maxLength = StickerStore.MAX_GROUP_NAME,
+            confirmLabel = "改好",
+            validate = { raw ->
+                val name = raw.trim()
+                when {
+                    name.isEmpty() -> "分组名不能为空"
+                    name != group.name && groups.any { it.name == name } -> "已经有同名分组了"
+                    else -> null
+                }
+            },
+            onDismiss = { renamingGroup = null; groupDialog = true },
+            onConfirm = { store.renameGroup(group.id, it); renamingGroup = null; groupDialog = true },
         )
     }
 }
@@ -238,35 +408,74 @@ internal fun StickerLibraryScreen(
 @Composable
 private fun StickerEditDialog(
     sticker: StickerStore.Sticker,
+    groups: List<StickerStore.Group>,
+    groupLabel: (StickerStore.Group) -> String,
+    onGroup: (String) -> Unit,
     onTags: (List<String>) -> Unit,
+    onUpdate: (name: String, meaning: String) -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val palette = LocalLilyPalette.current
+    var name by remember(sticker.id) { mutableStateOf(sticker.name) }
+    var meaning by remember(sticker.id) { mutableStateOf(sticker.meaning) }
     var tags by remember(sticker.id) { mutableStateOf(sticker.tags) }
     val options = (StickerStore.PRESET_TAGS + StickerStore.UNSORTED).distinct()
     LilyDialogFrame(
-        title = sticker.name,
-        onDismiss = onDismiss,
-        confirm = { TextButton(onClick = onDismiss) { Text("完成") } },
+        title = "编辑表情",
+        onDismiss = { onUpdate(name, meaning); onDismiss() },
+        confirm = {
+            TextButton(onClick = { onUpdate(name, meaning); onDismiss() }) { Text("完成") }
+        },
         dismiss = {
             TextButton(onClick = onDelete) {
-                Text("删除", color = MaterialTheme.colorScheme.error)
+                Text("删除", color = palette.danger)
             }
         },
     ) {
-        Text("已发送 ${sticker.uses} 次 · ${if (sticker.animated) "动图" else "静图"}",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("标签", style = MaterialTheme.typography.labelMedium)
+        LilyTextField(
+            value = name,
+            onValueChange = { name = it.take(10) },
+            placeholder = { Text("名字", color = palette.ink3) },
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        LilyTextField(
+            value = meaning,
+            onValueChange = { meaning = it.take(StickerStore.MAX_MEANING) },
+            placeholder = { Text("含义，比如 被夸的时候用", color = palette.ink3) },
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            "已发送 ${sticker.uses} 次 · ${if (sticker.animated) "动图" else "静图"}",
+            color = palette.ink3,
+            fontSize = TypeScale.caption.size,
+            lineHeight = TypeScale.caption.line,
+        )
+        Text("分组", color = palette.ink2, fontSize = TypeScale.label.size, lineHeight = TypeScale.label.line)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+            groups.forEach { group ->
+                LilyChip(
+                    selected = sticker.groupId == group.id,
+                    onClick = { onGroup(group.id) },
+                    label = groupLabel(group),
+                )
+            }
+        }
+        Text("标签", color = palette.ink2, fontSize = TypeScale.label.size, lineHeight = TypeScale.label.line)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
             options.forEach { t ->
-                FilterChip(
+                LilyChip(
                     selected = t in tags,
                     onClick = {
                         val next = if (t in tags) tags - t else tags + t
                         tags = next.ifEmpty { listOf(StickerStore.UNSORTED) }
                         onTags(tags)
                     },
-                    label = { Text(t) },
+                    label = t,
                 )
             }
         }
@@ -317,7 +526,7 @@ internal fun ImageViewer(path: String, onClose: () -> Unit, onSave: () -> Unit, 
                 }
             }
             Row(
-                Modifier.navigationBarsPadding().fillMaxWidth().padding(top = Space.md, bottom = Space.xl),
+                Modifier.navigationBarsPadding().fillMaxWidth().padding(top = Space.lg, bottom = Space.xl),
                 horizontalArrangement = Arrangement.spacedBy(Space.sm),
             ) {
                 OutlinedButton(
@@ -390,7 +599,7 @@ internal fun TrayButton(icon: ImageVector, label: String, active: Boolean, modif
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            Modifier.size(34.dp).clip(RoundedCornerShape(Space.md))
+            Modifier.size(34.dp).clip(RoundedCornerShape(Space.lg))
                 .background(if (active) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
                 .pressClick(pressedScale = 0.90f, onClick = onClick),
             contentAlignment = Alignment.Center,

@@ -3,10 +3,12 @@ package dev.lily.app.ui
 import android.media.audiofx.AcousticEchoCanceler
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -61,6 +63,8 @@ fun ModelsScreen(graph: AppGraph, onBack: () -> Unit) {
     val baseline = remember(settings) { SettingsForm.of(settings) }
     var form by remember { mutableStateOf(baseline) }
     var saved by remember { mutableStateOf(false) }
+    // 自定义接法暂时沿用完整表单；首次进入自动展开，不能只留一个空页面。
+    var showAdvanced by remember { mutableStateOf(baseline.provisioning == dev.lily.app.settings.ProvisioningMode.CUSTOM) }
     var saveError by remember { mutableStateOf<String?>(null) }
     var askSave by remember { mutableStateOf(false) }
     val parsed = form.toSettings()
@@ -89,54 +93,84 @@ fun ModelsScreen(graph: AppGraph, onBack: () -> Unit) {
     BackHandler(onBack = ::leave)
 
     Column(Modifier.fillMaxSize()) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().padding(start = Space.xl, end = Space.page, top = Space.xl),
-        ) {
-            IconButton(onClick = ::leave, modifier = Modifier.size(SizeTokens.touchTarget)) {
+        Box(Modifier.fillMaxWidth().height(SizeTokens.topBar)) {
+            IconButton(
+                onClick = ::leave,
+                modifier = Modifier.align(Alignment.CenterStart).padding(start = Space.sm)
+                    .size(SizeTokens.touchTarget),
+            ) {
                 Icon(
                     Icons.AutoMirrored.Outlined.ArrowBack,
                     contentDescription = stringResource(R.string.back),
-                    tint = palette.ink2,
+                    tint = palette.ink,
                 )
             }
-            Text(stringResource(R.string.models_title), style = MaterialTheme.typography.titleLarge)
+            Text(
+                stringResource(R.string.models_title),
+                style = MaterialTheme.typography.headlineMedium,
+                color = palette.ink,
+                modifier = Modifier.align(Alignment.Center),
+            )
         }
+        HorizontalDivider(thickness = SizeTokens.hairline, color = palette.line)
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState())
-                .padding(start = Space.page, end = Space.page, top = Space.sm, bottom = Space.page),
-            verticalArrangement = Arrangement.spacedBy(Space.block),
+                .padding(horizontal = Space.page)
+                .padding(top = Space.page, bottom = Space.page),
+            verticalArrangement = Arrangement.spacedBy(Space.page),
         ) {
-            SettingsNote(stringResource(R.string.models_subtitle))
+            if (form.provisioning == dev.lily.app.settings.ProvisioningMode.UNIFIED) {
+                UnifiedSection(
+                    form = form.unified,
+                    image = form.image,
+                    onChange = {
+                        form = form.withUnified(it)
+                        saved = false
+                    },
+                    onImageChange = {
+                        form = form.copy(image = it)
+                        saved = false
+                    },
+                    chatTemperature = form.chat.temperature,
+                    onChatTemperatureChange = {
+                        form = form.copy(chat = form.chat.copy(temperature = it))
+                        saved = false
+                    },
+                    chatBaseUrl = form.chat.baseUrl,
+                    onChatBaseUrlChange = {
+                        form = form.copy(chat = form.chat.copy(baseUrl = it))
+                        saved = false
+                    },
+                    chatProtocol = form.chat.protocol,
+                    onChatProtocolChange = {
+                        form = form.copy(chat = form.chat.copy(protocol = it))
+                        saved = false
+                    },
+                    advanced = showAdvanced,
+                    onAdvancedChange = { showAdvanced = it },
+                    modelRequest = form.modelRequest,
+                    onModelRequest = {
+                        form = form.copy(modelRequest = it)
+                        saved = false
+                    },
+                    directory = graph.modelDirectory,
+                    refreshDirectory = { baseUrl, key ->
+                        graph.modelDirectory.refreshIfDue(baseUrl, key, force = true)
+                    },
+                )
+            }
+            if (form.provisioning == dev.lily.app.settings.ProvisioningMode.CUSTOM) {
+                SettingsRow(
+                    title = stringResource(R.string.models_advanced_settings),
+                    value = "",
+                    onClick = { showAdvanced = !showAdvanced },
+                )
+            }
+            if (showAdvanced) {
             SettingsGroup(stringResource(R.string.models_provisioning_title)) {
                 ProvisioningSection(form.provisioning) {
                     form = form.copy(provisioning = it)
                     saved = false
-                }
-            }
-            if (form.provisioning == dev.lily.app.settings.ProvisioningMode.UNIFIED) {
-                SettingsGroup(stringResource(R.string.models_unified_title)) {
-                    UnifiedSection(
-                        form = form.unified,
-                        image = form.image,
-                        onChange = {
-                            form = form.copy(unified = it)
-                            saved = false
-                        },
-                        onImageChange = {
-                            form = form.copy(image = it)
-                            saved = false
-                        },
-                        modelRequest = form.modelRequest,
-                        onModelRequest = {
-                            form = form.copy(modelRequest = it)
-                            saved = false
-                        },
-                        directory = graph.modelDirectory,
-                        refreshDirectory = { baseUrl, key ->
-                            graph.modelDirectory.refreshIfDue(baseUrl, key, force = true)
-                        },
-                    )
                 }
             }
             SettingsGroup(stringResource(R.string.models_usage_title)) {
@@ -282,6 +316,7 @@ fun ModelsScreen(graph: AppGraph, onBack: () -> Unit) {
                         }
                         SettingsNote(stringResource(R.string.settings_realtime_hint))
                     }
+            }
             }
         }
         Surface(color = palette.surface) {

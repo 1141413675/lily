@@ -12,17 +12,14 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -32,11 +29,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import dev.lily.app.R
 import dev.lily.app.settings.ModelVendor
 import dev.lily.app.settings.VendorKind
@@ -44,9 +39,9 @@ import dev.lily.app.settings.VendorKind
 /**
  * 厂商选择器：先分组，再搜索。
  *
- * 厂商已经有二十多家，摊平成一个下拉菜单既长又难找，所以这里做成一张底部抽屉：
- * 顶部是搜索框，下面按「自家模型厂商 / 聚合平台 / 本机与自建」三段排开，
- * 当前选中的那一项打勾并置顶可见。
+ * 厂商有二十多家，按「自家模型厂商 / 聚合平台 / 本机与自建」分组放在卡片里。
+ * 一体化模式展示这一家实际会被接管的能力；自定义模式仍展示接口地址，
+ * 避免把“整包不接管语音/生图”误读成“这家厂商没有语音/生图”。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -54,6 +49,7 @@ internal fun VendorPickerSheet(
     current: ModelVendor,
     onPick: (ModelVendor) -> Unit,
     onDismiss: () -> Unit,
+    unified: Boolean = false,
 ) {
     val palette = LocalLilyPalette.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -73,10 +69,9 @@ internal fun VendorPickerSheet(
         filtered.groupBy { it.kind }
             .toList()
             .sortedBy { (_, list) -> list.first().kindOrder }
-            .map { (kind, list) -> kind to list }
     }
 
-    ModalBottomSheet(
+    LilyModalSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = palette.bg,
@@ -86,7 +81,7 @@ internal fun VendorPickerSheet(
                 stringResource(R.string.models_vendor_sheet_title),
                 style = MaterialTheme.typography.titleLarge,
                 color = palette.ink,
-                modifier = Modifier.padding(bottom = Space.md),
+                modifier = Modifier.padding(bottom = Space.lg),
             )
             LilyTextField(
                 value = query,
@@ -94,11 +89,14 @@ internal fun VendorPickerSheet(
                 placeholder = { Text(stringResource(R.string.models_vendor_search_hint)) },
                 leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
                 modifier = Modifier.fillMaxWidth(),
             )
+            if (unified) {
+                SettingsNote(stringResource(R.string.models_vendor_unified_capability_hint))
+            }
             LazyColumn(
-                Modifier.fillMaxWidth().heightIn(max = SizeTokens.sheetMaxHeight).padding(top = Space.md),
+                Modifier.fillMaxWidth().heightIn(max = SizeTokens.sheetMaxHeight).padding(top = Space.sm),
+                verticalArrangement = Arrangement.spacedBy(Space.lg),
             ) {
                 grouped.forEach { (kind, vendors) ->
                     item(key = "head-${kind.name}") {
@@ -107,18 +105,30 @@ internal fun VendorPickerSheet(
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold,
                             color = palette.ink2,
-                            modifier = Modifier.padding(top = Space.md, bottom = Space.sm),
+                            modifier = Modifier.padding(top = Space.sm, bottom = Space.xs),
                         )
                     }
-                    items(vendors, key = { it.name }) { vendor ->
-                        VendorRow(
-                            vendor = vendor,
-                            selected = vendor == current,
-                            onClick = {
-                                onPick(vendor)
-                                onDismiss()
-                            },
-                        )
+                    item(key = "group-${kind.name}") {
+                        LilyCard {
+                            vendors.forEachIndexed { index, vendor ->
+                                VendorRow(
+                                    vendor = vendor,
+                                    selected = vendor == current,
+                                    unified = unified,
+                                    onClick = {
+                                        onPick(vendor)
+                                        onDismiss()
+                                    },
+                                )
+                                if (index < vendors.lastIndex) {
+                                    HorizontalDivider(
+                                        thickness = SizeTokens.hairline,
+                                        color = palette.line,
+                                        modifier = Modifier.padding(start = Space.xl),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
                 if (grouped.isEmpty()) {
@@ -137,15 +147,28 @@ internal fun VendorPickerSheet(
 }
 
 @Composable
-private fun VendorRow(vendor: ModelVendor, selected: Boolean, onClick: () -> Unit) {
+private fun VendorRow(
+    vendor: ModelVendor,
+    selected: Boolean,
+    unified: Boolean,
+    onClick: () -> Unit,
+) {
     val palette = LocalLilyPalette.current
+    val detail = if (unified) {
+        vendor.unifiedCapabilityLabels(
+            chat = stringResource(R.string.models_vendor_capability_chat),
+            voice = stringResource(R.string.models_vendor_capability_voice),
+            image = stringResource(R.string.models_vendor_capability_image),
+        ).joinToString(" · ")
+    } else {
+        vendor.baseUrl
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(Radius.sm))
             .clickable(onClick = onClick)
-            .heightIn(min = SizeTokens.rowSingle)
-            .padding(horizontal = Space.sm, vertical = Space.sm),
+            .heightIn(min = SizeTokens.rowDouble)
+            .padding(horizontal = Space.xl, vertical = Space.lg),
     ) {
         Column(Modifier.weight(1f)) {
             Text(
@@ -153,11 +176,11 @@ private fun VendorRow(vendor: ModelVendor, selected: Boolean, onClick: () -> Uni
                 style = MaterialTheme.typography.bodyLarge,
                 color = palette.ink,
             )
-            if (vendor.baseUrl.isNotBlank()) {
+            if (detail.isNotBlank()) {
                 Text(
-                    vendor.baseUrl,
+                    detail,
                     style = MaterialTheme.typography.bodySmall,
-                    color = palette.ink2,
+                    color = palette.ink3,
                     modifier = Modifier.padding(top = 2.dp),
                 )
             }
@@ -186,9 +209,11 @@ internal fun SelectedChip(text: String) {
     val palette = LocalLilyPalette.current
     Box(
         Modifier
-            .clip(RoundedCornerShape(Radius.pill))
-            .background(palette.accentSoft)
-            .padding(horizontal = Space.md, vertical = Space.xs),
+            .background(
+                color = palette.accentSoft,
+                shape = RoundedCornerShape(Radius.pill),
+            )
+            .padding(horizontal = Space.lg, vertical = Space.xs),
     ) {
         Text(text, style = MaterialTheme.typography.bodySmall, color = palette.accentOnSoft)
     }

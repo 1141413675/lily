@@ -72,6 +72,23 @@ class ExperienceLogTest {
     }
 
     @Test
+    fun oldEventWithoutRunIdMetaStillLoads() {
+        val now = at(10)
+        val log = log { now }
+        val file = log.fileFor(day)
+        file.parentFile?.mkdirs()
+        file.writeText(
+            """
+            {"id":"old","ts":1700000000000,"actor":"self","channel":"proactive","action":"proactive_silent","summary":"旧记录","outcome":"success"}
+            """.trimIndent() + "\n",
+        )
+
+        val event = log.recent(1).single()
+        assertEquals("old", event.id)
+        assertTrue(event.meta.isEmpty(), "旧事件没有 meta/runId 时应回退为空表，而不是整天读取失败")
+    }
+
+    @Test
     fun recentSpansDaysAndKeepsOnlyTheNewestInOrder() {
         val third = at(9)
         val fourth = at(9, date = day.plusDays(1))

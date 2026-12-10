@@ -14,6 +14,12 @@ class Speaker(
     private val cacheDir: File,
     /** Optional playback level in 0..1. Receives zero when the current playback stops. */
     private val onLevel: ((Float) -> Unit)? = null,
+    /** 流式 PCM 原始数据：用于通话页真实频谱；聊天试听不需要传。 */
+    private val onPcm: ((ByteArray, Int) -> Unit)? = null,
+    /** 普通音频文件拿不到 PCM 时，用系统 Visualizer 的 8 位波形分析；第二个参数为采样率 Hz。 */
+    private val onWaveform: ((ByteArray, Int) -> Unit)? = null,
+    /** 播放停止或被打断时清空频谱。 */
+    private val onSilence: (() -> Unit)? = null,
 ) {
 
     private var player: MediaPlayer? = null
@@ -36,7 +42,10 @@ class Speaker(
     fun writePcm(bytes: ByteArray): Boolean {
         val p = pcm ?: return false
         val ok = p.write(bytes)
-        if (ok) onLevel?.invoke(PcmStreamPlayer.level(bytes))
+        if (ok) {
+            onLevel?.invoke(PcmStreamPlayer.level(bytes))
+            onPcm?.invoke(bytes, bytes.size)
+        }
         return ok
     }
 
@@ -45,6 +54,7 @@ class Speaker(
         pcm?.stop()
         pcm = null
         onLevel?.invoke(0f)
+        onSilence?.invoke()
     }
 
     /** Plays [audio] written to a temporary file. [onDone] runs when playback ends or fails. */
@@ -72,7 +82,10 @@ class Speaker(
         pcm?.stop()
         pcm = null
         val p = player ?: run {
-            if (hadPcm) onLevel?.invoke(0f)
+            if (hadPcm) {
+                onLevel?.invoke(0f)
+                onSilence?.invoke()
+            }
             return
         }
         player = null
@@ -88,6 +101,7 @@ class Speaker(
         if (transient) file?.delete()
         file = null
         onLevel?.invoke(0f)
+        onSilence?.invoke()
     }
 
     private fun start(source: File, transient: Boolean, onDone: () -> Unit) {
@@ -150,6 +164,8 @@ class Speaker(
                     samplingRate: Int,
                 ) {
                     if (this@Speaker.visualizer !== visualizer || waveform.isEmpty()) return
+                    // 回调里的 samplingRate 单位是毫赫兹，频谱分析用 Hz。
+                    onWaveform?.invoke(waveform, samplingRate / 1000)
                     var energy = 0
                     for (byte in waveform) {
                         val sample = (byte.toInt() and 0xff) - 128

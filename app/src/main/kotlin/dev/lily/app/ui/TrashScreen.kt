@@ -1,30 +1,20 @@
 package dev.lily.app.ui
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.lily.app.AppGraph
@@ -66,62 +56,53 @@ internal fun TrashScreen(
     val scope = rememberCoroutineScope()
     var purging by remember { mutableStateOf<TrashEntry?>(null) }
 
-    SettingsSubpage(title = "最近删除", onBack = onBack) {
-        Text(
-            "这些人都还在，只是先住这儿。保留 15 天，到期后真正清空。",
-            style = MaterialTheme.typography.bodyMedium,
-            color = palette.ink2,
-        )
-        Spacer(Modifier.height(Space.page))
+    LilySubpage(title = "最近删除", onBack = onBack) {
+        LilySection {
+            Text(
+                "这些人都还在，只是先住这儿。保留 15 天，到期后真正清空。",
+                color = palette.ink3,
+                fontSize = TypeScale.caption.size,
+                lineHeight = TypeScale.caption.line,
+            )
+        }
 
         if (trash.isEmpty()) {
             LilyEmptyState(
                 "现在没有人在这里。",
-                Modifier.fillMaxWidth().padding(vertical = Space.block),
+                Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = Space.xxl),
                 icon = Icons.Outlined.DeleteOutline,
             )
-        }
-
-        trash.forEach { entry ->
-            val portrait = graph.conversation(entry.id)?.portrait ?: graph.portrait
-            Row(
-                Modifier.fillMaxWidth().padding(vertical = Space.md),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Space.lg),
-            ) {
-                PortraitAvatar(graph, SizeTokens.avatarLg, store = portrait)
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        entry.name,
-                        style = bodyStyle,
-                        fontWeight = FontWeight.Medium,
-                        color = palette.ink,
-                    )
-                    Text(
-                        "还有 ${remainingDays(entry.deletedAt)} 天",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.ink2,
-                    )
-                }
-                // §2：danger 一屏最多一次——列表里不出现红色，真正的危险操作
-                // 放在确认弹窗里；「恢复」是次按钮（surface2 底 + ink 字）。
-                TextButton(
-                    modifier = Modifier.tapTarget(),
-                    onClick = { scope.launch { graph.restoreAgent(entry.id) } },
-                    colors = ButtonDefaults.textButtonColors(contentColor = palette.ink),
-                ) {
-                    Text("恢复")
-                }
-                TextButton(
-                    modifier = Modifier.tapTarget(),
-                    onClick = { purging = entry },
-                    colors = ButtonDefaults.textButtonColors(contentColor = palette.ink),
-                ) {
-                    Text("彻底删除")
+        } else {
+            LilySection {
+                LilyList {
+                    trash.forEach { entry ->
+                        val portrait = graph.conversation(entry.id)?.portrait ?: graph.portrait
+                        LilyRow(
+                            title = entry.name,
+                            subtitle = "还有 ${remainingDays(entry.deletedAt)} 天",
+                            showChevron = false,
+                            leading = {
+                                PortraitAvatar(graph, SizeTokens.avatarLg, store = portrait)
+                            },
+                            trailing = {
+                                LilyTextButton(
+                                    text = "恢复",
+                                    onClick = { scope.launch { graph.restoreAgent(entry.id) } },
+                                )
+                                // §2：danger 一屏最多一次——真正的删除在确认弹窗里。
+                                LilyIconButton(
+                                    icon = Icons.Outlined.DeleteOutline,
+                                    contentDescription = "彻底删除${entry.name}",
+                                    onClick = { purging = entry },
+                                    tone = IconButtonTone.GHOST,
+                                )
+                            },
+                        )
+                    }
                 }
             }
-            HorizontalDivider(color = palette.line)
         }
+        Spacer(Modifier.height(Space.xxl))
     }
 
     purging?.let { entry ->
@@ -144,6 +125,3 @@ private fun remainingDays(deletedAt: Long?): Int {
     val left = TRASH_KEEP_MS - (System.currentTimeMillis() - since)
     return ((left + 86_399_999L) / 86_400_000L).toInt().coerceAtLeast(0)
 }
-
-/** Compose 的 typography 没有 body，与工程内其它页保持同一口径，直接取 TypeScale。 */
-private val bodyStyle = TextStyle(fontSize = TypeScale.body.size, lineHeight = TypeScale.body.line)

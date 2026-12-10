@@ -9,21 +9,26 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +54,8 @@ import androidx.compose.ui.unit.dp
 import dev.lily.api.ModelConfig
 import dev.lily.api.ModelDirectory
 import dev.lily.api.ModelRole
+import dev.lily.llm.LlmCapabilities
+import dev.lily.llm.TemperatureRule
 import dev.lily.app.R
 import dev.lily.app.settings.ArkCatalog
 import dev.lily.app.settings.ModelRequestSettings
@@ -81,7 +88,7 @@ internal fun ProvisioningSection(
     Row(
         Modifier
             .fillMaxWidth()
-            .background(palette.surfaceLow, RoundedCornerShape(Radius.md))
+            .background(palette.surface2, RoundedCornerShape(Radius.md))
             .clickable { sheet = true }
             .padding(horizontal = Space.xl, vertical = Space.lg),
         verticalAlignment = Alignment.CenterVertically,
@@ -134,7 +141,7 @@ private fun ProvisioningPickerSheet(
 ) {
     val palette = LocalLilyPalette.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
+    LilyModalSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = palette.bg,
@@ -144,14 +151,14 @@ private fun ProvisioningPickerSheet(
                 stringResource(R.string.models_provisioning_sheet_title),
                 style = MaterialTheme.typography.titleLarge,
                 color = palette.ink,
-                modifier = Modifier.padding(bottom = Space.md),
+                modifier = Modifier.padding(bottom = Space.lg),
             )
             ProvisioningMode.entries.forEach { mode ->
                 Row(
                     Modifier
                         .fillMaxWidth()
                         .clickable { onPick(mode) }
-                        .padding(vertical = Space.md),
+                        .padding(vertical = Space.lg),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
@@ -204,6 +211,16 @@ internal fun UnifiedSection(
     image: dev.lily.app.settings.ImageSettings,
     onChange: (SettingsForm.UnifiedForm) -> Unit,
     onImageChange: (dev.lily.app.settings.ImageSettings) -> Unit,
+    /** 温度属于聊天模型配置；一体化模式继续复用同一份持久化字段。 */
+    chatTemperature: String = "",
+    onChatTemperatureChange: (String) -> Unit = {},
+    chatBaseUrl: String = "",
+    onChatBaseUrlChange: (String) -> Unit = {},
+    chatProtocol: dev.lily.api.ApiProtocol = dev.lily.api.ApiProtocol.OPENAI,
+    onChatProtocolChange: (dev.lily.api.ApiProtocol) -> Unit = {},
+    /** 低频诊断与高级模型项默认折叠，主页面只保留设计稿里的四组。 */
+    advanced: Boolean = false,
+    onAdvancedChange: (Boolean) -> Unit = {},
     /** 请求层的用户选择：思考强度 / 图片精细度。 */
     modelRequest: ModelRequestSettings = ModelRequestSettings(),
     onModelRequest: (ModelRequestSettings) -> Unit = {},
@@ -213,6 +230,7 @@ internal fun UnifiedSection(
 ) {
     var vendorMenu by remember { mutableStateOf(false) }
     var showKey by remember { mutableStateOf(false) }
+    var showConnection by remember { mutableStateOf(false) }
     // 模型选择走底部抽屉（DESIGN.md §7）：模型有二十来个，
     // 下拉菜单既长又难找，还会被窗口高度裁掉一半。
     var picking by remember { mutableStateOf<dev.lily.app.settings.ModelPurpose?>(null) }
@@ -247,48 +265,268 @@ internal fun UnifiedSection(
         }
     }
 
-    FieldLabel(stringResource(R.string.models_unified_vendor)) {
-        OutlinedButton(onClick = { vendorMenu = true }, modifier = Modifier.fillMaxWidth()) {
-            Text(form.vendor.displayName, modifier = Modifier.weight(1f))
-            Icon(Icons.Filled.ArrowDropDown, contentDescription = stringResource(R.string.models_pick_vendor))
+    ModelPageGroup(stringResource(R.string.models_vendor_title)) {
+        Column(Modifier.fillMaxWidth()) {
+            HorizontalDivider(thickness = SizeTokens.hairline, color = LocalLilyPalette.current.line)
+            val vendors = ModelVendor.unifiedFeatured +
+                if (form.vendor in ModelVendor.unifiedFeatured) emptyList() else listOf(form.vendor)
+            vendors.forEach { vendor ->
+                VendorDesignRow(
+                    vendor = vendor,
+                    selected = form.vendor == vendor,
+                    onClick = { onChange(form.switchVendor(vendor)) },
+                )
+                HorizontalDivider(thickness = SizeTokens.hairline, color = LocalLilyPalette.current.line)
+            }
+            // 26 家厂商全部保留；主界面只摊开设计稿示例的三家，其余从这里搜索选择。
+            SettingsRow(
+                title = stringResource(R.string.models_vendor_all),
+                onClick = { vendorMenu = true },
+                value = "",
+            )
+            HorizontalDivider(thickness = SizeTokens.hairline, color = LocalLilyPalette.current.line)
         }
     }
     if (vendorMenu) {
         VendorPickerSheet(
             current = form.vendor,
+            unified = true,
             onPick = { onChange(form.switchVendor(it)) },
             onDismiss = { vendorMenu = false },
         )
     }
 
-    LilyTextField(
-        value = form.apiKey,
-        onValueChange = { onChange(form.copy(apiKey = it)) },
-        label = { Text(stringResource(R.string.models_unified_api_key)) },
-        visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-        trailingIcon = {
-            IconButton(onClick = { showKey = !showKey }) {
-                Icon(
-                    if (showKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                    contentDescription = stringResource(
-                        if (showKey) R.string.settings_hide_key else R.string.settings_show_key,
-                    ),
+    ModelPageGroup(stringResource(R.string.models_section_models)) {
+        Column(Modifier.fillMaxWidth()) {
+            HorizontalDivider(thickness = SizeTokens.hairline, color = LocalLilyPalette.current.line)
+            SettingsRow(
+                title = stringResource(R.string.models_chat_model),
+                value = ArkCatalog.byId(form.chatModel)?.displayName ?: form.chatModel,
+                onClick = { picking = dev.lily.app.settings.ModelPurpose.CHAT },
+                modifier = Modifier,
+            )
+            HorizontalDivider(thickness = SizeTokens.hairline, color = LocalLilyPalette.current.line)
+            if (provider.isVolcano || provider.isDeepSeek) {
+                SettingsRow(
+                    title = stringResource(R.string.models_voice_asr),
+                    value = when {
+                        provider.isDeepSeek -> stringResource(R.string.models_voice_native_deepseek)
+                        else -> voiceModelLabel(form.asrModel)
+                    },
+                    onClick = if (provider.isVolcano) ({ pickingAsr = true }) else null,
+                    modifier = Modifier,
+                )
+                HorizontalDivider(thickness = SizeTokens.hairline, color = LocalLilyPalette.current.line)
+                SettingsRow(
+                    title = stringResource(R.string.models_voice_tts),
+                    value = when {
+                        provider.isDeepSeek -> stringResource(R.string.models_voice_native_deepseek)
+                        else -> form.ttsVendor.displayName
+                    },
+                    onClick = if (provider.isVolcano) ({ pickingVoice = true }) else null,
+                    modifier = Modifier,
+                )
+            } else {
+                SettingsRow(
+                    title = stringResource(R.string.models_voice_asr),
+                    value = stringResource(R.string.models_capability_shared),
+                    modifier = Modifier,
+                )
+                HorizontalDivider(thickness = SizeTokens.hairline, color = LocalLilyPalette.current.line)
+                SettingsRow(
+                    title = stringResource(R.string.models_voice_tts),
+                    value = stringResource(R.string.models_capability_shared),
+                    modifier = Modifier,
                 )
             }
-        },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth(),
+            HorizontalDivider(thickness = SizeTokens.hairline, color = LocalLilyPalette.current.line)
+        }
+    }
+
+    val temperatureProtocol = if (form.apiKey.isNotBlank() && form.vendor != ModelVendor.CUSTOM) {
+        form.vendor.protocol
+    } else {
+        chatProtocol
+    }
+    val temperatureValid = chatTemperature.isBlank() ||
+        dev.lily.app.settings.SettingsForm.parseTemperature(chatTemperature, temperatureProtocol) != null
+    val chatConfig = remember(form.vendor, form.chatModel, form.apiKey, chatTemperature, temperatureProtocol) {
+        ModelConfig(
+            role = ModelRole.CHAT,
+            baseUrl = form.vendor.baseUrl,
+            model = form.chatModel,
+            apiKey = form.apiKey,
+            temperature = chatTemperature.toDoubleOrNull(),
+            protocol = temperatureProtocol,
+            family = form.vendor.takeIf { it != ModelVendor.CUSTOM }?.family,
+        )
+    }
+    val temperatureRule = remember(chatConfig) { LlmCapabilities.temperatureRule(chatConfig) }
+    val temperatureEnabled = temperatureRule is TemperatureRule.Free || temperatureRule is TemperatureRule.Clamped
+    ModelPageGroup(stringResource(R.string.models_section_parameters)) {
+        LilyCard {
+            Column(Modifier.padding(Space.xl)) {
+                Text(
+                    stringResource(R.string.settings_temperature),
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = LocalLilyPalette.current.ink,
+                )
+                if (temperatureEnabled) {
+                    val range = (temperatureRule as? TemperatureRule.Clamped)?.range
+                        ?: SettingsForm.temperatureRange(temperatureProtocol)
+                    val current = chatTemperature.trim().toDoubleOrNull()
+                        ?.coerceIn(range.start, range.endInclusive)
+                        ?: 0.6.coerceIn(range.start, range.endInclusive)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = Space.sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Space.lg),
+                    ) {
+                        SettingsValue(stringResource(R.string.models_temperature_stable))
+                        TemperatureSlider(
+                            value = current.toFloat(),
+                            range = range.start.toFloat()..range.endInclusive.toFloat(),
+                            onValueChange = { onChatTemperatureChange(formatTemperature(it.toDouble())) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        SettingsValue(stringResource(R.string.models_temperature_lively))
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = Space.sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SettingsValue(
+                            chatTemperature.trim().toDoubleOrNull()?.let { formatTemperature(it) }
+                                ?: stringResource(R.string.models_temperature_default),
+                            Modifier.weight(1f),
+                        )
+                        if (chatTemperature.isNotBlank()) {
+                            TextButton(onClick = { onChatTemperatureChange("") }) {
+                                Text(stringResource(R.string.models_temperature_reset))
+                            }
+                        }
+                    }
+                }
+                if (temperatureEnabled && !temperatureValid) {
+                    SettingsNote(
+                        stringResource(R.string.settings_invalid_number),
+                        Modifier.padding(top = Space.sm),
+                    )
+                }
+                val note = when (val rule = temperatureRule) {
+                    TemperatureRule.Free -> null
+                    is TemperatureRule.Clamped -> "可调范围 ${formatTemperature(rule.range.start)}–${formatTemperature(rule.range.endInclusive)}，超出会夹到范围内再发。"
+                    is TemperatureRule.Fixed -> rule.note
+                    is TemperatureRule.Unsupported -> rule.note
+                }
+                note?.let { SettingsNote(it, Modifier.padding(top = Space.sm)) }
+            }
+        }
+    }
+
+    ModelPageGroup(null) {
+        Column(Modifier.fillMaxWidth()) {
+            HorizontalDivider(thickness = SizeTokens.hairline, color = LocalLilyPalette.current.line)
+            SettingsRow(
+                title = stringResource(R.string.settings_base_url),
+                value = if (form.vendor == ModelVendor.CUSTOM) {
+                    "自定义"
+                } else {
+                    runCatching { java.net.URI(form.vendor.baseUrl).host }
+                        .getOrNull() ?: form.vendor.baseUrl
+                },
+                onClick = { showConnection = !showConnection },
+                modifier = Modifier,
+            )
+            HorizontalDivider(thickness = SizeTokens.hairline, color = LocalLilyPalette.current.line)
+            SettingsRow(
+                title = stringResource(R.string.models_unified_api_key),
+                value = stringResource(
+                    if (form.apiKey.isBlank()) R.string.models_key_not_saved else R.string.models_key_saved,
+                ),
+                onClick = { showConnection = !showConnection },
+                modifier = Modifier,
+            )
+            HorizontalDivider(thickness = SizeTokens.hairline, color = LocalLilyPalette.current.line)
+        }
+    }
+
+    if (showConnection) {
+        LilyCard {
+            Column(Modifier.padding(Space.xl), verticalArrangement = Arrangement.spacedBy(Space.lg)) {
+                LilyTextField(
+                    value = form.apiKey,
+                    onValueChange = { onChange(form.copy(apiKey = it)) },
+                    label = { Text(stringResource(R.string.models_unified_api_key)) },
+                    visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                    trailingIcon = {
+                        IconButton(onClick = { showKey = !showKey }) {
+                            Icon(
+                                if (showKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                contentDescription = stringResource(
+                                    if (showKey) R.string.settings_hide_key else R.string.settings_show_key,
+                                ),
+                            )
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                SettingsNote(form.vendor.keyHintText)
+                SettingsNote(
+                    stringResource(
+                        when {
+                            provider.isDeepSeek -> R.string.models_unified_key_hint_deepseek
+                            provider.looksLikeArkOnlyKey -> R.string.models_unified_key_hint_ark
+                            else -> R.string.models_unified_key_hint
+                        },
+                    ),
+                )
+                if (form.vendor == ModelVendor.CUSTOM) {
+                    LilyTextField(
+                        value = chatBaseUrl,
+                        onValueChange = onChatBaseUrlChange,
+                        label = { Text(stringResource(R.string.settings_base_url)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    LilyTextField(
+                        value = form.chatModel,
+                        onValueChange = { onChange(form.copy(chatModel = it)) },
+                        label = { Text(stringResource(R.string.settings_model)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
+                        FilterChip(
+                            selected = chatProtocol == dev.lily.api.ApiProtocol.OPENAI,
+                            onClick = {
+                                onChatProtocolChange(dev.lily.api.ApiProtocol.OPENAI)
+                            },
+                            label = { Text(stringResource(R.string.models_protocol_openai)) },
+                        )
+                        FilterChip(
+                            selected = chatProtocol == dev.lily.api.ApiProtocol.ANTHROPIC,
+                            onClick = {
+                                onChatProtocolChange(dev.lily.api.ApiProtocol.ANTHROPIC)
+                            },
+                            label = { Text(stringResource(R.string.models_protocol_anthropic)) },
+                        )
+                    }
+                    SettingsNote(stringResource(R.string.models_protocol_hint))
+                }
+            }
+        }
+    }
+
+    SettingsRow(
+        title = stringResource(R.string.models_advanced_settings),
+        description = stringResource(R.string.models_advanced_hint),
+        onClick = { onAdvancedChange(!advanced) },
     )
-    SettingsNote(
-        stringResource(
-            when {
-                provider.isDeepSeek -> R.string.models_unified_key_hint_deepseek
-                provider.looksLikeArkOnlyKey -> R.string.models_unified_key_hint_ark
-                else -> R.string.models_unified_key_hint
-            },
-        ),
-    )
+    if (advanced) {
     if (provider.isVolcano) {
         SettingsNote(
             "建议给 Lily 单独建一把 Key（命名如 lily-android），资源范围只勾选 Lily 用到的模型。\n" +
@@ -413,15 +651,6 @@ internal fun UnifiedSection(
         onChange = { onChange(form.copy(chatModel = it)) },
         onPick = { picking = dev.lily.app.settings.ModelPurpose.CHAT },
     )
-    val chatConfig = remember(form.vendor, form.chatModel, form.apiKey) {
-        ModelConfig(
-            role = ModelRole.CHAT,
-            baseUrl = form.vendor.baseUrl,
-            model = form.chatModel,
-            apiKey = form.apiKey,
-            family = form.vendor.takeIf { it != ModelVendor.CUSTOM }?.family,
-        )
-    }
     ModelDirectoryNotice(
         directory = directory,
         modelId = form.chatModel,
@@ -468,7 +697,9 @@ internal fun UnifiedSection(
         request = modelRequest,
         onChange = onModelRequest,
     )
-    // 发图：只有服务方真有这个接口才在这里挑。
+    }
+
+    // 选择抽屉不属于高级设置正文：首屏的模型行也要能打开。
     // 识别版本抽屉：1.0 / 2.0 两套资源，分别开通。
     if (pickingAsr) {
         VoiceVersionSheet(
@@ -541,6 +772,7 @@ internal fun UnifiedSection(
         )
     }
 
+    if (advanced) {
     if (provider.supportsImage) {
         UnifiedModelField(
             label = stringResource(R.string.models_ark_model_image),
@@ -592,6 +824,157 @@ internal fun UnifiedSection(
     }
 
     VendorCapabilitySummary(form, image, onImageChange)
+    }
+}
+
+/** 模型页专用分组：标题下只留 8dp，列表行之间不再额外插入 12dp。 */
+@Composable
+private fun ModelPageGroup(
+    title: String?,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    SettingsGroup(title = title, contentSpacing = 0.dp, content = content)
+}
+
+/** 温度数值按一位小数显示；拖动时不会产生一长串浮点尾数。 */
+private fun formatTemperature(value: Double): String =
+    if (value % 1.0 == 0.0) value.toInt().toString() else String.format(java.util.Locale.US, "%.1f", value)
+
+/** 设计稿的 2dp 细轨道；保留 Material Slider 的手势、语义与热区。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TemperatureSlider(
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalLilyPalette.current
+    androidx.compose.material3.Slider(
+        value = value,
+        onValueChange = { onValueChange((Math.round(it * 10) / 10f)) },
+        valueRange = range,
+        modifier = modifier.heightIn(min = 32.dp),
+        colors = androidx.compose.material3.SliderDefaults.colors(
+            thumbColor = palette.ink,
+            activeTrackColor = palette.ink,
+            inactiveTrackColor = palette.surface3,
+            activeTickColor = androidx.compose.ui.graphics.Color.Transparent,
+            inactiveTickColor = androidx.compose.ui.graphics.Color.Transparent,
+            disabledThumbColor = palette.line2,
+            disabledActiveTrackColor = palette.line2,
+            disabledInactiveTrackColor = palette.surface3,
+        ),
+        thumb = {
+            Box(
+                Modifier.size(12.dp)
+                    .background(palette.ink, RoundedCornerShape(Radius.pill)),
+            )
+        },
+        track = {
+            val fraction = ((value - range.start) / (range.endInclusive - range.start))
+                .coerceIn(0f, 1f)
+            Box(
+                Modifier.fillMaxWidth().height(2.dp)
+                    .background(palette.surface3, RoundedCornerShape(Radius.pill)),
+            ) {
+                Box(
+                    Modifier.fillMaxWidth(fraction).height(2.dp)
+                        .background(palette.ink, RoundedCornerShape(Radius.pill)),
+                )
+            }
+        },
+    )
+}
+
+@Composable
+private fun VendorDesignRow(
+    vendor: ModelVendor,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val palette = LocalLilyPalette.current
+    Row(
+        Modifier.fillMaxWidth()
+            .clickable(onClick = onClick)
+            .heightIn(min = SizeTokens.rowSingle)
+            .padding(vertical = Space.lg),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.lg),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                vendor.displayName,
+                style = MaterialTheme.typography.bodyLarge,
+                color = palette.ink,
+            )
+            Text(
+                vendor.unifiedCapabilityLabels(
+                    chat = stringResource(R.string.models_vendor_capability_chat),
+                    voice = stringResource(R.string.models_vendor_capability_voice),
+                    image = stringResource(R.string.models_vendor_capability_image),
+                ).joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.ink3,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+        DesignCheck(selected)
+    }
+}
+
+/** 设计稿里的 22dp 圆形勾选：选中黑底白勾，未选中只有发丝圆圈。 */
+@Composable
+private fun DesignCheck(selected: Boolean) {
+    val palette = LocalLilyPalette.current
+    Box(
+        Modifier.size(22.dp)
+            .background(
+                if (selected) palette.ink else androidx.compose.ui.graphics.Color.Transparent,
+                RoundedCornerShape(Radius.pill),
+            )
+            .border(
+                SizeTokens.hairline,
+                if (selected) palette.ink else palette.line2,
+                RoundedCornerShape(Radius.pill),
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (selected) {
+            Icon(
+                Icons.Outlined.Check,
+                contentDescription = stringResource(R.string.models_vendor_selected),
+                tint = palette.surface,
+                modifier = Modifier.size(14.dp),
+            )
+        }
+    }
+}
+
+/** 设计稿模型/接口行：标题在左，当前值在右，箭头只在可点击时出现。 */
+@Composable
+internal fun SettingsRow(
+    title: String,
+    value: String,
+    onClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    SettingsRow(
+        title = title,
+        onClick = onClick,
+        trailing = {
+            SettingsValue(value, Modifier.weight(1f, fill = false))
+            if (onClick != null) {
+                Icon(
+                    Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = LocalLilyPalette.current.ink3,
+                    modifier = Modifier.size(IconSize.sm),
+                )
+            }
+        },
+        modifier = modifier,
+    )
 }
 
 /** 这套包到底覆盖了哪六项、每项归谁；切换服务方时它们一起换。 */
@@ -929,7 +1312,7 @@ private fun ModelPriceBlock(model: dev.lily.app.settings.ArkModel) {
             .fillMaxWidth()
             .padding(top = Space.sm)
             .background(palette.accentSoft, RoundedCornerShape(Radius.sm))
-            .padding(horizontal = Space.lg, vertical = Space.md),
+            .padding(horizontal = Space.lg, vertical = Space.lg),
         verticalArrangement = Arrangement.spacedBy(Space.xs),
     ) {
         Text(

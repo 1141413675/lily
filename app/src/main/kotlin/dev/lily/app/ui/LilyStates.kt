@@ -77,7 +77,7 @@ internal fun LilyEmptyState(
     if (card) {
         Surface(modifier = modifier, shape = RoundedCornerShape(Radius.lg), color = palette.surface) {
             Column(
-                Modifier.fillMaxWidth().padding(Space.block),
+                Modifier.fillMaxWidth().padding(Space.xxl),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(Space.sm),
                 content = content,
@@ -103,10 +103,10 @@ internal fun LilyErrorState(    text: String,
     val palette = LocalLilyPalette.current
     val content: @Composable ColumnScope.() -> Unit = {
         Box(
-            Modifier.size(SizeTokens.touchTarget).background(palette.errorContainer, CircleShape),
+            Modifier.size(SizeTokens.touchTarget).background(palette.dangerSoft, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Filled.ErrorOutline, contentDescription = null, tint = palette.onErrorContainer)
+            Icon(Icons.Filled.ErrorOutline, contentDescription = null, tint = palette.onDangerSoft)
         }
         Text(
             text,
@@ -121,7 +121,7 @@ internal fun LilyErrorState(    text: String,
     if (card) {
         Surface(modifier = modifier, shape = RoundedCornerShape(Radius.lg), color = palette.surface) {
             Column(
-                Modifier.fillMaxWidth().padding(Space.block),
+                Modifier.fillMaxWidth().padding(Space.xxl),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(Space.sm),
                 content = content,
@@ -148,13 +148,13 @@ internal fun LilyErrorNotice(text: String, modifier: Modifier = Modifier) {
     Box(
         modifier
             .fillMaxWidth()
-            .background(palette.errorContainer, RoundedCornerShape(Radius.sm))
-            .padding(horizontal = Space.md, vertical = Space.sm),
+            .background(palette.dangerSoft, RoundedCornerShape(Radius.sm))
+            .padding(horizontal = Space.lg, vertical = Space.sm),
     ) {
         Text(
             text,
             style = MaterialTheme.typography.bodyMedium,
-            color = palette.onErrorContainer,
+            color = palette.onDangerSoft,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         )
     }

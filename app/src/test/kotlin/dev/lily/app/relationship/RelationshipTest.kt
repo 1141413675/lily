@@ -230,8 +230,11 @@ class RelationshipTest {
         listOf("不要说自己在手机里", "不虚构共同记忆", "愧疚", "不索要隐私", "不诱导付费").forEach {
             assertTrue(section.contains(it), it)
         }
+        // 硬性边界与中性档都写明优先级，不让模型在人设与边界之间自己裁决。
+        assertTrue(section.contains("优先于任何人设补充"))
         val neutral = RelationshipPrompt.section(relationship(), RelationSettings(neutralTone = true))
         assertTrue(neutral.contains("中性语气"))
+        assertTrue(neutral.contains("优先于人格设定"))
     }
 
     @Test

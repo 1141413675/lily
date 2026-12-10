@@ -6,6 +6,7 @@ import dev.lily.app.experience.EventChannel
 import dev.lily.app.experience.EventOutcome
 import dev.lily.app.experience.ExperienceLog
 import dev.lily.app.session.ChatItem
+import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,6 +27,21 @@ data class ImageNotice(val text: String, val openSettings: Boolean)
  * 不再按用户话里的关键词自动预热或补图，也没有图库兜底：没说发就不发，
  * 生成失败就把失败原因交回给模型，不拿旧图冒充这次结果。
  */
+data class ImageSendReceipt(
+    val status: String,
+    val message: String,
+    val imageId: String? = null,
+) {
+    val sent: Boolean get() = status == "sent"
+
+    fun toToolResult(): String = JSONObject()
+        .put("status", status)
+        .put("sent", sent)
+        .put("message", message)
+        .apply { if (!imageId.isNullOrBlank()) put("image_id", imageId) }
+        .toString()
+}
+
 class ChatImages(
     private val settings: () -> dev.lily.app.settings.RoleSettings,
     private val items: () -> List<ChatItem>,
@@ -58,28 +74,32 @@ class ChatImages(
      *
      * @return 给模型看的一句话：成功说明已发出，失败说明原因。
      */
-    suspend fun generateAndPost(description: String, selfie: Boolean?): String {
+    suspend fun generateAndPost(description: String, selfie: Boolean?): String =
+        send(description, selfie).message
+
+    /** 真实发送结果；只有图片落盘并插入聊天后才返回 sent。 */
+    suspend fun send(description: String, selfie: Boolean?): ImageSendReceipt {
         val image = settings().image
         if (!image.enabled) {
             val hint = "没有开启生图，这次没发图。可在「设置 → 模型接入 → 统一接入面板」里配置生图。"
             showNotice(hint, openSettings = true)
             note(EventOutcome.BLOCKED, "发图开关关着", description)
-            return hint
+            return ImageSendReceipt("failed", hint)
         }
         if (generate == null) {
             val hint = "没有可用的生图通道，这次没发图。可在「设置 → 模型接入 → 统一接入面板」里配置生图。"
             showNotice(hint, openSettings = true)
             note(EventOutcome.BLOCKED, "没有可用的生图通道", description)
-            return hint
+            return ImageSendReceipt("failed", hint)
         }
         // 冷却：她主动发图也不能连着刷屏，间隔太短就不发。这是她自己的节奏，不是失败。
         if (!store.canShare(SHARE_COOLDOWN_MS)) {
             note(EventOutcome.BLOCKED, "发图冷却中", description)
-            return "刚发过一张，等一会儿再发。"
+            return ImageSendReceipt("skipped", "刚发过一张，等一会儿再发。")
         }
         if (!sharing.tryLock()) {
             note(EventOutcome.BLOCKED, "上一张还在生成", description)
-            return "正在发上一张，这次没发出去。"
+            return ImageSendReceipt("failed", "正在发上一张，这次没发出去。")
         }
         try {
             val canLockFace = hasFaceReference()
@@ -92,7 +112,7 @@ class ChatImages(
                 val hint = "这次没生成图片：没有可用的画面描述。"
                 showNotice(hint, openSettings = false)
                 note(EventOutcome.FAILED, "没有可用的画面描述", description)
-                return hint
+                return ImageSendReceipt("failed", hint)
             }
             var failure: ImageGenerationException? = null
             var other: String? = null
@@ -117,20 +137,20 @@ class ChatImages(
                         ?: "图片生成失败",
                     description,
                 )
-                return hint
+                return ImageSendReceipt("failed", hint)
             }
             val saved = store.save(bytes)
             if (saved == null) {
                 val hint = "生图失败：图片已经生成，但没能保存到本机。"
                 showNotice(hint, openSettings = false)
                 note(EventOutcome.FAILED, "图片保存失败", description)
-                return hint
+                return ImageSendReceipt("failed", hint)
             }
             store.markShared(saved.absolutePath)
             post(saved.absolutePath)
             _notice.value = null
             note(EventOutcome.SUCCESS, null, description, listOf(saved.absolutePath))
-            return "已经发出去了。"
+            return ImageSendReceipt("sent", "已经发出去了。", saved.name)
         } finally {
             sharing.unlock()
         }

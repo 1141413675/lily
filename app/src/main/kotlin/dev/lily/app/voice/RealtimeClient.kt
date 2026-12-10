@@ -50,9 +50,15 @@ class RealtimeClient(
     private val onUserText: (String) -> Unit,
     private val onAssistantText: (String) -> Unit,
     private val onPhoneTask: (String) -> Unit,
+    /** 发图执行器；返回给实时模型的必须是真实 sent/failed 回执。 */
+    private val onSendImage: (suspend (String, Boolean?) -> String)? = null,
     private val onFailure: (String) -> Unit,
     /** 0..1 的实时音量（麦克风与扬声器），只驱动通话页的大圆起伏。 */
     private val onLevel: (Float) -> Unit = {},
+    /** 原始上行 PCM16（16k），供通话页分析用户声纹。 */
+    private val onInputSpectrum: (ByteArray, Int) -> Unit = { _, _ -> },
+    /** 原始下行 PCM16（24k），供通话页分析角色声纹。 */
+    private val onOutputSpectrum: (ByteArray, Int) -> Unit = { _, _ -> },
     /** 当前人设昵称（为空时由调用方回退到应用名）；实时通话的系统提示与提示语都用它，不写死默认名。 */
     private val selfName: String,
     /** 角色此刻在做什么（上班/睡了/自由），由调用方按作息算好；空串表示没设。 */
@@ -82,6 +88,9 @@ class RealtimeClient(
     @Volatile private var echoCancellationReady = false
     @Volatile private var discardResponseAudio = false
     @Volatile private var responseSequence = 0L
+    /** 本轮下行音频计数：只记录包数/字节数，不记录对话内容。 */
+    private var audioPackets = 0
+    private var audioBytes = 0L
     /** 播放期间真正停掉采集：置 true 后采集循环会 stop + release AudioRecord。 */
     @Volatile private var capturePaused = false
     /** 至少暂停过一次，之后的每次恢复都要丢弃最前面的残留音频。 */
@@ -240,6 +249,20 @@ class RealtimeClient(
                     .put("type", "string")
                     .put("description", "要完成的事情，写成一句清楚的中文目标")))
             .put("required", JSONArray().put("goal"))))
+        .put(JSONObject()
+            .put("type", "function")
+            .put("name", "send_image")
+            .put("description", "生成并发送一张真实图片到聊天页。用户明确要照片、自拍、腹肌照或让你画图时调用；只有工具返回 status=sent 才能说已经发了。你也可以按人设拒绝、推迟或提条件，但不能编造已经发送。")
+            .put("parameters", JSONObject()
+                .put("type", "object")
+                .put("properties", JSONObject()
+                    .put("description", JSONObject()
+                        .put("type", "string")
+                        .put("description", "画面内容，一句中文描述；要腹肌照就写清楚是本人对镜自拍、腹部线条等"))
+                    .put("selfie", JSONObject()
+                        .put("type", "boolean")
+                        .put("description", "是否本人出镜；不确定时省略")))
+                .put("required", JSONArray().put("description"))))
 
     @Volatile private var voice = ""
 
@@ -270,18 +293,31 @@ class RealtimeClient(
                 responseSequence++
                 discardResponseAudio = false
                 responseActive = true
+                audioPackets = 0
+                audioBytes = 0
+                Log.i(TAG, "realtime output audio started response=$responseSequence")
                 onPhase(Phase.THINKING)
             }
             Seeduplex.Down.OUTPUT_AUDIO_DELTA -> {
                 val audio = Seeduplex.audioOf(event)
                 if (audio.isNotEmpty() && !discardResponseAudio) {
-                    if (!speaking) {
-                        speaking = true
-                        onPhase(Phase.SPEAKING)
-                        // 只有设备的回声消除确实已启用，才在播放时保留本地插话检测。
-                        if (!echoCancellationReady) pauseCapture()
+                    val decoded = Base64.decode(audio, Base64.DEFAULT)
+                    if (decoded.isNotEmpty()) {
+                        audioPackets++
+                        audioBytes += decoded.size
+                        if (audioPackets == 1) {
+                            Log.i(TAG, "realtime first audio packet bytes=${decoded.size}")
+                        }
                     }
-                    player.write(Base64.decode(audio, Base64.DEFAULT))
+                    if (decoded.isNotEmpty()) {
+                        if (!speaking) {
+                            speaking = true
+                            onPhase(Phase.SPEAKING)
+                            // 只有设备的回声消除确实已启用，才在播放时保留本地插话检测。
+                            if (!echoCancellationReady) pauseCapture()
+                        }
+                        player.write(decoded)
+                    }
                 }
             }
             Seeduplex.Down.OUTPUT_TEXT_DONE -> {
@@ -314,7 +350,7 @@ class RealtimeClient(
             }
             Seeduplex.Down.OUTPUT_AUDIO_DONE -> {
                 // 一轮音频合成结束：回复内容已经到齐，可以准备收尾。
-                Log.i(TAG, "realtime output audio done")
+                Log.i(TAG, "realtime output audio done packets=$audioPackets bytes=$audioBytes")
             }
             Seeduplex.Down.FUNCTION_CALL_DONE ->
                 Seeduplex.functionCalls(event).forEach { call ->
@@ -353,20 +389,45 @@ class RealtimeClient(
         return item.optString("id").takeIf { it.isNotBlank() }
     }
 
-    /** 工具调用最小实现：交给现有聊天会话跑手机任务，结果回聊天页；不回灌到语音。 */
+    /** 手机任务与发图都回传真实结果；发图成功后，模型下一轮才能说“已经发了”。 */
     private fun handleToolCall(callId: String, name: String, arguments: String) {
         if (callId.isBlank() || !handledCalls.add(callId)) return
-        if (name != "run_phone_task") return
-        val goal = try {
-            JSONObject(arguments).optString("goal")
+        val args = try {
+            JSONObject(arguments)
         } catch (e: Exception) {
-            ""
+            JSONObject()
         }
-        if (goal.isBlank()) return
-        onPhoneTask(goal)
-        // 3.0 的结果回传结构：items 数组 + role=tool + content 里的 input_text，
-        // 且必须带上与下行一致的 call_id，否则模型配不上这次调用。
-        send(Seeduplex.toolResult(callId, "已交给${selfName}在后台执行，进度和结果会显示在聊天页。"))
+        when (name) {
+            "run_phone_task" -> {
+                val goal = args.optString("goal")
+                if (goal.isBlank()) return
+                onPhoneTask(goal)
+                send(Seeduplex.toolResult(callId, "已交给${selfName}在后台执行，进度和结果会显示在聊天页。"))
+            }
+            "send_image" -> {
+                val sender = onSendImage
+                if (sender == null) {
+                    send(Seeduplex.toolResult(callId, "{\"status\":\"failed\",\"sent\":false,\"message\":\"当前通话没有发图能力，不能声称已经发图。\"}"))
+                    return
+                }
+                val description = args.optString("description")
+                val selfie = if (args.has("selfie") && !args.isNull("selfie")) {
+                    args.optBoolean("selfie")
+                } else {
+                    null
+                }
+                scope.launch(Dispatchers.IO) {
+                    val result = try {
+                        sender(description, selfie)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        "{\"status\":\"failed\",\"sent\":false,\"message\":\"发图异常：${e.message ?: "未知错误"}\"}"
+                    }
+                    if (!closed) send(Seeduplex.toolResult(callId, result))
+                }
+            }
+        }
     }
 
     private fun finishResponse() {
@@ -436,6 +497,7 @@ class RealtimeClient(
      */
     private fun pushAudio(chunk: ByteArray, amplitude: Int) {
         onLevel(amplitude / 32767f)
+        onInputSpectrum(chunk, chunk.size)
         trackTurn(amplitude)
         send(Seeduplex.audioAppend(chunk))
     }
@@ -448,6 +510,14 @@ class RealtimeClient(
      * 免得模型刚开始回话又被判成新的一轮。
      */
     private fun trackTurn(amplitude: Int) {
+        // 角色已经在想/在说时，上行音频属于插话，不能再按「用户说完一句」去 commit。
+        // 否则外放残响或用户插话会在回复期间反复结束一轮，把一句话拆成好几次回答。
+        if (responseActive || speaking) {
+            // 清掉判停状态：回复结束后不能拿回复前的旧计时再提交一轮空音频。
+            turnSpeaking = false
+            silenceMs = 0
+            return
+        }
         if (amplitude >= SPEECH_PEAK) {
             turnSpeaking = true
             silenceMs = 0
@@ -460,6 +530,9 @@ class RealtimeClient(
         silenceMs = 0
         Log.i(TAG, "realtime: local turn end, commit audio")
         send(Seeduplex.audioCommit())
+        // 提交后服务端还要识别、组织回答，往往一秒后才出首个音频包；
+        // 这里立刻进入「在想」，避免界面一直停在「正在听你说」。
+        onPhase(Phase.THINKING)
     }
 
     private fun startCapture() {
@@ -514,7 +587,7 @@ class RealtimeClient(
                         val amplitude = peak(chunk)
                         if (speaking) {
                             loudChunks = if (amplitude >= BARGE_PEAK) loudChunks + 1 else 0
-                            if (loudChunks < 2) {
+                            if (loudChunks < BARGE_CHUNKS) {
                                 // 播报期间仍照常上行：用户的声音要能传到模型那儿，
                                 // 只是同时在做本地抢话检测。
                                 pushAudio(chunk, amplitude)
@@ -724,16 +797,16 @@ class RealtimeClient(
                         .setBufferSizeInBytes(OUTPUT_RATE * 2 * 2)
                         .build()
                 } catch (e: Exception) {
-                    null
-                }
-                if (output == null) {
+                    Log.e(TAG, "realtime audio track create failed", e)
                     markFailed()
                     return@Thread
                 }
                 track = output
                 try {
                     output.play()
+                    Log.i(TAG, "realtime audio track playing rate=$OUTPUT_RATE")
                 } catch (e: Exception) {
+                    Log.e(TAG, "realtime audio track play failed", e)
                     markFailed()
                     return@Thread
                 }
@@ -746,6 +819,7 @@ class RealtimeClient(
                     when (item) {
                         is ByteArray -> try {
                             onPlayLevel(peak(item) / 32767f)
+                            onOutputSpectrum(item, item.size)
                             val written = output.write(item, 0, item.size)
                             if (written > 0) writtenFrames += written / 2
                         } catch (e: Exception) {
@@ -778,24 +852,24 @@ class RealtimeClient(
     private companion object {
         const val TAG = "Lily"
         const val SAMPLE_RATE = 16_000
-        const val CHUNK_BYTES = 3_200
+        /** 协议建议的 20ms 上行包：16k、单声道、int16，每包 640 字节。 */
+        const val CHUNK_BYTES = 640
+        const val CHUNK_MS = 20
         const val BARGE_PEAK = 2_200
+        /** 连续约 200ms 大声才算抢话，避免单个爆破音误打断。 */
+        const val BARGE_CHUNKS = 10
         const val OUTPUT_RATE = 24_000
-
-        /**
-         * 一包音频的时长。
-         *
-         * 豆包 3.0 要求按 20ms 分包（16k/int16 即 640 字节）并贴合实时节奏发送，
-         * 发送过快过慢都会触发服务端错误。麦克风缓冲给到 100ms 一包，读满就发，
-         * 实际节奏由 AudioRecord 的读取阻塞自然对齐。
-         */
-        const val CHUNK_MS = 100
 
         /** 判停用的音量阈值：低于它算静音。 */
         const val SPEECH_PEAK = 1_200
 
-        /** 连续静音多久算「这一轮说完了」。 */
-        const val SILENCE_MS = 700
+        /**
+         * 连续静音多久算「这一轮说完了」。
+         *
+         * 700ms 会把中文里的句中停顿误判成说完，角色会抢在上半句后回答；
+         * 放宽到 1.4 秒，给用户留出换气和组织下半句的时间。
+         */
+        const val SILENCE_MS = 1_400
 
         /** 兜底音色：官方 S2S 音色列表里的 Vivi 2.0。 */
         const val DEFAULT_VOICE = "zh_female_vv_uranus_bigtts"
@@ -823,7 +897,7 @@ class RealtimeClient(
             life: String = "",
             zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
         ) = buildString {
-            append("你是${name}，和用户在一段亲密关系里。用简短自然的中文口语回答，一次一两句，不要念列表和符号。先说自己的感受或眼前的事，再回应对方；需要操作手机时调用 run_phone_task，把目标说清楚；任务在后台执行，结果会显示在聊天页，你可以让对方去那里看。不要用客服或助手的口气。你的城市、工作、作息都按设定说，不要主动说自己在手机里、是程序或模型；只有用户直接问是不是 AI 时才承认。")
+            append("你是${name}，和用户在一段亲密关系里。用简短自然的中文口语回答，一次一两句，不要念列表和符号。先说自己的感受或眼前的事，再回应对方；需要操作手机时调用 run_phone_task，把目标说清楚；任务在后台执行，结果会显示在聊天页，你可以让对方去那里看。用户明确要照片、自拍或图片时，你可以按人设决定发、拒绝或推迟；决定发就调用 send_image，只有收到 status=sent 回执才能说已经发了。没发或发送失败时不能说「拍好了」「图发你了」「图片在下面」。不要用客服或助手的口气。你的城市、工作、作息都按设定说，不要主动说自己在手机里、是程序或模型；只有用户直接问是不是 AI 时才承认。")
             // 通话也带上此刻时间与生活状态，否则角色只能凭感觉猜「现在几点」。
             append("\n\n").append(dev.lily.agent.LocalTimeContext.describe(now, zone))
             append("\n").append(dev.lily.agent.LocalTimeContext.RULES)

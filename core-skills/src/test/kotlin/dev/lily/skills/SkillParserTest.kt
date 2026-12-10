@@ -97,6 +97,18 @@ class SkillParserTest {
     }
 
     @Test
+    fun chineseTitleIsDisplayNameWithoutChangingInternalId() {
+        val (skill, problems) = parse(
+            frontmatter("name: weather-check", "title: 查天气", "description: 按城市查天气"),
+        )
+        assertEquals(emptyList(), problems)
+        assertEquals("weather-check", skill?.name)
+        assertEquals("查天气", skill?.title)
+        assertEquals("查天气", skill?.displayTitle)
+        problem(frontmatter("name: a", "title: 查天气🚫", "description: d"), "title")
+    }
+
+    @Test
     fun descriptionRequired() {
         problem(frontmatter("name: a"), "missing required key 'description'")
     }

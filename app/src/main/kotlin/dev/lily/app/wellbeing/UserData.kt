@@ -118,6 +118,10 @@ object UserData {
             ALL.filter { it.perRole && it.area == DataArea.EXTERNAL }
                 .forEach { add(File(externalRole, it.path)) }
             add(File(filesDir, "chat/$id.json"))
+            // 会话上下文快照与「这一轮还没走完」的标记：主角色和记录放在同一个 chat 目录下，
+            // 非主角色的那份在 agents/<id>/chat/ 里，会随下面的角色目录一起删掉。
+            add(File(filesDir, "chat/$id.memory.json"))
+            add(File(filesDir, "chat/$id.json.turn"))
             add(File(filesDir, "memory-vectors/$id.bin"))
             // 每角色的档案与设置（示例池、钩子等）都在这个目录里。
             add(File(filesDir, "agents/$id"))

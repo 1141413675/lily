@@ -20,20 +20,15 @@ import org.junit.Test
 class DesignTokenGuardTest {
 
     /**
-     * DESIGN.md §3 的字号档位：字号 → 行高。
-     *
-     * 用列表而不是 map——13sp 有两个行高（bodySmall 20 / caption 18），
-     * map 会把前一个覆盖掉。
+     * 设计规范的字号档位：字号 → 行高，六档，行高成对。
      */
     private val scale = listOf(
-        28f to 36f, // display
-        22f to 30f, // title
-        17f to 26f, // headline
-        15f to 24f, // body
-        13f to 20f, // bodySmall
+        30f to 36f, // display
+        22f to 28f, // title
+        17f to 24f, // headline
+        15f to 22f, // body
         13f to 18f, // caption
-        12.5f to 17f, // label
-        11f to 16f, // micro
+        12f to 16f, // label
     )
 
     private fun Typography.styles(): List<Pair<String, androidx.compose.ui.text.TextStyle>> = listOf(

@@ -215,7 +215,7 @@ internal fun CreateAgentScreen(
         val cloneVoices = clones
             .filter { it.vendor == provider }
             .map { PickerVoice(it.uri, it.name, null) }
-        ModalBottomSheet(
+        LilyModalSheet(
             onDismissRequest = { voiceSheet = false },
             sheetState = sheetState,
             containerColor = palette.bg,
@@ -224,7 +224,7 @@ internal fun CreateAgentScreen(
                 Modifier.fillMaxWidth().navigationBarsPadding()
                     .heightIn(max = 560.dp)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = Space.page, vertical = Space.md),
+                    .padding(horizontal = Space.page, vertical = Space.lg),
             ) {
                 Text(
                     "声音",
@@ -232,7 +232,7 @@ internal fun CreateAgentScreen(
                     fontWeight = FontWeight.SemiBold,
                     color = palette.ink,
                 )
-                Spacer(Modifier.height(Space.md))
+                Spacer(Modifier.height(Space.lg))
                 VoicePicker(
                     female = femaleVoices,
                     male = maleVoices,
@@ -288,7 +288,7 @@ internal fun CreateAgentScreen(
                 .padding(horizontal = Space.page),
             verticalArrangement = Arrangement.spacedBy(Space.lg),
         ) {
-            Spacer(Modifier.height(Space.md))
+            Spacer(Modifier.height(Space.lg))
             // ── 头像 ──
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(
@@ -439,13 +439,13 @@ internal fun CreateAgentScreen(
                 maxLines = 10,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Spacer(Modifier.height(Space.md))
+            Spacer(Modifier.height(Space.lg))
         }
 
         // ── 底部：唯一实心主色按钮 ──
         Column(
             Modifier.fillMaxWidth().navigationBarsPadding().imePadding()
-                .padding(horizontal = Space.page, vertical = Space.md),
+                .padding(horizontal = Space.page, vertical = Space.lg),
             verticalArrangement = Arrangement.spacedBy(Space.sm),
         ) {
             Text(

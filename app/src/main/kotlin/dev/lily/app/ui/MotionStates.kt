@@ -23,6 +23,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.center
@@ -229,54 +230,48 @@ internal fun SlidingBar(
 }
 
 /**
- * 语音气泡里的波纹：微信式的三道同心弧，**永远朝右**。
+ * 语音气泡里的音柱：固定的波形，播放时逐根起伏。
  *
- * 早先两侧的图标是镜像的（角色的朝左、我的朝右），于是两个气泡长得完全不一样：
- * 我的那条图标被甩到屏幕最右端、声波朝屏幕外指，像坏了。
- * 现在**两侧完全一样**——图标都在秒数左边、声波都朝右；只靠气泡对齐和尾角区分谁说的。
+ * 没听过的那条整排压淡；「减少动态效果」打开时不起伏，画静止的一排。
  */
 @Composable
-internal fun VoiceWaveform(
-    modifier: Modifier = Modifier,
-    /** 播放中：波纹依次亮起并向外推一点。 */
-    playing: Boolean = false,
+internal fun VoiceBars(
+    playing: Boolean,
+    dimmed: Boolean,
     color: Color = LocalLilyPalette.current.ink2,
-    size: Dp = 18.dp,
-    description: String? = null,
+    modifier: Modifier = Modifier,
+    barCount: Int = 16,
+    width: Dp = 46.dp,
+    height: Dp = 18.dp,
 ) {
     val motion = LocalMotionEnabled.current
-    val transition = rememberInfiniteTransition(label = "voice-wave")
-    val phase by transition.animateFloat(
+    val transition = rememberInfiniteTransition(label = "voice-bars")
+    val animated by transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(Motion.loop, easing = LinearEasing)),
-        label = "voice-wave-phase",
+        label = "voice-bars-phase",
     )
-    Canvas(
-        modifier
-            .size(size)
-            .semantics { if (description != null) contentDescription = description },
-    ) {
-        val w = this.size.width
-        val h = this.size.height
-        // 圆心贴着左侧，声纹从那里一层层往右长。
-        val cx = w * 0.16f
-        val cy = h / 2f
-        val stroke = 1.7.dp.toPx()
-        listOf(0.26f, 0.46f, 0.66f).forEachIndexed { i, factor ->
-            // 播放时三道弧依次亮起，亮的那一道还往外推一点。
-            val u = if (playing) ((phase * 3f - i) % 3f + 3f) % 3f / 3f else 0f
-            val highlight = if (playing) (1f - 2f * u).coerceAtLeast(0f) else 0f
-            val alpha = if (playing) 0.34f + 0.66f * highlight else 0.82f
-            val radius = w * factor * (1f + 0.05f * highlight)
-            drawArc(
+    val phase = if (motion) animated else 0f
+    // 固定种子的波形：同一条语音每次看都是同一排高度，不随播放乱跳。
+    val heights = remember(barCount) {
+        List(barCount) { i -> 0.28f + 0.72f * kotlin.math.abs(kotlin.math.sin(i * 1.7f + 0.6f)) }
+    }
+    Canvas(modifier.size(width = width, height = height)) {
+        val gap = size.width / barCount
+        val alpha = if (dimmed) 0.32f else 0.9f
+        heights.forEachIndexed { i, h ->
+            val boost = if (playing) {
+                0.55f + 0.45f * kotlin.math.abs(kotlin.math.sin((phase * 2f * Math.PI.toFloat()) + i * 0.7f))
+            } else {
+                1f
+            }
+            val barH = size.height * h * boost
+            drawRoundRect(
                 color = color.copy(alpha = alpha),
-                startAngle = -52f,
-                sweepAngle = 104f,
-                useCenter = false,
-                topLeft = Offset(cx - radius, cy - radius),
-                size = Size(radius * 2f, radius * 2f),
-                style = androidx.compose.ui.graphics.drawscope.Stroke(width = stroke, cap = StrokeCap.Round),
+                topLeft = Offset(i * gap + gap * 0.25f, (size.height - barH) / 2f),
+                size = Size(gap * 0.5f, barH),
+                cornerRadius = CornerRadius(gap * 0.25f, gap * 0.25f),
             )
         }
     }

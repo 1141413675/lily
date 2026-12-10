@@ -7,7 +7,6 @@ import dev.lily.app.experience.EventOutcome
 import dev.lily.app.experience.ExperienceLog
 import dev.lily.app.life.CharacterTime
 import dev.lily.app.life.LifeClock
-import dev.lily.app.life.LifeDay
 import dev.lily.app.life.LifeSettings
 import dev.lily.app.schedule.DayPlan
 import dev.lily.app.schedule.SchedulePart
@@ -101,6 +100,7 @@ data class ProactiveSituation(
 }
 
 /** 一次判断的完整结果：触发原因 + 每条规则的实际取值，便于真机上解释「为什么没发」。 */
+@Serializable
 data class ProactiveDiagnosis(
     val now: Long,
     val localTime: String,
@@ -786,7 +786,7 @@ object ProactiveReply {
  * 真的失败（模型没生成、内容被拦）必须带原因，并且由调用方给用户一个可见结果。
  */
 internal object ProactiveEvents {
-    fun silent(log: ExperienceLog?, trigger: ProactiveTrigger, key: String, reason: String, at: Long) {
+    fun silent(log: ExperienceLog?, trigger: ProactiveTrigger, key: String, reason: String, at: Long, runId: String? = null) {
         log?.record(
             actor = EventActor.SELF,
             channel = EventChannel.PROACTIVE,
@@ -794,13 +794,13 @@ internal object ProactiveEvents {
             target = key,
             summary = "有一个开口的机会，但这次决定不说：${trigger.reason}",
             reason = reason.ifBlank { "现在没有合适的由头" },
-            meta = meta(trigger, key),
+            meta = meta(trigger, key, runId),
             at = at,
         )
     }
 
     /** 让路也是她自己的选择：不是规则拦下，而是她看到用户在聊之后决定等一等。 */
-    fun wait(log: ExperienceLog?, trigger: ProactiveTrigger, key: String, reason: String, at: Long) {
+    fun wait(log: ExperienceLog?, trigger: ProactiveTrigger, key: String, reason: String, at: Long, runId: String? = null) {
         log?.record(
             actor = EventActor.SELF,
             channel = EventChannel.PROACTIVE,
@@ -808,24 +808,24 @@ internal object ProactiveEvents {
             target = key,
             summary = "有一个开口的机会，但用户正在对话，她决定先让路：${trigger.reason}",
             reason = reason.ifBlank { "先等一等" },
-            meta = meta(trigger, key),
+            meta = meta(trigger, key, runId),
             at = at,
         )
     }
 
-    fun opening(log: ExperienceLog?, trigger: ProactiveTrigger, key: String, text: String, at: Long) {
+    fun opening(log: ExperienceLog?, trigger: ProactiveTrigger, key: String, text: String, at: Long, runId: String? = null) {
         log?.record(
             actor = EventActor.SELF,
             channel = EventChannel.PROACTIVE,
             action = EventAction.PROACTIVE_OPEN,
             target = key,
             summary = text,
-            meta = meta(trigger, key),
+            meta = meta(trigger, key, runId),
             at = at,
         )
     }
 
-    fun failed(log: ExperienceLog?, trigger: ProactiveTrigger, key: String, reason: String, at: Long) {
+    fun failed(log: ExperienceLog?, trigger: ProactiveTrigger, key: String, reason: String, at: Long, runId: String? = null) {
         log?.record(
             actor = EventActor.SELF,
             channel = EventChannel.PROACTIVE,
@@ -834,20 +834,21 @@ internal object ProactiveEvents {
             summary = "主动开口没有发出去：${trigger.reason}",
             outcome = EventOutcome.FAILED,
             reason = reason.ifBlank { "原因未知" },
-            meta = meta(trigger, key),
+            meta = meta(trigger, key, runId),
             at = at,
         )
     }
 
-    private fun meta(trigger: ProactiveTrigger, key: String): Map<String, String> = buildMap {
+    private fun meta(trigger: ProactiveTrigger, key: String, runId: String?): Map<String, String> = buildMap {
         put("trigger", trigger.reason)
         put("key", key)
+        if (!runId.isNullOrBlank()) put("runId", runId)
     }
 }
 
 /** Prompt text for the relationship section of the system prompt and for proactive openings. */
 object RelationshipPrompt {
-    const val BOUNDARIES = """硬性边界（任何时候都适用）：
+    const val BOUNDARIES = """硬性边界（任何时候都适用，优先于任何人设补充）：
 - 人设里写的身体、外貌、城市、工作、作息就是你真实的生活：照常当作自己的经历来说，不要说自己在手机里、是程序或模型。
 - 只有用户直接问你是不是 AI 时才简短承认，然后自然聊回你们之间；不主动提技术实现。
 - 不虚构共同记忆；共同经历只引用下面列出的内容，没有就说没有。
@@ -861,7 +862,6 @@ object RelationshipPrompt {
         config: RelationSettings,
         today: java.time.LocalDate = java.time.LocalDate.now(),
         now: Long = System.currentTimeMillis(),
-        life: LifeSettings = LifeSettings(),
     ): String = buildString {
         append("## 与用户的关系（只作语气参考，不要逐条复述，也不要主动提起这些数字）\n")
         append("- 你称呼用户：").append(relationship.address).append('\n')
@@ -890,12 +890,10 @@ object RelationshipPrompt {
             append("（只影响语气，不要复述推断过程）\n")
             MoodRules.instruction(mood).takeIf { it.isNotEmpty() }?.let { append("- ").append(it).append('\n') }
         }
-        // 此刻角色在做什么：按角色所在地的作息展开到具体时段（通勤/上班/午休/下班/在家）。
-        LifeDay.promptLine(now, life, CharacterTime.zone(life)).takeIf { it.isNotEmpty() }?.let {
-            append("- 你此刻：").append(it).append('\n')
-        }
         if (config.neutralTone) {
-            append("- 中性语气：不使用亲昵称呼、撒娇或依赖表达，保持礼貌和距离。\n")
+            // 中性模式是降级档，优先级高于人格里的语气与距离感；这里写成一条最终结论，
+            // 不再和「亲近 / 更亲密」并列让模型自己裁决。
+            append("- 中性语气（优先于人格设定里的语气与表达尺度）：不使用亲昵称呼、撒娇或依赖表达，保持礼貌和距离。\n")
         }
         append(BOUNDARIES)
     }
@@ -952,7 +950,7 @@ object RelationshipPrompt {
                 append(" 次选择不主动找他了，很久没有主动开口。要不要借这次机会说点什么，由你自己权衡；不想说也没关系，不用勉强。\n")
             }
             append("只能引用下面档案里的事实；没有的事实不要编造。档案里的城市、工作、作息就是你真实的生活，照常当成自己的生活说，不要解释技术实现，也不要说自己在手机里。")
-            if (config.neutralTone) append("用中性、礼貌的语气。")
+            if (config.neutralTone) append("用中性、礼貌的语气，不使用亲昵称呼或撒娇。")
             append("\n")
             append("如果决定说话，你还可以顺手做一件事：")
             if (canSendImage) append("send_image 给你此刻的样子或眼前的东西发一张图；")
@@ -965,7 +963,7 @@ object RelationshipPrompt {
             append("\n").append(dev.lily.agent.LocalTimeContext.RULES)
             append("\n\n")
             // 角色此刻在做什么：section 里会带上，这里不重复。
-            append(section(relationship, config, today, now = now, life = life))
+            append(section(relationship, config, today, now = now))
         }
 
     /** Deterministic fallback built only from real facts; used when the model is unavailable or its text is rejected. */

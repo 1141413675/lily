@@ -82,7 +82,8 @@ internal fun ScreenEffectLayer(effect: ScreenEffect?, onFinished: () -> Unit) {
 
 private fun particlesFor(effect: ScreenEffect, palette: LilyPalette): List<Particle> {
     val random = Random(effect.ordinal * 97 + 13)
-    val colors = listOf(palette.accent, palette.mood, palette.accentSoft, palette.online)
+    // 特效不带装饰色：中性灰阶 + 已点赞的红色（爱心特效用），不引入新色相。
+    val colors = listOf(palette.ink, palette.ink2, palette.surface3, palette.like)
     val count = when (effect) {
         ScreenEffect.BALLOONS -> 11
         ScreenEffect.CONFETTI -> 42

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -22,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import dev.lily.app.R
@@ -29,7 +31,7 @@ import dev.lily.app.R
 /**
  * 全 App 弹窗的唯一外壳。
  *
- * 标题用 `titleMedium`，正文按 8dp 节奏排；确认在右、取消在左，文案由调用方给。
+ * 16 圆角、`surface` 底；标题 17sp/600，正文按 8dp 节奏排；确认在右、取消在左，文案由调用方给。
  * 各页面不再直写 `AlertDialog`，只描述自己的内容和动作。
  */
 @Composable
@@ -40,9 +42,22 @@ internal fun LilyDialogFrame(
     dismiss: (@Composable () -> Unit)? = null,
     body: @Composable ColumnScope.() -> Unit,
 ) {
+    val palette = LocalLilyPalette.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title, style = MaterialTheme.typography.titleMedium) },
+        shape = RoundedCornerShape(Radius.lg),
+        containerColor = palette.surface,
+        titleContentColor = palette.ink,
+        textContentColor = palette.ink2,
+        title = {
+            Text(
+                title,
+                color = palette.ink,
+                fontSize = TypeScale.headline.size,
+                lineHeight = TypeScale.headline.line,
+                fontWeight = FontWeight.SemiBold,
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(Space.sm), content = body)
         },

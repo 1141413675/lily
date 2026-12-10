@@ -175,7 +175,7 @@ fun PortraitCard(graph: AppGraph, store: PortraitStore = graph.portrait) {
             verticalArrangement = Arrangement.spacedBy(Space.sm),
         ) {
             Text("现在的样子", style = MaterialTheme.typography.titleSmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(Space.md), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.lg), verticalAlignment = Alignment.CenterVertically) {
                 PortraitAvatar(graph, SizeTokens.avatarProfile, store = store)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(

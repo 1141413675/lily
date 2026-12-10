@@ -117,7 +117,7 @@ class HeartEngine(
      * 这里只做机械校验：锁定、限幅、保护线、同轴修复；
      * 「这件事算不算数」由 [HeartJudge] 在调用前决定。
      */
-    fun applyShift(shift: Int, axis: String, now: Long): HeartShiftResult = synchronized(lock) {
+    fun applyShift(shift: Int, axis: String, now: Long, memory: EmotionMemory? = null): HeartShiftResult = synchronized(lock) {
         advance(now)
         val previous = saved.copy()
         if (now < saved.lockUntil) return HeartShiftResult.Rejected(HeartRejectReason.LOCKED)
@@ -143,11 +143,19 @@ class HeartEngine(
         val after = baseline(now) + (target - saved.e)
         if (after < MIN_BPM) return HeartShiftResult.Rejected(HeartRejectReason.LOWER_BOUND)
 
+        // 情绪记忆与基线一起落盘：这件事算数，就把它为什么算数也留下来。
+        val memories = if (memory == null) {
+            saved.memories
+        } else {
+            (saved.memories + memory).takeLast(MAX_EMOTION_MEMORIES)
+        }
+
         saved = saved.copy(
             e = target,
             lockUntil = now + LOCK_MILLIS,
             lastAxis = axis.trim().ifBlank { UNNAMED_AXIS },
             updatedAt = now,
+            memories = memories,
         )
         HeartShiftResult.Applied(previous, saved.copy())
     }

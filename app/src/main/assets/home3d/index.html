@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>小家</title>
+  <style>
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #f7f5f8; }
+    #scene { width: 100%; height: 100%; touch-action: none; }
+    #error { display: none; position: absolute; inset: 0; place-items: center; padding: 32px; color: #5f5666; font: 15px/1.6 system-ui, sans-serif; text-align: center; }
+    #loading { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); padding: 8px 14px; border-radius: 999px; background: rgba(247,245,248,.92); color: #6f6477; font: 13px/1.4 system-ui, sans-serif; pointer-events: none; transition: opacity .2s; }
+  </style>
+</head>
+<body>
+  <div id="scene"></div>
+  <div id="loading">正在打开房间…</div>
+  <div id="error">房间暂时无法显示</div>
+  <script>
+    window.addEventListener('error', (event) => {
+      window.__lastError = event.error?.stack || event.message;
+    });
+    window.addEventListener('unhandledrejection', (event) => {
+      window.__lastError = event.reason?.stack || String(event.reason);
+    });
+  </script>
+  <script type="module" src="room.js"></script>
+</body>
+</html>

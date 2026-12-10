@@ -10,191 +10,201 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * 设计 token 的唯一来源，命名与设计规范一一对应：
- * `--bg / --surface / --surface2 / --ink / --ink2 / --ink3 / --line / --line2 /
- *  --accent / --accent-ink / --accent-soft / --bubble-user / --bubble-agent /
- *  --online / --danger / --mood`。
+ * 设计 token 的唯一来源。
  *
- * 主题「淡紫柔雾百合」：亮色是紫雾白，暗色是紫夜；两套色板各自取值，不做反相。
- * 正文统一避开纯黑，卡片不再靠描边分层，改用柔光与弱阴影。
+ * 全站只有中性灰阶，色相只出现在四处且必须和功能对应：
+ * 在线与已完成（绿）、危险与未读（红）、已点赞（红）、金币与礼物与收藏（金）。
+ * 强调靠反色，不靠色相；层级靠留白、字号和发丝线，不靠色块与阴影。
+ * 黑金（[LuxPalette]）是唯一的金属渐变，只用在钱上：转账支票、礼盒、钱包余额卡。
  */
 data class LilyPalette(
-    /** 当前是不是暗色主题：暗色下卡片靠顶部内高光立边界，不用阴影。 */
+    /** 当前是不是暗色主题。 */
     val isDark: Boolean = false,
     val bg: Color,
     val surface: Color,
+    /** 分组底、输入框、角色气泡。 */
     val surface2: Color,
-    val surfaceLow: Color,
+    /** 按压态、占位块、骨架。 */
+    val surface3: Color,
     val ink: Color,
     val ink2: Color,
     val ink3: Color,
     val line: Color,
     val line2: Color,
+    /** 强调 = 反色：值等于 ink。 */
     val accent: Color,
     val accentInk: Color,
     val accentSoft: Color,
     val accentOnSoft: Color,
     val bubbleUser: Color,
     val bubbleUserInk: Color,
-    /** 透明表示不要气泡底色（A 稿里角色的消息直接落在页面上）。 */
     val bubbleAgent: Color,
     val bubbleAgentInk: Color,
+    /** 在线与已完成：只做图形，不做文字。 */
     val online: Color,
     val danger: Color,
     /** 错误提示卡专用：底色与正文成对给出，暗色下也不会出现深底深字。 */
-    val errorContainer: Color,
-    val onErrorContainer: Color,
-    val mood: Color,
-    /** 通话页专用：接听/挂断都比 accent、danger 更钝，深底上不刺眼。 */
-    val callAccept: Color,
-    val callAcceptInk: Color,
-    val callHangup: Color,
-    val callHangupInk: Color,
+    val dangerSoft: Color,
+    val onDangerSoft: Color,
+    /** 已点赞的爱心。 */
+    val like: Color,
+    /** 金币、礼物、收藏的图形与填充。 */
+    val gold: Color,
+    /** 金币与礼物价格文字。 */
+    val goldInk: Color,
+    /** 弹层遮罩。 */
+    val scrim: Color,
+)
+
+/** 黑金卡一套：转账支票、礼盒、钱包余额卡共用。黑不用纯黑，金只给金额、一条发丝线和 1px 描边。 */
+data class LuxPalette(
+    val bg: Color,
+    /** 漆面高光。 */
+    val bg2: Color,
+    /** 金色发丝线与描边。 */
+    val line: Color,
+    val goldHi: Color,
+    val gold: Color,
+    val goldLo: Color,
+    val ink: Color,
+    val ink2: Color,
+    /** 卡面上一道极淡的白高光。 */
+    val hi: Color,
 )
 
 data class TypeToken(val size: TextUnit, val line: TextUnit)
 
 object DesignTokens {
     val light = LilyPalette(
-        // 中性白场：底色就是纯白，靠一档灰（#FAFAFA / #F0F0F0）分层，不用紫雾。
         bg = Color(0xFFFFFFFF),
         surface = Color(0xFFFFFFFF),
-        surface2 = Color(0xFFF0F0F0),
-        surfaceLow = Color(0xFFFAFAFA),
-        // 近黑正文，17:1 以上，不需要再靠加粗拉开对比。
-        ink = Color(0xFF121212),
-        ink2 = Color(0xFF737373),
-        // 功能性小字（撤回提示、时间、来源标签）仍保持 4.5:1。
-        ink3 = Color(0xFFA8A8A8),
-        line = Color(0xFFDBDBDB),
-        line2 = Color(0xFFC7C7C7),
-        // 紫只做点缀：主按钮、选中态、聚焦边、关系天数、在线点、字标。
-        accent = Color(0xFF6E4D8F),
+        surface2 = Color(0xFFF5F5F5),
+        surface3 = Color(0xFFEBEBEB),
+        ink = Color(0xFF111111),
+        ink2 = Color(0xFF555555),
+        ink3 = Color(0xFF696969),
+        line = Color(0xFFE6E6E6),
+        line2 = Color(0xFFD2D2D2),
+        accent = Color(0xFF111111),
         accentInk = Color(0xFFFFFFFF),
-        accentSoft = Color(0xFFF3ECFA),
-        accentOnSoft = Color(0xFF5A3D78),
-        // 我的气泡是唯一一块常驻浅紫；角色的气泡走中性灰，靠明度区分。
-        bubbleUser = Color(0xFFF3ECFA),
-        bubbleUserInk = Color(0xFF121212),
+        accentSoft = Color(0xFFF5F5F5),
+        accentOnSoft = Color(0xFF111111),
+        // 用户气泡比设计稿的 #111 略浅一档：让白色按压波纹可见，也保留黑白倒挂的关系。
+        bubbleUser = Color(0xFF2B2B30),
+        bubbleUserInk = Color(0xFFFFFFFF),
         bubbleAgent = Color(0xFFF5F5F5),
-        bubbleAgentInk = Color(0xFF121212),
-        // 在线点是柔紫，不再用绿色破坏中性调。
-        online = Color(0xFF8B6BA8),
-        danger = Color(0xFFC2413F),
-        errorContainer = Color(0xFFFDECEC),
-        onErrorContainer = Color(0xFF8C1D18),
-        mood = Color(0xFF8A5C86),
-        callAccept = Color(0xFF6E4D8F),
-        callAcceptInk = Color(0xFFFFFFFF),
-        callHangup = Color(0xFFC2413F),
-        callHangupInk = Color(0xFFFFFFFF),
+        bubbleAgentInk = Color(0xFF111111),
+        online = Color(0xFF2E8B57),
+        danger = Color(0xFFB3261E),
+        dangerSoft = Color(0xFFFBECEA),
+        onDangerSoft = Color(0xFF8C1D18),
+        like = Color(0xFFE5484D),
+        gold = Color(0xFFC26A00),
+        goldInk = Color(0xFF8F5A00),
+        scrim = Color(0x66000000),
     )
 
-    /** 暗色是纯黑场：卡片靠 #1F1F1F 一档灰立边界，不铺紫底。 */
     val dark = LilyPalette(
-        bg = Color(0xFF000000),
-        surface = Color(0xFF000000),
-        surface2 = Color(0xFF161616),
-        surfaceLow = Color(0xFF0A0A0A),
-        ink = Color(0xFFF5F5F5),
-        ink2 = Color(0xFFA8A8A8),
-        ink3 = Color(0xFF737373),
-        line = Color(0xFF202020),
+        isDark = true,
+        bg = Color(0xFF0A0A0A),
+        surface = Color(0xFF0A0A0A),
+        surface2 = Color(0xFF1A1A1A),
+        surface3 = Color(0xFF262626),
+        ink = Color(0xFFF2F2F2),
+        ink2 = Color(0xFFB0B0B0),
+        ink3 = Color(0xFF8C8C8C),
+        line = Color(0xFF242424),
         line2 = Color(0xFF3A3A3A),
-        // 暗场主色是浅丁香：只给按钮、选中、在线点，面积仍然很小。
-        accent = Color(0xFFC7A6E3),
-        accentInk = Color(0xFF1A0E24),
-        accentSoft = Color(0xFF241A30),
-        accentOnSoft = Color(0xFFE2C6F4),
-        bubbleUser = Color(0xFF2A2135),
-        bubbleUserInk = Color(0xFFF5F5F5),
+        accent = Color(0xFFF2F2F2),
+        accentInk = Color(0xFF0A0A0A),
+        accentSoft = Color(0xFF1A1A1A),
+        accentOnSoft = Color(0xFFF2F2F2),
+        bubbleUser = Color(0xFFF2F2F2),
+        bubbleUserInk = Color(0xFF0A0A0A),
         bubbleAgent = Color(0xFF1A1A1A),
-        bubbleAgentInk = Color(0xFFF5F5F5),
-        online = Color(0xFFB08BD0),
+        bubbleAgentInk = Color(0xFFF2F2F2),
+        online = Color(0xFF5FBF8F),
         danger = Color(0xFFE0736B),
-        errorContainer = Color(0xFF3A1F1F),
-        onErrorContainer = Color(0xFFF2C6C2),
-        mood = Color(0xFFD3A0CE),
-        callAccept = Color(0xFFC7A6E3),
-        callAcceptInk = Color(0xFF1A0E24),
-        callHangup = Color(0xFFE0736B),
-        callHangupInk = Color(0xFF1A0E24),
+        dangerSoft = Color(0xFF2E1A19),
+        onDangerSoft = Color(0xFFF2C6C2),
+        like = Color(0xFFFF6369),
+        gold = Color(0xFFF5A524),
+        goldInk = Color(0xFFF5A524),
+        scrim = Color(0x99000000),
     )
 
+    /** 黑金：两套主题共用同一组金色，只换底色与发丝线浓度。 */
+    val luxLight = LuxPalette(
+        bg = Color(0xFF0E0E10),
+        bg2 = Color(0xFF1D1D21),
+        line = Color(0x85D4AF6A),
+        goldHi = Color(0xFFF3DDA6),
+        gold = Color(0xFFD4AF6A),
+        goldLo = Color(0xFFA8823A),
+        ink = Color(0xFFFFFFFF),
+        ink2 = Color(0x99FFFFFF),
+        hi = Color(0x14FFFFFF),
+    )
+
+    val luxDark = LuxPalette(
+        bg = Color(0xFF17171A),
+        bg2 = Color(0xFF26262B),
+        line = Color(0x75D4AF6A),
+        goldHi = Color(0xFFF3DDA6),
+        gold = Color(0xFFD4AF6A),
+        goldLo = Color(0xFFA8823A),
+        ink = Color(0xFFFFFFFF),
+        ink2 = Color(0x9EFFFFFF),
+        hi = Color(0x1AFFFFFF),
+    )
 }
 
 /**
- * 层次：卡片用一层极弱的柔光，浮层（底栏、回到底部）稍高一点。
+ * 字号固定六档：30 / 22 / 17 / 15 / 13 / 12，行高成对给出。
  *
- * 亮色下卡片靠明度差 + 阴影浮起来，不用描边分层。
- * 暗色下表面栈相邻层只有 1.0–1.16:1，单靠明度差分不出边界，
- * 所以暗色额外加一道 1dp 顶部内高光（白 6%）——这是暗色唯一有效的边界手段。
- */
-object Elevation {
-    val card = 2.dp
-    val floating = 3.dp
-
-    /** 暗色表面的顶部内高光：1dp、白 6%。 */
-    val darkTopHighlight = 0.06f
-
-}
-
-/**
- * 字号固定档：28 / 22 / 17 / 15 / 13(caption) / 12.5(label) / 11(micro)，行高成对给出。
- *
- * 下限整体抬高，并按「信息性 / 装饰性」分流：时间戳、状态句、占位说明这类要读的辅助信息走
- * caption（13sp、行高 1.4）；label 只留给按钮、标签、chip；micro 仅用于角标等纯装饰，
- * 不再承载整句话。
+ * 辅助文字不再低于 AA；装饰性小字不再承载信息，所以没有 micro。
  */
 object TypeScale {
-    val display = TypeToken(28.sp, 36.sp)
-    val title = TypeToken(22.sp, 30.sp)
-    val headline = TypeToken(17.sp, 26.sp)
-    val body = TypeToken(15.sp, 24.sp)
-    val bodySmall = TypeToken(13.sp, 20.sp)
-    /** 信息性辅助说明：时间戳、状态句、占位文字。 */
+    val display = TypeToken(30.sp, 36.sp)
+    val title = TypeToken(22.sp, 28.sp)
+    val headline = TypeToken(17.sp, 24.sp)
+    val body = TypeToken(15.sp, 22.sp)
+    /** 说明、时间、来源。 */
     val caption = TypeToken(13.sp, 18.sp)
-    val label = TypeToken(12.5.sp, 17.sp)
-    /** 仅装饰（角标、计数），不用于成句文字。 */
-    val micro = TypeToken(11.sp, 16.sp)
+    /** 标签、角标。 */
+    val label = TypeToken(12.sp, 16.sp)
 
-    // 兼容旧名：页面迁移期间先按新档位取值，后续批次再逐个换成语义名。
+    // M3 槽位的别名，不是新档位：页面按语义名取值，迁移完成后逐个换掉。
     val titleLarge = title
     val titleMedium = body
-    val titleSmall = bodySmall
+    val titleSmall = caption
     val labelMedium = label
-    val labelSmall = micro
+    val labelSmall = label
 }
 
-/** 间距刻度：4/8/10/12/16，外加页面 20、分组 24 与块间距 28。 */
+/** 间距刻度：4 / 8 / 12 / 16，页面 20、分组 24、大区块 32。 */
 object Space {
     val xs = 4.dp
     val sm = 8.dp
-    val md = 10.dp
     val lg = 12.dp
     val xl = 16.dp
     val page = 20.dp
     /** 设置/资料页分组之间的间距。 */
     val group = 24.dp
-    val block = 28.dp
+    /** 大区块之间、空态上下。 */
+    val xxl = 32.dp
     /** 多图拼接的细缝；图片统一裁切后不再按原图尺寸让步。 */
     val imageGap = 2.dp
 }
 
-/**
- * 圆角：与 ins 口径对齐 —— 卡片 16（`lg`）/ 中卡 12（`md`）/ 字段 10（`sm`）；
- * 弹层 28、气泡 18、语音气泡 22，另有语音气泡的尾角 6 与 8。
- */
+/** 圆角：按钮与输入框 8、中卡 12、卡片与对话框 16、气泡 18（贴角 6）、底部弹层 24。 */
 object Radius {
-    val lg = 16.dp
+    val sm = 8.dp
     val md = 12.dp
-    val sm = 10.dp
+    val lg = 16.dp
     val bubble = 18.dp
-    val sheet = 28.dp
     val bubbleTail = 6.dp
-    /** 语音气泡比文字气泡更圆，和波形读秒的柔软感对齐。 */
-    val voiceBubble = 22.dp
-    val voiceTail = 8.dp
+    val sheet = 24.dp
     val pill = 999.dp
 }
 
@@ -202,7 +212,7 @@ object Radius {
 object SizeTokens {
     /**
      * 头像只有四档：头部 28、列表 40、资料 72、通话舞台 112。
-     * 旧名保留为别名，页面迁移期间取值一致，不再出现 26/30/36/44/52/76 这些中间档。
+     * 旧名保留为别名，页面迁移期间取值一致。
      */
     val avatarHeader = 28.dp
     val avatarRow = 40.dp
@@ -217,22 +227,24 @@ object SizeTokens {
     val avatarEntry = avatarRow
     val avatarLg = avatarRow
 
-    val navHeight = 54.dp
-    /** 顶栏高度：LilyTopBar 与二级页顶栏统一 56。 */
+    val navHeight = 56.dp
+    /** 顶栏高度：二级页统一 56。 */
     val topBar = 56.dp
-    /** 一级页（会话、动态、我的）的大标题栏：display 36 行高 + 上下留白，固定 64。 */
+    /** 一级页（会话、动态、我的）的大标题栏，固定 64。 */
     val pageHeader = 64.dp
-    /** 行内转圈：只用于紧贴文字的小号忙碌提示，比 IconSize.sm 再小一档。 */
+    /** 行内转圈：只用于紧贴文字的小号忙碌提示。 */
     val inlineSpinner = 14.dp
-    /** 未读角标：一位数 18、两位数 22，和字高成对。 */
-    val badge = 18.dp
-    val badgeWide = 22.dp
+    /** 未读：8dp 红点，外加 2dp 底色环；不显示数字。 */
+    val unreadDot = 8.dp
+    val unreadRing = 2.dp
     /** 选择器里的格子最小高：音色、供应商这类带说明的选项。 */
     val optionCard = 72.dp
     /** 底部选择器内容的最大高：超过后内部滚动。 */
     val sheetMaxHeight = 460.dp
     /** 所有可点元素的最小热区，视觉图标仍按 IconSize 取 18–20dp。 */
     val touchTarget = 48.dp
+    /** 带框图标按钮的可见圆：热区仍是 48。 */
+    val iconButtonVisual = 36.dp
     /** 列表行最小高：单行、双行（带说明）、会话列表。 */
     val rowSingle = 52.dp
     val rowDouble = 64.dp
@@ -247,18 +259,17 @@ object SizeTokens {
     val bubblePadX = 14.dp
     val bubblePadY = 10.dp
     val bubblePadVoiceY = 13.dp
-    /** 动态图片统一 4:3 居中裁切；长图、竖图不再把一条动态撑高。 */
     /** 单图最高按 4:5 竖图展示；更长的竖图上下留白，不裁切。 */
     const val feedImageMaxAspect = 4f / 5f
 }
 
-/** 动效只有三档时长和一条曲线；另有按压 90ms、环境动画与环境光呼吸的节拍。 */
+/** 动效只有三档时长和一条曲线；另有按压与环境动画的节拍。 */
 object Motion {
-    const val fast = 140
+    const val fast = 120
     const val base = 180
     const val slow = 240
     /** 按压态，比 fast 更快。 */
-    const val press = 90
+    const val press = 80
     /** 环境动画周期（呼吸、渐变）。 */
     const val ambient = 4_000
     /** 循环小动画（在线点、播放波形）的节拍。 */

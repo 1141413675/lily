@@ -146,7 +146,7 @@ internal fun CapabilityResultList(
     val palette = LocalLilyPalette.current
     LilyCard(modifier = modifier.fillMaxWidth()) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.md),
+            Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.lg),
             verticalArrangement = Arrangement.spacedBy(Space.sm),
         ) {
         var firstFailureSeen = false

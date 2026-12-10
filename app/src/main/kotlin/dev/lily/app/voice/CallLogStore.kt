@@ -38,7 +38,7 @@ data class CallLog(
 /**
  * 通话明细：每通电话一个 JSON，放在 `<files>/calls/<startedAt>.json`；
  * 用户侧的每句录音另存在 `<files>/calls/<startedAt>/u-<n>.<ext>`。
- * 聊天列表不再放通话条目，通话记录页直接读这里的 [list]。
+ * 聊天列表只保留一条通话事件，完整逐句明细由通话记录页读这里的 [list]。
  */
 class CallLogStore(private val dir: File) {
 
@@ -53,6 +53,21 @@ class CallLogStore(private val dir: File) {
         val target = File(callDir, "u-$index.$ext")
         return try {
             source.copyTo(target, overwrite = true)
+            target.absolutePath
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** 角色的这一句朗读：合成完后按字节存进通话目录（`a-<index>.<ext>`）。 */
+    fun saveReplyAudio(startedAt: Long, index: Int, bytes: ByteArray): String? {
+        if (startedAt <= 0 || bytes.isEmpty()) return null
+        val callDir = File(dir, startedAt.toString())
+        if (!callDir.exists() && !callDir.mkdirs()) return null
+        val ext = if (bytes.isWavContainer()) "wav" else "mp3"
+        val target = File(callDir, "a-$index.$ext")
+        return try {
+            target.writeBytes(bytes)
             target.absolutePath
         } catch (e: Exception) {
             null

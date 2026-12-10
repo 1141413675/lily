@@ -65,7 +65,7 @@ internal fun ModelPickerSheet(
         }
     }
 
-    ModalBottomSheet(
+    LilyModalSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = palette.bg,
@@ -75,7 +75,7 @@ internal fun ModelPickerSheet(
                 stringResource(R.string.models_model_sheet_title),
                 style = MaterialTheme.typography.titleLarge,
                 color = palette.ink,
-                modifier = Modifier.padding(bottom = Space.md),
+                modifier = Modifier.padding(bottom = Space.lg),
             )
             LilyTextField(
                 value = query,
@@ -130,7 +130,7 @@ private fun ModelPickerRow(
             .clickable(onClick = onClick)
             .padding(vertical = Space.sm),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Space.md),
+        horizontalArrangement = Arrangement.spacedBy(Space.lg),
     ) {
         Column(Modifier.weight(1f)) {
             Text(
@@ -184,7 +184,7 @@ internal fun VoiceVersionSheet(
 ) {
     val palette = LocalLilyPalette.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
+    LilyModalSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = palette.bg,
@@ -194,7 +194,7 @@ internal fun VoiceVersionSheet(
                 stringResource(R.string.models_model_sheet_title),
                 style = MaterialTheme.typography.titleLarge,
                 color = palette.ink,
-                modifier = Modifier.padding(bottom = Space.md),
+                modifier = Modifier.padding(bottom = Space.lg),
             )
             choices.forEach { choice ->
                 Row(
@@ -207,7 +207,7 @@ internal fun VoiceVersionSheet(
                         }
                         .padding(vertical = Space.sm),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Space.md),
+                    horizontalArrangement = Arrangement.spacedBy(Space.lg),
                 ) {
                     Text(
                         labelOf(choice),

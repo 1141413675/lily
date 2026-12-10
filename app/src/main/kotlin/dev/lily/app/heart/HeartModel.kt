@@ -8,6 +8,21 @@ import kotlinx.serialization.Serializable
  * 只有永久位移 [e]、写入锁和最近一次位移的轴需要落盘；
  * 随机游走、脉冲、采样窗口都是当下这一刻的事，重启就重新来。
  */
+/**
+ * 一次「真正落进身体里」的情绪记忆：不只记基线往哪边偏了多少，还记下
+ * 是因为什么事、往哪个方向。这样同轴事件可以不断加深，也不随写入锁归零。
+ */
+@Serializable
+data class EmotionMemory(
+    /** 同类事件复用的短标签，与永久位移的轴一致（如「被看见」「被辜负」）。 */
+    val axis: String,
+    /** "warm" 或 "cold"，与位移方向一致。 */
+    val direction: String,
+    /** 到底发生了什么：对方那句话的截短要点。 */
+    val note: String,
+    val at: Long,
+)
+
 @Serializable
 data class HeartPersistedState(
     /** 事件基线 E：初始 0，硬范围 [-12, +15]，不随时间回正。 */
@@ -17,7 +32,46 @@ data class HeartPersistedState(
     /** 最近一次永久位移的轴；只有同轴事件才能修复它。 */
     val lastAxis: String = "",
     val updatedAt: Long = 0L,
+    /** 留下来的情绪记忆，按时间追加，最多 [MAX_EMOTION_MEMORIES] 条。 */
+    val memories: List<EmotionMemory> = emptyList(),
 )
+
+/** 情绪记忆最多保留多少条；超出后丢最早的那条。 */
+const val MAX_EMOTION_MEMORIES = 30
+
+/** 印象摘要里最多并列几个不同的轴，避免提示词被挤爆。 */
+const val MAX_IMPRESSION_AXES = 5
+
+/**
+ * 从情绪记忆拼出「她怎么看你」的一段话，供提示词注入。
+ *
+ * 按轴聚合冷暖方向与次数，只取最近几个轴；没有记忆时返回空串。
+ */
+fun HeartPersistedState.impressionText(): String {
+    if (memories.isEmpty()) return ""
+    data class Entry(val axis: String, val warm: Int, val cold: Int, val lastAt: Long)
+    val entries = memories
+        .groupBy { it.axis.trim().ifBlank { "unspecified" } }
+        .map { (axis, items) ->
+            Entry(
+                axis = axis,
+                warm = items.count { it.direction == "warm" },
+                cold = items.count { it.direction == "cold" },
+                lastAt = items.maxOf { it.at },
+            )
+        }
+        .sortedByDescending { it.lastAt }
+        .take(MAX_IMPRESSION_AXES)
+    if (entries.isEmpty()) return ""
+    val parts = entries.joinToString("；") { entry ->
+        buildString {
+            append("「").append(entry.axis).append("」")
+            if (entry.warm > 0) append("暖").append(entry.warm)
+            if (entry.cold > 0) append("冷").append(entry.cold)
+        }
+    }
+    return "她心里对你留下的印象痕迹：" + parts + "。"
+}
 
 /** 渲染层拿到的一切；没有整数 BPM 字段，也不允许界面把它拼成数字。 */
 data class HeartRenderState(

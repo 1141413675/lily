@@ -65,7 +65,7 @@ internal fun CallRecordsScreen(
         if (logs.isEmpty()) {
             LilyEmptyState(
                 stringResource(R.string.call_records_empty),
-                Modifier.fillMaxWidth().padding(vertical = Space.block),
+                Modifier.fillMaxWidth().padding(vertical = Space.xxl),
                 icon = Icons.Outlined.Call,
             )
         } else {
@@ -81,7 +81,7 @@ internal fun CallRecordsScreen(
                     Surface(shape = RoundedCornerShape(Radius.lg), color = palette.surface) {
                         Column {
                             calls.forEachIndexed { index, log ->
-                                if (index > 0) HorizontalDivider(Modifier.padding(start = Space.md + SizeTokens.avatarRow + Space.md), color = palette.line)
+                                if (index > 0) HorizontalDivider(Modifier.padding(start = Space.lg + SizeTokens.avatarRow + Space.lg), color = palette.line)
                                 CallLogRow(log, herName) { detail = log }
                             }
                         }
@@ -111,7 +111,7 @@ private fun CallLogRow(log: CallLog, herName: String, onOpen: () -> Unit) {
         Modifier.fillMaxWidth().heightIn(min = SizeTokens.rowDouble)
             .semantics { role = Role.Button }
             .pressClickable(pressedScale = 0.98f, onClick = onOpen)
-            .padding(horizontal = Space.md, vertical = Space.sm),
+            .padding(horizontal = Space.lg, vertical = Space.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -129,7 +129,7 @@ private fun CallLogRow(log: CallLog, herName: String, onOpen: () -> Unit) {
                 modifier = Modifier.size(IconSize.md),
             )
         }
-        Column(Modifier.weight(1f).padding(horizontal = Space.md)) {
+        Column(Modifier.weight(1f).padding(horizontal = Space.lg)) {
             Text(
                 callLine(log, herName),
                 style = MaterialTheme.typography.bodyMedium,

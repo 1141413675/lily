@@ -11,6 +11,9 @@ import kotlinx.coroutines.launch
 import java.time.ZoneId
 import kotlin.random.Random
 
+/** 情绪记忆里「发生了什么」最多截多少字，避免把整段原话塞进落盘。 */
+private const val NOTE_CHARS = 60
+
 /**
  * 会话层只需要这两个通知；它不认识心率引擎，也不接触任何数值。
  */
@@ -88,7 +91,7 @@ class HeartModule(
                 null
             } ?: return@launch
             if (!verdict.counts) return@launch
-            applyVerdict(verdict)
+            applyVerdict(verdict, userText)
         }
     }
 
@@ -97,9 +100,17 @@ class HeartModule(
 
     internal fun state(): HeartPersistedState = engine.state()
 
-    private fun applyVerdict(verdict: HeartVerdict) {
+    private fun applyVerdict(verdict: HeartVerdict, userText: String) {
         val now = clock()
-        when (val result = engine.applyShift(verdict.shift, verdict.axis, now)) {
+        val direction = if (verdict.shift > 0) "warm" else "cold"
+        // 这件事算数，就把「为什么算数」也留下来，作为情绪记忆与基线一起落盘。
+        val memory = EmotionMemory(
+            axis = verdict.axis.trim().ifBlank { "unspecified" },
+            direction = direction,
+            note = userText.trim().take(NOTE_CHARS),
+            at = now,
+        )
+        when (val result = engine.applyShift(verdict.shift, verdict.axis, now, memory)) {
             is HeartShiftResult.Applied -> {
                 if (!store.save(result.current)) {
                     engine.restore(result.previous)
@@ -110,7 +121,6 @@ class HeartModule(
                     )
                     return
                 }
-                val direction = if (result.current.e > result.previous.e) "warm" else "cold"
                 record(
                     summary = if (direction == "warm") {
                         "有件事真正留了下来，身体的基线偏暖了一点"
@@ -132,6 +142,9 @@ class HeartModule(
             }
         }
     }
+
+    /** 「她怎么看你」的一句话印象；没有情绪记忆时返回空串，供提示词注入。 */
+    fun impressionText(now: Long = clock()): String = engine.state().impressionText()
 
     private fun record(
         summary: String,

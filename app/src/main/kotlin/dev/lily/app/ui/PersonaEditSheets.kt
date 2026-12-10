@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -51,8 +52,8 @@ import dev.lily.app.portrait.PortraitStore
 import java.time.Instant
 import java.time.ZoneOffset
 
-/** 主页上可以就地改的四块。 */
-internal enum class HomeEditSheet { BASIC, BIO, ABOUT, LIFE }
+/** 主页上可以就地改的块：主页两块、人设页四块。 */
+internal enum class HomeEditSheet { BASIC, BIO, SPEECH, CARE, ABOUT, LIFE }
 
 /**
  * 主页的半屏编辑：一次只改一块，保存后由调用方原地更新，页面不跳走。
@@ -94,13 +95,15 @@ internal fun PersonaEditSheet(
 
     val title = when (target) {
         HomeEditSheet.BASIC -> "基本资料"
-        HomeEditSheet.BIO -> "简介"
+        HomeEditSheet.BIO -> "一句话"
+        HomeEditSheet.SPEECH -> "说话方式"
+        HomeEditSheet.CARE -> "在意的事"
         HomeEditSheet.ABOUT -> "其它资料"
         HomeEditSheet.LIFE -> "生活"
     }
     val nameValid = draft.nickname.trim().isNotEmpty() && draft.nickname.trim().length <= PersonaSettings.MAX_NAME
 
-    ModalBottomSheet(
+    LilyModalSheet(
         onDismissRequest = ::requestDismiss,
         sheetState = sheetState,
         containerColor = palette.bg,
@@ -111,7 +114,7 @@ internal fun PersonaEditSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = Space.page)
                 .padding(bottom = Space.lg),
-            verticalArrangement = Arrangement.spacedBy(Space.md),
+            verticalArrangement = Arrangement.spacedBy(Space.lg),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -121,14 +124,21 @@ internal fun PersonaEditSheet(
                     color = palette.ink,
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(onClick = ::requestDismiss, modifier = Modifier.size(SizeTokens.touchTarget)) {
-                    Icon(
-                        Icons.Filled.Close,
-                        contentDescription = "关闭",
-                        tint = palette.ink2,
-                        modifier = Modifier.size(IconSize.lg),
-                    )
-                }
+                // 保存是这一屏唯一的主操作：反色实心图标按钮，不另设文字按钮。
+                LilyIconButton(
+                    icon = androidx.compose.material.icons.Icons.Outlined.Check,
+                    contentDescription = "保存",
+                    tone = IconButtonTone.PRIMARY,
+                    enabled = !saving && (target != HomeEditSheet.BASIC || nameValid),
+                    onClick = {
+                        if (saving || !nameValid) return@LilyIconButton
+                        saving = true
+                        error = false
+                        val ok = onSave(draft.copy(nickname = draft.nickname.trim()))
+                        saving = false
+                        if (!ok) error = true
+                    },
+                )
             }
 
             when (target) {
@@ -195,7 +205,7 @@ internal fun PersonaEditSheet(
 
                 HomeEditSheet.BIO -> {
                     SheetField(
-                        label = "简介",
+                        label = "一句话",
                         value = draft.bio,
                         maxLength = PersonaSettings.MAX_BIO,
                         multiline = true,
@@ -203,11 +213,29 @@ internal fun PersonaEditSheet(
                         counter = "${draft.bio.length}/${PersonaSettings.MAX_BIO}",
                         modifier = Modifier.focusRequester(bioFocus),
                     ) { draft = draft.copy(bio = it) }
-                    Text(
-                        "这段话会作为人设",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.ink2,
-                    )
+                    SheetHint("这段话会作为人设。")
+                }
+
+                HomeEditSheet.SPEECH -> {
+                    SheetField(
+                        label = "说话方式",
+                        value = draft.speechStyle,
+                        maxLength = PersonaSettings.MAX_BACKGROUND,
+                        multiline = true,
+                        minLines = 3,
+                    ) { draft = draft.copy(speechStyle = it) }
+                    SheetHint("写一两句就够，写多了角色会照着念。")
+                }
+
+                HomeEditSheet.CARE -> {
+                    SheetField(
+                        label = "在意的事",
+                        value = draft.lifestyle,
+                        maxLength = 60,
+                        multiline = true,
+                        minLines = 3,
+                    ) { draft = draft.copy(lifestyle = it) }
+                    SheetHint("她平时会惦记的东西，比如睡眠、吃饭、散步。")
                 }
 
                 HomeEditSheet.ABOUT -> {
@@ -235,36 +263,6 @@ internal fun PersonaEditSheet(
             }
 
             if (error) InlineError("没保存上，再试一次")
-
-            Button(
-                onClick = {
-                    if (saving || !nameValid) return@Button
-                    saving = true
-                    error = false
-                    val ok = onSave(draft.copy(nickname = draft.nickname.trim()))
-                    saving = false
-                    if (!ok) error = true
-                },
-                enabled = !saving && (target != HomeEditSheet.BASIC || nameValid),
-                shape = RoundedCornerShape(Radius.pill),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = palette.accent,
-                    contentColor = palette.accentInk,
-                    disabledContainerColor = palette.accent.copy(alpha = 0.3f),
-                    disabledContentColor = palette.ink3,
-                ),
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-            ) {
-                if (saving) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = palette.accentInk,
-                    )
-                } else {
-                    Text("保存", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-                }
-            }
             Spacer(Modifier.height(Space.sm))
         }
     }
@@ -318,6 +316,16 @@ private fun SheetLabel(text: String) {
         text,
         style = MaterialTheme.typography.bodySmall,
         color = LocalLilyPalette.current.ink2,
+    )
+}
+
+/** 半屏里的一句说明：跟在输入框下面，写清楚「写多少合适」。 */
+@Composable
+private fun SheetHint(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodySmall,
+        color = LocalLilyPalette.current.ink3,
     )
 }
 

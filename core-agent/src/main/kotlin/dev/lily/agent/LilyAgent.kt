@@ -54,6 +54,11 @@ class LilyAgent(
     /** Persona context that changes without rebuilding the agent: relationship state and its boundaries. */
     private val contextNotes: () -> String = { "" },
     /**
+     * 这一轮相关表情分组：按用户这句话只递几组，组名本身是场景线索。
+     * 上千个表情不能全塞进系统提示；返回空串表示这轮不递。
+     */
+    private val stickerNote: (String) -> String = { "" },
+    /**
      * 她自己的作息与今天安排：每轮注入一小节。
      *
      * 生成不出来时必须返回空串——宁可这一轮不知道，也不要塞一份默认日程。
@@ -128,6 +133,12 @@ class LilyAgent(
      */
     private val styleSampleCollector: (suspend (String, String) -> Unit)? = null,
     /**
+     * 一轮真正说完后，把用户那句与她回的这句交出去。
+     *
+     * 用于角色级近期经历（只留要点、跨窗口共享）；失败不能影响对话本身。
+     */
+    private val onExchange: (suspend (String, String) -> Unit)? = null,
+    /**
      * 每轮注入的「现在在放什么歌」。
      *
      * 只在真的在放的时候才有内容；角色该不该提由提示词里的规矩管。
@@ -157,16 +168,31 @@ class LilyAgent(
     private val flows = FlowRunner(loop, users)
 
     override suspend fun handle(userMessage: String, listener: AgentListener, stop: StopSignal) =
-        handleTurn(userMessage, listener, stop, retry = false)
+        chatTurn(userMessage, listener, stop, retry = false, turnKey = null)
 
     override suspend fun handleRetry(userMessage: String, listener: AgentListener, stop: StopSignal) =
-        handleTurn(userMessage, listener, stop, retry = true)
+        chatTurn(userMessage, listener, stop, retry = true, turnKey = null)
 
-    private suspend fun handleTurn(
+    override suspend fun handleTurn(
+        turnKey: String,
+        userMessage: String,
+        listener: AgentListener,
+        stop: StopSignal,
+    ) = chatTurn(userMessage, listener, stop, retry = false, turnKey = turnKey)
+
+    override suspend fun retryTurn(
+        turnKey: String,
+        userMessage: String,
+        listener: AgentListener,
+        stop: StopSignal,
+    ) = chatTurn(userMessage, listener, stop, retry = true, turnKey = turnKey)
+
+    private suspend fun chatTurn(
         userMessage: String,
         listener: AgentListener,
         stop: StopSignal,
         retry: Boolean,
+        turnKey: String?,
     ) {
         val taskId = idFactory()
         val emit: (AgentEvent) -> Unit = listener::onEvent
@@ -211,7 +237,7 @@ class LilyAgent(
             noteFollowUp = noteFollowUp,
             currentUser = userMessage,
             phoneTask = { goal, skill -> runPhoneTask(goal, skill, listener, stop) },
-            effects = chatMemory.effectsFor(userMessage, reuse = retry),
+            effects = chatMemory.effectsFor(userMessage, reuse = retry, turnKey = turnKey),
         )
         try {
             val builtIn = builtInSpecs()
@@ -238,6 +264,8 @@ class LilyAgent(
             // 历史里存的仍是原话（remember(userMessage, …)），界面也不显示这一行。
             val marker = LocalTimeContext.marker(clock(), zone())
             val turn = mutableListOf(ChatMessage.user("$marker\n$userMessage"))
+            val imageTopic = ImageClaimGuard.imageRequested(userMessage) ||
+                past.takeLast(6).any { it.role == ChatRole.USER && ImageClaimGuard.imageRequested(it.text) }
             var finalText: String? = null
             for (round in 0..MAX_TOOL_ROUNDS) {
                 val offerTools = round < MAX_TOOL_ROUNDS
@@ -255,9 +283,14 @@ class LilyAgent(
                     ),
                     taskId,
                     listener,
+                    // 图片话题先不逐字上屏：最终文本要经过发送回执校验，
+                    // 不能让“已经拍好了”在拦截前先闪现在气泡里。
+                    streamText = sendImage == null || !imageTopic,
                 )
                 // 流没有正常走完且一个字都没有：这是异常，按可重试的失败呈现。
                 if (!result.completed && result.response.text.isBlank() && result.response.toolCalls.isEmpty()) {
+                    // 失败也要把用户这句记进上下文：不点重试、直接接着聊时，模型仍看得见上一句。
+                    chatMemory.remember(userMessage, reply = null, turnKey = turnKey)
                     emit(AgentEvent.Failed(taskId, Prompts.EMPTY_REPLY_FAILED))
                     return
                 }
@@ -269,7 +302,15 @@ class LilyAgent(
                 }
                 if (text.isNotEmpty()) {
                     // 这一轮还要继续调工具，所以只是「先说一句再动手」的过程文字，不是最终回复。
-                    emit(AgentEvent.Reply(taskId, text, final = false))
+                    // 即使同一轮稍后会调用，也不能在工具执行前先展示“已经拍好/发了”。
+                    val progress = if (response.toolCalls.any { it.name == AgentTools.SEND_IMAGE } &&
+                        ImageClaimGuard.claimsSent(text, imageTopic = imageTopic)
+                    ) {
+                        "我先把图发给你。"
+                    } else {
+                        text
+                    }
+                    emit(AgentEvent.Reply(taskId, progress, final = false))
                 }
                 turn += ChatMessage(ChatRole.ASSISTANT, listOf(ContentPart.Text(response.text)), toolCalls = response.toolCalls)
                 for (call in response.toolCalls) {
@@ -279,6 +320,17 @@ class LilyAgent(
             }
             val answer = finalText?.takeIf { it.isNotEmpty() }?.let { text ->
                 guardReply(text, taskId, system, past, turn, emit)
+            }?.let { text ->
+                // 发图是系统事实，不是角色可以自由编造的内容：没有成功回执，
+                // 「已经发了/拍好了/图在下面」必须改成真实失败说明；不发的借口仍可保留。
+                if (sendImage != null && imageTopic && !tools.imageSent &&
+                    ImageClaimGuard.claimsSent(text, imageTopic = false)
+                ) {
+                    emit(AgentEvent.Notice(taskId, "已拦截没有发送回执的发图声明"))
+                    ImageClaimGuard.rewriteUnsentClaim(text, tools.imageReceipt, imageTopic = false)
+                } else {
+                    text
+                }
             }?.let { withCare(it, care) }
             if (!answer.isNullOrEmpty()) {
                 emit(AgentEvent.Reply(taskId, answer))
@@ -287,12 +339,34 @@ class LilyAgent(
                 emit(AgentEvent.Notice(taskId, Prompts.EMPTY_REPLY))
             }
             val finalReply = answer?.takeIf { it.isNotEmpty() }
-            chatMemory.remember(userMessage, finalReply)
+            chatMemory.remember(userMessage, finalReply, turnKey)
+            // 回执单独落一条模型可见状态：最终回复即使被改写，也不丢真实发送结果。
+            val receipt = tools.imageReceipt
+            when {
+                receipt != null -> chatMemory.noteToolStatus(
+                    if (tools.imageSent) {
+                        "send_image status=sent；图片已生成并作为真实图片消息发送给当前用户。" +
+                            "除非用户再次明确要求，不要重复发送。回执：$receipt"
+                    } else {
+                        "send_image 未成功发送（status!=sent）。不得声称已发图；" +
+                            "若用户追问，按下面的真实原因说明。回执：$receipt"
+                    },
+                    turnKey,
+                )
+                sendImage != null && imageTopic -> chatMemory.noteToolStatus(
+                    "本轮未调用 send_image，status=unsent；未生成、未发送。" +
+                        "可以按人设拒绝或推迟，但不得声称已经发图。",
+                    turnKey,
+                )
+            }
             // 收进候选池，供下个会话挑少样本用。
             if (!finalReply.isNullOrBlank()) {
+                quietly(Unit) { onExchange?.invoke(userMessage, finalReply) }
                 quietly("") { styleSampleCollector?.invoke(userMessage, finalReply) }
             }
         } catch (e: LlmException) {
+            // 同上的失败记法：用户那句仍进历史，避免这一轮像没说过一样被跳过。
+            chatMemory.remember(userMessage, reply = null, turnKey = turnKey)
             emit(AgentEvent.Failed(taskId, Prompts.llmFailed(e)))
         }
     }
@@ -448,6 +522,9 @@ class LilyAgent(
         // —— 易变段：以下内容每轮都可能不同，放在稳定段之后，不破坏前缀缓存 ——
         val context = quietly("") { contextNotes() }.trim()
         if (context.isNotEmpty()) append("\n\n").append(context)
+        // 表情目录跟着这一句话挑分组，避免把上千条全塞进系统提示。
+        val stickers = quietly("") { stickerNote(userMessage) }.trim()
+        if (stickers.isNotEmpty()) append("\n\n").append(stickers)
         // 她今天给自己排的作息与时段：跟着时间走，和关系状态一样每轮重算。
         val life = quietly("") { lifeContext() }.trim()
         if (life.isNotEmpty()) append("\n\n").append(life)
@@ -482,6 +559,10 @@ class LilyAgent(
                 append("- ").append(it.title).append(" (").append(it.permalink).append("): ").append(snippet).append('\n')
             }
         }
+        // 有可回忆的材料才给「主动回忆」的规矩；否则这句是空转，还占提示词。
+        if (earlier.isNotBlank() || hits.isNotEmpty()) {
+            append("\n\n").append(Prompts.RECALL_RULE)
+        }
         // 时间放最末尾：位置比字段更关键，长上下文里才不会被日程、健康、摘要和记忆挤淡。
         // 用角色的时区：设定在上海就按上海报时，即使手机在别的时区。
         append("\n\n").append(
@@ -509,15 +590,17 @@ class LilyAgent(
             kept.addFirst(message)
             budget -= cost
         }
-        // 和历史窗口的规则一致：不要以角色的回复开头，模型会以为该继续自说自话。
-        while (kept.firstOrNull()?.role == ChatRole.ASSISTANT) kept.removeFirst()
+        // 开头的 assistant 可能是她的主动开口：下一轮必须看见自己刚说了什么。
         return kept
     }
 
-    /** 粗略 token 估算：中文约 1 字 1 token，英文约 4 字符 1 token，取中间值。 */
+    /**
+     * 粗略 token 估算：中文按一字一 token 算，英文也按字符计。
+     * 宁可高估、少带一点历史，也不要在真实窗口里被截断。
+     */
     private fun estimateTokens(message: ChatMessage): Int {
         val images = message.parts.count { it is ContentPart.ImagePng || it is ContentPart.ImageJpeg }
-        return message.text.length / 2 + images * IMAGE_TOKEN_ESTIMATE + 8
+        return message.text.length + images * IMAGE_TOKEN_ESTIMATE + 8
     }
 
     /**
@@ -530,6 +613,7 @@ class LilyAgent(
         request: ChatRequest,
         taskId: String,
         listener: AgentListener,
+        streamText: Boolean = true,
     ): RoundResult {
         val partial = StringBuilder()
         var completed: ChatResponse? = null
@@ -537,7 +621,7 @@ class LilyAgent(
             when (event) {
                 is ChatStreamEvent.Delta -> {
                     partial.append(event.text)
-                    listener.onDelta(taskId, partial.toString())
+                    if (streamText) listener.onDelta(taskId, partial.toString())
                 }
                 is ChatStreamEvent.Completed -> completed = event.response
             }
@@ -613,6 +697,10 @@ class LilyAgent(
      */
     override suspend fun forgetTurn(userMessage: String) = chatMemory.forgetTurn(userMessage)
 
+    /** 重新生成时按稳定回合键删掉上一轮，用户原话只作兜底。 */
+    override suspend fun forgetTurn(turnKey: String, userMessage: String) =
+        chatMemory.forgetTurn(userMessage, turnKey)
+
     /** 用户给角色贴了表情：记一行备注，下一轮模型看得见；不触发回复。 */
     override suspend fun noteReaction(note: String) {
         val line = note.trim()
@@ -621,6 +709,18 @@ class LilyAgent(
 
     /** 用户撤回了一条消息：把它从对话历史里删掉，后面的请求不再带上这句话。 */
     suspend fun forget(userMessage: String) = chatMemory.forget(userMessage)
+
+    /**
+     * 撤回多气泡批次中的一段：模型历史里保存的是整批文本，不能只删被撤回的那一句。
+     * 还有剩余内容时原位替换成新的批次文本；全部撤回时才移除整轮。
+     */
+    suspend fun forgetRecalledTurn(userMessage: String, turnId: String?, remainingPrompt: String) {
+        if (turnId == null) {
+            forget(userMessage)
+        } else {
+            chatMemory.reviseTurn(turnId, remainingPrompt)
+        }
+    }
 
     /** 用户改了一条已经发出去的消息：历史与摘要里的旧正文换成新的。 */
     suspend fun reviseUser(oldMessage: String, newMessage: String) =

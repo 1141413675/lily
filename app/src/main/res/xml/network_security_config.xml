@@ -2,9 +2,10 @@
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />
     <domain-config cleartextTrafficPermitted="true">
-        <domain>localhost</domain>
-        <domain>127.0.0.1</domain>
-        <domain>::1</domain>
-        <domain>[::1]</domain>
+        <!-- 只放行本机回环地址；显式声明不包含子域，release 的 lintVital 会检查这个属性。 -->
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">::1</domain>
+        <domain includeSubdomains="false">[::1]</domain>
     </domain-config>
 </network-security-config>

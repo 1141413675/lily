@@ -92,6 +92,32 @@ class AgentDirectory internal constructor(
 
     fun find(id: String): AgentProfile? = _profiles.value.firstOrNull { it.id == id }
 
+    /**
+     * 导入 / 恢复后重新读盘。
+     *
+     * 文件刚被整体替换过，内存里的旧列表已经过期；读不出来时保持旧值不动，
+     * 宁可继续显示原来的角色，也不要在界面上把所有人清空。
+     */
+    @Synchronized
+    fun reload() {
+        val previousProfiles = _profiles.value
+        val previousAgents = _agents.value
+        val previousPrimary = _primary.value
+        loadFailed = false
+        seededPrimary = false
+        val loaded = load()
+        if (loadFailed) {
+            _profiles.value = previousProfiles
+            _agents.value = previousAgents
+            _primary.value = previousPrimary
+            return
+        }
+        _profiles.value = loaded
+        _agents.value = addedOf(loaded)
+        _primary.value = primaryOf(loaded)
+        if (seededPrimary) save(loaded)
+    }
+
     @Synchronized
     fun create(persona: PersonaSettings): AgentProfile? {
         val name = persona.nickname.trim()
@@ -213,10 +239,16 @@ class AgentDirectory internal constructor(
             Persistence.failed(ISSUE_KEY, "角色档案读取", e)
             return emptyList()
         }
-        if (stored.any { it.id == PRIMARY_ID }) return stored
+        if (stored.any { it.id == PRIMARY_ID }) return stored.map { it.withoutLegacyBio() }
         // 升级：把旧的主角色标记并进同一条档案。
         seededPrimary = true
-        return listOf(primaryFromLegacy()) + stored
+        return (listOf(primaryFromLegacy()) + stored).map { it.withoutLegacyBio() }
+    }
+
+    /** 旧版把四个控件拼成默认人设写进 bio；清掉它，避免与新的人设提示重复。 */
+    private fun AgentProfile.withoutLegacyBio(): AgentProfile {
+        val cleaned = persona.withoutGeneratedLegacyBio()
+        return if (cleaned == persona) this else copy(persona = cleaned)
     }
 
     private fun primaryFromLegacy(): AgentProfile {

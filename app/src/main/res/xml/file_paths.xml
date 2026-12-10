@@ -2,4 +2,6 @@
 <!-- 相机只拿到应用 cache 目录（拍照临时文件都在这里），不暴露其他文件。 -->
 <paths>
     <cache-path name="camera" path="." />
+    <!-- 应用内更新：只暴露下载到 files/updates/ 的安装包。 -->
+    <files-path name="updates" path="updates/" />
 </paths>

@@ -56,9 +56,13 @@ object AtomicFile {
  *
  * 写失败的 store 把「哪个文件、叫什么、怎么重试」报到这里，界面统一显示一条提示。
  * 这是最后一层兜底：就算某个调用方仍然没检查返回值，用户也能当场知道存不进去，
- * 而不是重启后才发现记录没了。同一个 key 只留最新一条，成功写盘时清掉。
+ * 而不是重启后才发现记录没了。同一个 key 只保留一条；持续失败不重复刷新界面，
+ * 用户关闭后有短暂冷却，真正写成功时清除冷却。
  */
 object Persistence {
+
+    /** 用户关闭同一条健康提示后，多久内不再被相同故障打扰。 */
+    const val DISMISS_COOLDOWN_MS = 30 * 60_000L
 
     data class Issue(
         val key: String,
@@ -71,17 +75,38 @@ object Persistence {
 
     private val _issues = MutableStateFlow<List<Issue>>(emptyList())
     val issues: StateFlow<List<Issue>> = _issues.asStateFlow()
+    private val dismissedAt = HashMap<String, Long>()
 
     val current: Issue? get() = _issues.value.lastOrNull()
 
-    fun failed(key: String, label: String, cause: Throwable? = null, retry: (() -> Unit)? = null) {
+    fun failed(
+        key: String,
+        label: String,
+        cause: Throwable? = null,
+        retry: (() -> Unit)? = null,
+        now: Long = System.currentTimeMillis(),
+    ) {
+        // 持续失败时不要让每次心跳/自动保存都重弹。已有条目保持原位；
+        // 只在原先没有重试动作时补上最新的重试回调。
+        val existing = _issues.value.firstOrNull { it.key == key }
+        if (existing != null) {
+            if (existing.retry == null && retry != null) {
+                _issues.update { current -> current.map { if (it.key == key) it.copy(retry = retry) else it } }
+            }
+            return
+        }
+        // 用户关闭后的冷却期内，同一故障不再插入；恢复一次后冷却清零。
+        val dismissed = dismissedAt[key]
+        if (dismissed != null && now - dismissed < DISMISS_COOLDOWN_MS) return
+        dismissedAt.remove(key)
         val detail = cause?.message?.takeIf { it.isNotBlank() } ?: cause?.javaClass?.simpleName
         val issue = Issue(key, label, detail, retry)
-        _issues.update { current -> current.filterNot { it.key == key } + issue }
+        _issues.update { current -> current + issue }
     }
 
     fun resolved(key: String) {
         _issues.update { current -> current.filterNot { it.key == key } }
+        dismissedAt.remove(key)
     }
 
     /** 用户点「重试」：逐个调用重试动作；成功的一方自己调用 [resolved]。 */
@@ -89,10 +114,14 @@ object Persistence {
         _issues.value.mapNotNull { it.retry }.forEach { action -> runCatching { action() } }
     }
 
-    fun dismiss(key: String) = resolved(key)
+    fun dismiss(key: String, now: Long = System.currentTimeMillis()) {
+        dismissedAt[key] = now
+        _issues.update { current -> current.filterNot { it.key == key } }
+    }
 
     /** 测试之间清干净，避免上一个用例的失败串到下一个。 */
     fun clearForTest() {
         _issues.value = emptyList()
+        dismissedAt.clear()
     }
 }

@@ -9,6 +9,8 @@ import dev.lily.app.RunIds
 import dev.lily.hands.MutableStopSignal
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -45,6 +47,8 @@ class MessageSourceTest {
         session.onUtterance = { role, text, source -> logged += Triple(role, text, source); "id-$text" }
 
         session.submit("今天忙吗")
+        advanceTimeBy(2_000)
+        advanceUntilIdle()
 
         val reply = session.items.value.filterIsInstance<ChatItem.Assistant>().single()
         assertEquals(MessageSource.REPLY, reply.source)

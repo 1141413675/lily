@@ -49,17 +49,85 @@ import kotlin.random.Random
 
 /** 通话状态与迁移见 [CallState]、[CallLifecycle]；界面只订阅，不自行推断。 */
 
+/** 免提通话等到的角色回复：文字、已合成好的语音，或明确失败。 */
+internal sealed interface CallReply {
+    data class Text(val text: String) : CallReply
+    /** [spokenText] 是这条语音实际朗读的文本，用于自回声比对；可能为空。 */
+    data class Voice(val file: String, val spokenText: String?) : CallReply
+    data class Failed(val text: String) : CallReply
+}
+
 /**
- * The voice call. Two channels, same UI:
+ * 通话回合的等待规则。
  *
- * - **Real-time** ([RealtimeClient]): continuous up/down audio, server VAD, barge-in by talking
- *   over the reply. Used when the real-time endpoint is configured.
- * - **Hands-free fallback** ([Recorder] + [VoiceApi]): record → endpoint by silence → transcribe →
- *   `session.submit(text)` → read the reply → listen again. Used when the real-time channel is
- *   not configured or fails, and the screen says so.
+ * 聊天层会先插入 `file=""` 的语音占位，再异步合成；看到占位就返回会让通话拿到空路径并静默。
+ * 因此必须等同一条语音文件就绪，或它已经退回文字。独立出来便于用虚拟时间覆盖竞态。
+ */
+internal object CallReplyWaiter {
+    suspend fun await(
+        items: StateFlow<List<ChatItem>>,
+        busy: StateFlow<Boolean>,
+        before: Long,
+        turnTimeoutMs: Long = TURN_TIMEOUT_MS,
+        voiceReadyTimeoutMs: Long = VOICE_READY_TIMEOUT_MS,
+    ): CallReply? {
+        val finished = withTimeoutOrNull(turnTimeoutMs) {
+            combine(items, busy) { rows, working -> rows to working }
+                .first { (rows, working) ->
+                    !working && rows.any {
+                        it.id > before &&
+                            (it is ChatItem.Assistant || it is ChatItem.AssistantVoice || it is ChatItem.Error)
+                    }
+                }
+                .first
+        } ?: return null
+        val fresh = finished.filter { it.id > before }
+        fresh.lastOrNull { it is ChatItem.Assistant && it.text.isNotBlank() }?.let {
+            return CallReply.Text((it as ChatItem.Assistant).text)
+        }
+        fresh.lastOrNull { it is ChatItem.AssistantVoice }?.let { item ->
+            val voice = item as ChatItem.AssistantVoice
+            // 语音合成是异步的：空 file 只是占位，不能立刻拿去播放。
+            val readyRow = if (voice.file.isBlank()) {
+                withTimeoutOrNull(voiceReadyTimeoutMs) {
+                    items.first { rows ->
+                        val current = rows.firstOrNull { it.id == voice.id }
+                        (current is ChatItem.AssistantVoice && current.file.isNotBlank()) ||
+                            (current is ChatItem.Assistant && current.text.isNotBlank())
+                    }.firstOrNull { it.id == voice.id }
+                }
+            } else {
+                voice
+            }
+            when (readyRow) {
+                is ChatItem.AssistantVoice -> if (readyRow.file.isNotBlank()) {
+                    return CallReply.Voice(readyRow.file, readyRow.spokenText)
+                }
+                is ChatItem.Assistant -> if (readyRow.text.isNotBlank()) {
+                    return CallReply.Text(readyRow.text)
+                }
+                else -> Unit
+            }
+            // 合成失败且还没来得及换回文字，或等待超时：用已有的朗读原文兜底。
+            val text = voice.spokenText.orEmpty()
+            if (text.isNotBlank()) return CallReply.Text(text)
+        }
+        fresh.lastOrNull { it is ChatItem.Error }?.let { return CallReply.Failed((it as ChatItem.Error).text) }
+        return null
+    }
+
+    const val TURN_TIMEOUT_MS = 180_000L
+    const val VOICE_READY_TIMEOUT_MS = 20_000L
+}
+
+/**
+ * 语音通话。两条通道共用同一套界面：
  *
- * Neither path changes agent, memory, skills or Sentinel behaviour; they only feed text in and
- * speak text out.
+ * - 实时通道（[RealtimeClient]）：持续上下行音频、服务端判停、可插话；配置了实时端点时使用。
+ * - 免提通道（[Recorder] + [VoiceApi]）：录音、判停、转写、提交会话、朗读回复；
+ *   未配置实时端点或实时通道失败时使用。
+ *
+ * 两条通道都不替换 Agent、记忆、技能或 Sentinel，只把用户的话送进去、把回复读出来。
  */
 class CallController(
     private val context: Context,
@@ -76,8 +144,12 @@ class CallController(
     private val echoCancellationAvailable: () -> Boolean = {
         android.media.audiofx.AcousticEchoCanceler.isAvailable()
     },
+    /** 聊天页同一个发图执行器；实时通话复用它，成功后图片会真实出现在聊天里。 */
+    private val chatImages: () -> dev.lily.app.image.ChatImages? = { null },
     /** 角色经历事件流；null 表示不记录。 */
     private val experience: ExperienceLog? = null,
+    /** 她此刻在做什么（优先按天的日程，其次按作息推导）；每轮注入通话指令。 */
+    private val lifeContext: () -> String = { "" },
 ) {
     private val recorder = AecRecorder(context)
     private val api = VoiceApi()
@@ -87,12 +159,43 @@ class CallController(
     private val _state = MutableStateFlow(CallState())
     val state: StateFlow<CallState> = _state.asStateFlow()
 
-    /** 0..1 的当前输入或播放音量，只用于通话动效。 */
+    /** 0..1 的当前输入或播放音量，保留给需要整体能量的地方。 */
     private val _level = MutableStateFlow(0f)
     val level: StateFlow<Float> = _level.asStateFlow()
-    private val speaker = Speaker(File(context.cacheDir, "voice").apply { mkdirs() }, onLevel = {
-        if (_state.value.phase == CallState.Phase.SPEAKING) _level.value = it
-    })
+
+    /** 七段真实频谱，驱动通话圆内的声纹；麦克风与角色播放共用一条数据流。 */
+    private val _spectrum = MutableStateFlow(FloatArray(CallSpectrum.BARS))
+    val spectrum: StateFlow<FloatArray> = _spectrum.asStateFlow()
+    private val inputSpectrum = CallSpectrum(SAMPLE_RATE)
+    private val outputSpectrum = CallSpectrum(OUTPUT_RATE)
+
+    private fun publishInputPcm(bytes: ByteArray, length: Int = bytes.size) {
+        _spectrum.value = inputSpectrum.analyze(bytes, length)
+    }
+
+    private fun publishOutputPcm(bytes: ByteArray, length: Int = bytes.size) {
+        if (_state.value.phase == CallState.Phase.SPEAKING) {
+            _spectrum.value = outputSpectrum.analyze(bytes, length)
+        }
+    }
+
+    private fun publishWaveform(waveform: ByteArray, samplingRate: Int) {
+        _spectrum.value = outputSpectrum.analyzeUnsigned(waveform, samplingRate)
+    }
+
+    private fun resetSpectrum() {
+        inputSpectrum.reset()
+        outputSpectrum.reset()
+        _spectrum.value = FloatArray(CallSpectrum.BARS)
+    }
+
+    private val speaker = Speaker(
+        File(context.cacheDir, "voice").apply { mkdirs() },
+        onLevel = { if (_state.value.phase == CallState.Phase.SPEAKING) _level.value = it },
+        onPcm = ::publishOutputPcm,
+        onWaveform = ::publishWaveform,
+        onSilence = ::resetSpectrum,
+    )
 
     @Volatile private var muted = false
 
@@ -173,10 +276,14 @@ class CallController(
         val turnReady = runtime.asr().configured &&
             runtime.tts(s.persona.voice, s.persona.gender).configured
         // 选的是实时就按实时判前置条件；不满足会回落轮次，轮次再缺配置才真的不能打。
+        // 音色也要能被实时通道原样接受，否则宁可走轮次，也不能偷偷换成另一个声音。
+        val realtime = runtime.realtime()
+        val selectedVoice = runtime.speechVoice()
         val plan = CallModePolicy.resolve(
             selected = if (s.realtimeEnabled) CallMode.REALTIME else CallMode.TURN,
-            realtimeConfigured = runtime.realtime().configured,
+            realtimeConfigured = realtime.configured,
             echoCancellationAvailable = runCatching(echoCancellationAvailable).getOrDefault(false),
+            voiceSupported = VoiceRouting.realtimeSupports(realtime.baseUrl, selectedVoice),
         )
         val canCall = plan.mode == CallMode.REALTIME || turnReady
         if (!canCall) {
@@ -186,6 +293,7 @@ class CallController(
             )
             return false
         }
+        Log.i(TAG, "call plan: mode=${plan.mode} fallback=${plan.fallback != null} voice=$selectedVoice")
         plannedMode = plan.mode
         plannedFallback = plan.fallback
         val now = clock()
@@ -272,7 +380,10 @@ class CallController(
         realtime?.setMuted(value)
         if (value) {
             cancelCapture()
-            if (_state.value.phase != CallState.Phase.SPEAKING) _level.value = 0f
+            if (_state.value.phase != CallState.Phase.SPEAKING) {
+                _level.value = 0f
+                resetSpectrum()
+            }
         }
     }
 
@@ -353,6 +464,8 @@ class CallController(
             fallbackName = context.getString(R.string.app_name),
             replyMode = current.replyMode,
             life = current.life,
+            // 中性档在人格段就压掉亲近/更亲密，看画面时也别冒出亲昵称呼。
+            neutralTone = current.relation.neutralTone,
         )
     }
 
@@ -400,7 +513,7 @@ class CallController(
             runtime.asr().configured &&
             runtime.tts(s.persona.voice, s.persona.gender).configured
         when {
-            mustSpeakLine -> startHandsfree(message = null, opening = speech)
+            mustSpeakLine -> startHandsfree(message = plannedFallback, opening = speech)
             plannedMode == CallMode.REALTIME -> startRealtime()
             else -> startHandsfree(plannedFallback, speech ?: openingLine(mood))
         }
@@ -417,7 +530,7 @@ class CallController(
         sounds.ended()
         _state.value = CallLifecycle.missed(_state.value, text)
         record(CallOutcome.MISSED, text, now)
-        // 原因只写进通话明细；聊天流不放任何通话条目。
+        // 原因只写进通话明细；聊天里只留一条通话事件，不放逐句内容。
         if (late && !incoming) {
             scope.launch { runCatching { relationship.scheduleGreeting(MoodInference.nextMorning(now, zone)) } }
         }
@@ -454,6 +567,15 @@ class CallController(
             ),
         )
         recordCallEnd(outcome, reason, endedAt)
+        // 微信式通话事件：接通、未接、取消和失败都只在聊天里留一条记录。
+        session.postCallRecord(
+            startedAt = callStartedAt,
+            connectedAt = connectedAt,
+            endedAt = endedAt,
+            outcome = outcome,
+            reason = reason,
+            incoming = _state.value.incoming,
+        )
     }
 
     /** 一通电话的收尾：接通 / 未接 / 取消 / 失败分开记，原因照抄现有通话结果。 */
@@ -522,6 +644,7 @@ class CallController(
         watchJob = null
         pendingSpeech = null
         _level.value = 0f
+        resetSpectrum()
         stopCallService()
         stopChannels()
     }
@@ -613,31 +736,38 @@ class CallController(
                 }
             },
             onPhoneTask = { goal -> session.submit(goal) },
+            onSendImage = { description, selfie ->
+                val images = chatImages()
+                if (images == null) {
+                    "{\"status\":\"failed\",\"sent\":false,\"message\":\"当前通话没有发图能力。\"}"
+                } else {
+                    val receipt = images.send(description, selfie)
+                    val result = receipt.toToolResult()
+                    session.noteImageSendReceipt(result, receipt.sent)
+                    result
+                }
+            },
             onFailure = ::onRealtimeFailure,
             onLevel = { _level.value = it },
-            selfName = settings().persona.nameOr(context.getString(R.string.app_name)),
-            // 通话里也知道「此刻角色在上班还是已经睡了」，按角色所在地的时区与作息推算。
-            lifeContext = {
-                val life = settings().life
-                dev.lily.app.life.LifeDay.promptLine(
-                    System.currentTimeMillis(),
-                    life,
-                    dev.lily.app.life.CharacterTime.zone(life),
-                )
+            onInputSpectrum = { bytes, count ->
+                // 抢话时 phase 仍是 SPEAKING，但这包麦克风数据就是用户正在插话；
+                // 允许它驱动声纹，角色音频会在打断后停止上行。
+                if (_state.value.phase != CallState.Phase.THINKING) publishInputPcm(bytes, count)
             },
+            onOutputSpectrum = { bytes, count ->
+                if (_state.value.phase == CallState.Phase.SPEAKING) publishOutputPcm(bytes, count)
+            },
+            selfName = settings().persona.nameOr(context.getString(R.string.app_name)),
+            // 通话里也知道「此刻角色在做什么/是否已经睡了」；优先按天的日程，其次按作息推算。
+            lifeContext = lifeContext,
             timeZone = {
                 dev.lily.app.life.CharacterTime.zone(settings().life)
             },
         )
         realtime = client
-        // 实时通道也优先用统一音色（含克隆），供应商不支持时才保留该通道自己的音色。
-        val current = settings()
-        val runtime = current.runtime
-        val unified = runtime.speechVoice()
-        val config = runtime.realtime().copy(
-            voice = unified.takeIf { VoiceRouting.realtimeSupports(runtime.realtime().baseUrl, it) }
-                ?: runtime.realtime().voice,
-        )
+        // 能进到这里，说明通话判定已经确认该音色被实时通道接受；原样使用，不再替换。
+        val runtime = settings().runtime
+        val config = runtime.realtime().copy(voice = runtime.speechVoice())
         client.start(config)
     }
 
@@ -737,7 +867,7 @@ class CallController(
             val transcribedAt = clock()
             _state.value = _state.value.copy(phase = CallState.Phase.THINKING, heard = text, message = null)
             val before = session.items.value.maxOfOrNull { it.id } ?: 0L
-            when (session.submit(text)) {
+            when (session.submit(text, immediate = true, fromCall = true)) {
                 AgentSession.Submit.Busy -> {
                     say("手上还有事没做完，等一下再说。")
                     continue
@@ -753,14 +883,14 @@ class CallController(
             val repliedAt = clock()
             when (reply) {
                 null -> say("这句话没有回复，再试一次。")
-                is Reply.Failed -> say(reply.text)
-                is Reply.Text -> {
+                is CallReply.Failed -> say(reply.text)
+                is CallReply.Text -> {
                     // 角色的回复也可能带 emoji；通话气泡不显示，朗读本来也会剔掉。
                     val line = Emoji.strip(reply.text)
                     _state.value = _state.value.copy(reply = line.takeIf { it.isNotBlank() })
                     speak(line)
                 }
-                is Reply.Voice -> {
+                is CallReply.Voice -> {
                     // 语音回复只展示真正说了什么；没有文本时留空，不写「（语音回复）」这类内部标记。
                     val line = Emoji.strip(reply.spokenText.orEmpty())
                     _state.value = _state.value.copy(
@@ -874,8 +1004,10 @@ class CallController(
         cancelCapture()
         val asr = settings().runtime.asr()
         val session = if (asr.vendor == VoiceVendor.DOUBAO) openAsrStream(asr) else null
-        val sink: ((ByteArray, Int) -> Unit)? =
-            session?.let { s -> { bytes: ByteArray, count: Int -> s.sendPcm(bytes, 0, count) } }
+        val sink: ((ByteArray, Int) -> Unit) = { bytes, count ->
+            publishInputPcm(bytes, count)
+            session?.sendPcm(bytes, 0, count)
+        }
         if (!recorder.start(onChunk = sink)) {
             session?.cancel()
             return false
@@ -998,29 +1130,9 @@ class CallController(
         }
     }
 
-    private sealed interface Reply {
-        data class Text(val text: String) : Reply
-        /** [spokenText] 是这条语音实际朗读的文本，用于自回声比对；可能为空。 */
-        data class Voice(val file: String, val spokenText: String?) : Reply
-        data class Failed(val text: String) : Reply
-    }
-
-    /** Waits for the turn to finish and returns the newest reply (text, voice bubble or error). */
-    private suspend fun awaitReply(before: Long): Reply? {
-        val finished = withTimeoutOrNull(TURN_TIMEOUT_MS) {
-            combine(session.items, session.busy) { items, busy -> items to busy }
-                .first { (items, busy) -> !busy && items.any { it.id > before } }
-                .first
-        } ?: return null
-        val fresh = finished.filter { it.id > before }
-        fresh.lastOrNull { it is ChatItem.Assistant }?.let { return Reply.Text((it as ChatItem.Assistant).text) }
-        fresh.lastOrNull { it is ChatItem.AssistantVoice }?.let {
-            val voice = it as ChatItem.AssistantVoice
-            return Reply.Voice(voice.file, voice.spokenText)
-        }
-        fresh.lastOrNull { it is ChatItem.Error }?.let { return Reply.Failed((it as ChatItem.Error).text) }
-        return null
-    }
+    /** Waits until this turn has actual assistant content, not merely the user's new row. */
+    private suspend fun awaitReply(before: Long): CallReply? =
+        CallReplyWaiter.await(session.items, session.busy, before)
 
     /**
      * 和聊天气泡共用一套分句合成：第一句就绪就播，后面的句子在这句播放时已经在合成。
@@ -1042,6 +1154,7 @@ class CallController(
             _state.value = _state.value.copy(phase = CallState.Phase.LISTENING)
             return
         }
+        val turnIndex = turns.size
         noteTurn(fromMe = false, text = line)
         spoken.remember(line)
         if (tts.vendor == VoiceVendor.DEEPSEEK) {
@@ -1049,8 +1162,11 @@ class CallController(
             speakDeepSeek(tts, line, fallback)
             return
         }
+        // 边播边攒一份：这一句念完存进通话目录，详情页才能逐句回放原声。
+        val captured = java.io.ByteArrayOutputStream()
         try {
             engine.stream(tts, line, fallback = fallback) { _, bytes ->
+                if (captured.size() < MAX_CAPTURED_AUDIO) captured.write(bytes)
                 if (!_state.value.active || _state.value.phase != CallState.Phase.SPEAKING) return@stream
                 playClip { done -> speaker.play(bytes, done) }
             }
@@ -1059,6 +1175,14 @@ class CallController(
         } catch (e: Exception) {
             // 主用与兜底朗读都失败：整通已经无法继续，明确结束并说明原因，不再逐轮刷提示。
             failCall("语音朗读不可用，通话无法继续：${e.message ?: "朗读失败"}")
+        } finally {
+            if (captured.size() > 0) {
+                logs.saveReplyAudio(callStartedAt, turnIndex, captured.toByteArray())?.let { path ->
+                    if (turnIndex in turns.indices && !turns[turnIndex].fromMe) {
+                        turns[turnIndex] = turns[turnIndex].copy(audio = path)
+                    }
+                }
+            }
         }
     }
 
@@ -1148,16 +1272,21 @@ class CallController(
 
     private companion object {
         const val TAG = "Lily"
+        const val SAMPLE_RATE = 16_000
+        const val OUTPUT_RATE = 24_000
         const val POLL_MS = 100L
         const val SPEECH_PEAK = 1_800
-        const val END_SILENCE_MS = 1_200L
+        /** 句中停顿也要容下：连续静音 1.5 秒才认为用户说完，避免抢下半句。 */
+        const val END_SILENCE_MS = 1_500L
         const val QUIET_RESTART_MS = 10_000L
         const val MAX_UTTERANCE_MS = 30_000L
-        const val TURN_TIMEOUT_MS = 180_000L
         /** 来电最多响 30 秒，没人接就记为未接。 */
         const val INCOMING_TIMEOUT_MS = 30_000L
 
         /** 播完后等多久再开麦，留一点房间残响。 */
         const val ECHO_TAIL_MS = 300L
+
+        /** 单句朗读最多攒这么多字节（防异常长音频撑爆内存）。 */
+        const val MAX_CAPTURED_AUDIO = 8 * 1024 * 1024
     }
 }

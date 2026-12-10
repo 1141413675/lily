@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.outlined.Api
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Hub
@@ -84,6 +86,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.lily.api.ApiProtocol
 import dev.lily.api.ImageDetail
@@ -92,6 +95,7 @@ import dev.lily.api.ModelDirectory
 import dev.lily.api.ModelRole
 import dev.lily.api.ThinkingEffort
 import dev.lily.app.AppGraph
+import dev.lily.app.BuildConfig
 import dev.lily.app.R
 import dev.lily.app.appearance.ThemeMode
 import dev.lily.app.settings.ImageSettings
@@ -100,9 +104,13 @@ import dev.lily.app.settings.ModelRequestSettings
 import dev.lily.app.settings.ModelVendor
 import dev.lily.app.settings.ReplyMode
 import dev.lily.app.settings.SettingsForm
+import dev.lily.app.settings.SettingsSubpage
+import dev.lily.app.settings.MoneyStart
+import dev.lily.app.settings.SettingsRouter
 import dev.lily.app.settings.VoiceVendor
 import dev.lily.app.privacy.PrivacyScreen
 import dev.lily.app.wellbeing.WellbeingScreen
+import dev.lily.app.wallet.MoneyStore
 import dev.lily.llm.LlmCapabilities
 import dev.lily.llm.LlmFeature
 import dev.lily.llm.ModelCatalog
@@ -125,23 +133,8 @@ fun SettingsScreen(
     /** 二级页打开时外层收起底栏，回到设置首页再出现。 */
     onSubpageChange: (Boolean) -> Unit = {},
 ) {
-    var safety by remember { mutableStateOf(false) }
-    var skills by remember { mutableStateOf(false) }
-    var services by remember { mutableStateOf(false) }
-    var healthPage by remember { mutableStateOf(false) }
-    var devicePage by remember { mutableStateOf(false) }
-    var styleSamplesPage by remember { mutableStateOf(false) }
-    // 进到具体某个角色的示例页；null 表示还在「选一个人」这一层。
-    var styleSamplesRole by remember { mutableStateOf<String?>(null) }
-    var models by remember { mutableStateOf(false) }
-    var appearancePage by remember { mutableStateOf(false) }
-    var imagePage by remember { mutableStateOf(false) }
-    var dialoguePage by remember { mutableStateOf(false) }
-    var storagePage by remember { mutableStateOf(false) }
-    var profilePage by remember { mutableStateOf(false) }
-    var trashPage by remember { mutableStateOf(false) }
-    var wellbeingPage by remember { mutableStateOf(false) }
-    var privacyPage by remember { mutableStateOf(false) }
+    val router = remember { SettingsRouter() }
+    val page by router.current.collectAsStateWithLifecycle()
     // 无障碍服务是「角色能操作手机」的前提：这里给一个能直达系统开关的入口。
     val context = LocalContext.current
     var accessibilityOn by remember { mutableStateOf(accessibilityEnabled(context)) }
@@ -164,6 +157,9 @@ fun SettingsScreen(
         }.getOrDefault("未接入")
     }
     val owner = LocalLifecycleOwner.current
+    // 我的人设：列表在二级页里，编辑态只在这一层记，返回回到列表。
+    var myPersonaEditId by remember { mutableStateOf<String?>(null) }
+    var myPersonaEditNew by remember { mutableStateOf(false) }
     DisposableEffect(owner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) accessibilityOn = accessibilityEnabled(context)
@@ -171,92 +167,61 @@ fun SettingsScreen(
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
-    val subpage = models || skills || services || safety || healthPage ||
-        appearancePage || imagePage || dialoguePage || storagePage || profilePage ||
-        devicePage || styleSamplesPage ||
-        trashPage || wellbeingPage || privacyPage
-    LaunchedEffect(subpage) { onSubpageChange(subpage) }
+    LaunchedEffect(page != null) { onSubpageChange(page != null) }
     DisposableEffect(Unit) { onDispose { onSubpageChange(false) } }
-    if (models) {
-        SubpageEnter { ModelsScreen(graph, onBack = { models = false }) }
-        return
-    }
-    if (skills) {
-        SubpageEnter { SkillsScreen(graph, onBack = { skills = false }) }
-        return
-    }
-    if (services) {
-        SubpageEnter { McpScreen(graph, onBack = { services = false }) }
-        return
-    }
-    if (safety) {
-        SubpageEnter { SafetyScreen(graph, onBack = { safety = false }) }
-        return
-    }
-    if (styleSamplesPage) {
-        val roleId = styleSamplesRole
-        val role = roleId?.let(graph::conversation)
-        if (role == null) {
-            SubpageEnter {
-                StyleSampleRolesScreen(
+    page?.let { current ->
+        val close = router::close
+        SubpageEnter {
+            when (current) {
+                SettingsSubpage.Models -> ModelsScreen(graph, onBack = close)
+                SettingsSubpage.Skills -> SkillsScreen(graph, onBack = close)
+                SettingsSubpage.Mcp -> McpScreen(graph, onBack = close)
+                SettingsSubpage.Safety -> SafetyScreen(graph, onBack = close)
+                SettingsSubpage.Health -> HealthScreen(graph, onBack = close)
+                SettingsSubpage.Device -> DeviceSettingsScreen(graph, onBack = close)
+                SettingsSubpage.Appearance -> AppearanceScreen(graph, onBack = close)
+                SettingsSubpage.Image -> ImageSettingsScreen(graph, onBack = close)
+                SettingsSubpage.Dialogue -> DialogueScreen(graph, onBack = close)
+                SettingsSubpage.Storage -> StorageScreen(graph, onBack = close)
+                SettingsSubpage.Profile -> MyProfileScreen(graph, onBack = close)
+                SettingsSubpage.MyPersonas -> if (myPersonaEditNew || myPersonaEditId != null) {
+                    MyPersonaEditScreen(
+                        personaId = myPersonaEditId.takeUnless { myPersonaEditNew },
+                        onBack = {
+                            myPersonaEditNew = false
+                            myPersonaEditId = null
+                        },
+                    )
+                } else {
+                    MyPersonasScreen(
+                        graph = graph,
+                        onBack = close,
+                        onOpenEdit = { id ->
+                            myPersonaEditNew = id == null
+                            myPersonaEditId = id
+                        },
+                    )
+                }
+                SettingsSubpage.Trash -> TrashScreen(graph, onBack = close)
+                SettingsSubpage.Wellbeing -> WellbeingScreen(graph = graph, onBack = close)
+                SettingsSubpage.Privacy -> PrivacyScreen(onBack = close)
+                SettingsSubpage.Update -> UpdateScreen(graph, onBack = close)
+                is SettingsSubpage.Money -> MoneyHub(
                     graph = graph,
-                    onBack = { styleSamplesPage = false },
-                    onOpenRole = { styleSamplesRole = it },
-                )
-            }
-        } else {
-            SubpageEnter {
-                StyleSamplesScreen(
-                    graph = graph,
-                    conversation = role,
-                    onBack = { styleSamplesRole = null },
+                    start = when (current.start) {
+                        MoneyStart.CHECKIN -> MoneyPage.CHECKIN
+                        MoneyStart.WALLET -> MoneyPage.WALLET
+                        MoneyStart.MALL -> MoneyPage.MALL
+                    },
+                    onClose = close,
                 )
             }
         }
         return
     }
-    if (devicePage) {
-        SubpageEnter { DeviceSettingsScreen(graph, onBack = { devicePage = false }) }
-        return
-    }
-    if (healthPage) {
-        SubpageEnter { HealthScreen(graph, onBack = { healthPage = false }) }
-        return
-    }
-    if (appearancePage) {
-        SubpageEnter { AppearanceScreen(graph, onBack = { appearancePage = false }) }
-        return
-    }
-    if (imagePage) {
-        SubpageEnter { ImageSettingsScreen(graph, onBack = { imagePage = false }) }
-        return
-    }
-    if (dialoguePage) {
-        SubpageEnter { DialogueScreen(graph, onBack = { dialoguePage = false }) }
-        return
-    }
-    if (storagePage) {
-        SubpageEnter { StorageScreen(graph, onBack = { storagePage = false }) }
-        return
-    }
-    if (profilePage) {
-        SubpageEnter { MyProfileScreen(graph, onBack = { profilePage = false }) }
-        return
-    }
-    if (trashPage) {
-        SubpageEnter { TrashScreen(graph, onBack = { trashPage = false }) }
-        return
-    }
-    if (wellbeingPage) {
-        SubpageEnter { WellbeingScreen(onBack = { wellbeingPage = false }) }
-        return
-    }
-    if (privacyPage) {
-        SubpageEnter { PrivacyScreen(onBack = { privacyPage = false }) }
-        return
-    }
     val store = graph.settings
     val stored by store.settings.collectAsStateWithLifecycle()
+    val moneyState by MoneyStore.state.collectAsStateWithLifecycle()
 
     if (onBack != null) {
         BackHandler(onBack = onBack)
@@ -270,126 +235,71 @@ fun SettingsScreen(
             action = { LilyMark() },
         )
         Column(
-            // §4：页面左右边距 Space.page 20；分组间距 Space.block 28。
-            Modifier.weight(1f).verticalScroll(rememberScrollState())
-                .padding(start = Space.page, top = Space.sm, end = Space.page, bottom = Space.xl),
-            verticalArrangement = Arrangement.spacedBy(Space.block),
+            // 分组自己带 20dp 左右边距，列表发丝线才能顶到屏幕两侧。
+            Modifier.weight(1f).verticalScroll(rememberScrollState()),
         ) {
-            MyProfileSection(graph, onOpen = { profilePage = true })
-
-            SettingsHomeGroup("聊天与外观") {
-                SettingsHomeRow(
-                    stringResource(R.string.settings_group_dialog), Icons.AutoMirrored.Outlined.Chat,
-                    stringResource(stored.replyMode.label()),
-                ) { dialoguePage = true }
-                SettingsHomeRow(
-                    stringResource(R.string.settings_image_entry), Icons.Outlined.Image,
-                    if (stored.image.enabled) "默认允许" else "默认关闭",
-                ) { imagePage = true }
-                // 明暗与背景都在「主题」里——拆成两个栏目会让用户以为它们各管各的。
-                SettingsHomeRow("主题", Icons.Outlined.Palette, stored.appearance.mode.label) {
-                    appearancePage = true
-                }
-                SettingsHomeRow("最近删除", Icons.Outlined.PhotoLibrary) { trashPage = true }
+            LilySection {
+                MyProfileSection(
+                    graph,
+                    onOpen = { router.open(SettingsSubpage.Profile) },
+                    onOpenPersonas = { router.open(SettingsSubpage.MyPersonas) },
+                )
             }
-            SettingsHomeGroup("高级设置") {
-                SettingsHomeRow(
-                    stringResource(R.string.settings_models_entry), Icons.Outlined.Tune,
-                    if (stored.configured) "已配置" else "未配置",
-                ) { models = true }
-                SettingsHomeRow(stringResource(R.string.settings_skills_entry), Icons.Outlined.Extension) {
-                    skills = true
-                }
-                SettingsHomeRow(stringResource(R.string.settings_services_entry), Icons.Outlined.Hub) {
-                    services = true
-                }
-                SettingsHomeRow(
-                    stringResource(R.string.settings_health_entry), Icons.Outlined.FavoriteBorder,
-                    healthStatus,
-                ) { healthPage = true }
-                SettingsHomeRow("使用与陪伴", Icons.Outlined.Timer) { wellbeingPage = true }
-                SettingsHomeRow("隐私与安全", Icons.Outlined.Lock) { privacyPage = true }
-                SettingsHomeRow(
-                    stringResource(R.string.settings_device_entry), Icons.Outlined.CalendarMonth,
-                    deviceStatus,
-                ) { devicePage = true }
-                SettingsHomeRow(
-                    stringResource(R.string.style_samples_title), Icons.AutoMirrored.Outlined.Chat,
-                    stringResource(R.string.style_samples_roles_value),
-                ) { styleSamplesPage = true }
-                SettingsHomeRow(stringResource(R.string.settings_safety_entry), Icons.Outlined.Shield) {
-                    safety = true
-                }
-                SettingsHomeRow("无障碍服务", Icons.Outlined.Accessibility, if (accessibilityOn) "已开启" else "未开启") {
-                    context.startActivity(
-                        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            LilySection("聊天与外观") {
+                LilyList {
+                    LilyRow(
+                        stringResource(R.string.settings_group_dialog),
+                        value = stringResource(stored.replyMode.label()),
+                        onClick = { router.open(SettingsSubpage.Dialogue) },
                     )
-                }
-                SettingsHomeRow(stringResource(R.string.settings_group_storage), Icons.Outlined.Storage) {
-                    storagePage = true
+                    LilyRow(
+                        stringResource(R.string.settings_image_entry),
+                        value = if (stored.image.enabled) "默认允许" else "默认关闭",
+                        onClick = { router.open(SettingsSubpage.Image) },
+                    )
+                    // 明暗与背景都在「主题」里——拆成两个栏目会让用户以为它们各管各的。
+                    LilyRow("主题", value = stored.appearance.mode.label, onClick = { router.open(SettingsSubpage.Appearance) })
+                    LilyRow("最近删除", onClick = { router.open(SettingsSubpage.Trash) })
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun SettingsHomeGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
-    val palette = LocalLilyPalette.current
-    Column(
-        Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(Space.sm),
-    ) {
-        Text(
-            title,
-            Modifier.padding(start = Space.sm),
-            // §5：放大规则下分组标题用 headline 17 + SemiBold + ink2。
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = palette.ink2,
-        )
-        // §5：卡片走 LilyCard（surfaceLow 底 + Radius.lg + 不描边 + 暗色内高光）。
-        LilyCard {
-            Column(
-                Modifier.padding(horizontal = Space.xl, vertical = Space.lg),
-                content = content,
-            )
-        }
-    }
-}
-
-@Composable
-internal fun SettingsHomeRow(
-    title: String,
-    icon: ImageVector,
-    value: String? = null,
-    onClick: () -> Unit,
-) {
-    val palette = LocalLilyPalette.current
-    Row(
-        // §4：列表行最小高 52dp。
-        Modifier.fillMaxWidth().heightIn(min = SizeTokens.rowSingle)
-            .clip(RoundedCornerShape(Radius.lg))
-            .semantics { role = Role.Button }
-            .pressClickable(pressedScale = 0.98f, onClick = onClick)
-            .padding(horizontal = Space.xs, vertical = Space.sm),
-        horizontalArrangement = Arrangement.spacedBy(Space.sm),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // §1：一屏一个主色。行图标不占用 accent。
-        Icon(icon, contentDescription = null, tint = palette.ink2, modifier = Modifier.size(IconSize.lg))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = palette.ink)
-            if (value != null) {
-                Text(value, style = MaterialTheme.typography.bodyMedium, color = palette.ink2)
+            LilySection("金币") {
+                LilyList {
+                    LilyRow("签到", value = "连续 ${moneyState.streak} 天", onClick = { router.open(SettingsSubpage.Money(MoneyStart.CHECKIN)) })
+                    LilyRow("钱包", value = formatCoin(moneyState.balance), onClick = { router.open(SettingsSubpage.Money(MoneyStart.WALLET)) })
+                    LilyRow("商场", onClick = { router.open(SettingsSubpage.Money(MoneyStart.MALL)) })
+                }
             }
+            LilySection("高级设置") {
+                LilyList {
+                    LilyRow(
+                        stringResource(R.string.settings_models_entry),
+                        value = if (stored.configured) "已配置" else "未配置",
+                        onClick = { router.open(SettingsSubpage.Models) },
+                    )
+                    LilyRow(stringResource(R.string.settings_skills_entry), onClick = { router.open(SettingsSubpage.Skills) })
+                    LilyRow(stringResource(R.string.settings_services_entry), onClick = { router.open(SettingsSubpage.Mcp) })
+                    LilyRow(stringResource(R.string.settings_health_entry), value = healthStatus, onClick = { router.open(SettingsSubpage.Health) })
+                    LilyRow("使用与陪伴", onClick = { router.open(SettingsSubpage.Wellbeing) })
+                    LilyRow("隐私与安全", onClick = { router.open(SettingsSubpage.Privacy) })
+                    LilyRow(stringResource(R.string.settings_device_entry), value = deviceStatus, onClick = { router.open(SettingsSubpage.Device) })
+                    LilyRow(stringResource(R.string.settings_safety_entry), onClick = { router.open(SettingsSubpage.Safety) })
+                    LilyRow(
+                        "无障碍服务",
+                        value = if (accessibilityOn) "已开启" else "未开启",
+                        showChevron = false,
+                        onClick = {
+                            context.startActivity(
+                                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        },
+                    )
+                    LilyRow(stringResource(R.string.settings_group_storage), onClick = { router.open(SettingsSubpage.Storage) })
+                    // 版本号直接取 build.gradle.kts 生成的 BuildConfig，不另存一份。
+                    LilyRow("检查更新", value = BuildConfig.VERSION_NAME, onClick = { router.open(SettingsSubpage.Update) })
+                }
+            }
+            Spacer(Modifier.height(Space.xxl))
         }
-        Icon(
-            Icons.Outlined.ChevronRight,
-            contentDescription = null,
-            tint = palette.ink2,
-            modifier = Modifier.size(IconSize.md),
-        )
     }
 }
 
@@ -410,14 +320,14 @@ internal fun SettingsSubpage(
 ) {
     BackHandler(onBack = onBack)
     Column(Modifier.fillMaxSize()) {
-        LilyTopBar(title = title, onBack = onBack, divider = true, action = action)
+        LilyTopBar(title = title, onBack = onBack, action = action)
         Column(
             Modifier
                 .weight(1f)
                 .then(
                     if (scroll) Modifier.verticalScroll(scrollState ?: rememberScrollState()) else Modifier,
                 )
-                .padding(start = Space.page, top = Space.lg, end = Space.page, bottom = Space.block),
+                .padding(start = Space.page, top = Space.lg, end = Space.page, bottom = Space.xxl),
             verticalArrangement = Arrangement.spacedBy(Space.group),
             content = content,
         )
@@ -426,21 +336,27 @@ internal fun SettingsSubpage(
 
 /** 分组标题与设置控件保持同一条左对齐线。 */
 @Composable
-internal fun SettingsGroup(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsGroup(
+    title: String? = null,
+    contentSpacing: androidx.compose.ui.unit.Dp = Space.lg,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val palette = LocalLilyPalette.current
-    Column(Modifier.fillMaxWidth()) {
+    Column(modifier.fillMaxWidth()) {
         if (title != null) {
             Text(
                 title,
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = palette.ink2,
-                modifier = Modifier.padding(bottom = Space.lg),
+                color = palette.ink3,
+                fontSize = TypeScale.label.size,
+                lineHeight = TypeScale.label.line,
+                letterSpacing = 0.5.sp,
+                modifier = Modifier.padding(bottom = Space.sm),
             )
         }
         Column(
             Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(Space.lg),
+            verticalArrangement = Arrangement.spacedBy(contentSpacing),
             content = content,
         )
     }
@@ -472,14 +388,19 @@ internal fun SettingsRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = palette.ink)
+            Text(
+                title,
+                color = palette.ink,
+                fontSize = TypeScale.body.size,
+                lineHeight = TypeScale.body.line,
+            )
             if (description != null) {
                 Text(
                     description,
-                    // §3 设置页放大规则：说明性文字按 body（15/24）渲染。
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.ink2,
-                    modifier = Modifier.padding(top = Space.xs),
+                    color = palette.ink3,
+                    fontSize = TypeScale.caption.size,
+                    lineHeight = TypeScale.caption.line,
+                    modifier = Modifier.padding(top = 2.dp),
                 )
             }
         }
@@ -496,22 +417,23 @@ internal fun SettingsRow(
 /** 辅助说明保持正文的换行和对比度。 */
 @Composable
 internal fun SettingsNote(text: String, modifier: Modifier = Modifier) {
-    // 设置页的放大规则：说明性文字按 body（15/24）渲染，不用 bodySmall/label。
     Text(
         text,
-        style = MaterialTheme.typography.bodyMedium,
-        color = LocalLilyPalette.current.ink2,
+        color = LocalLilyPalette.current.ink3,
+        fontSize = TypeScale.caption.size,
+        lineHeight = TypeScale.caption.line,
         modifier = modifier.fillMaxWidth(),
     )
 }
 
-/** 控件里的当前值：15、ink2；主色只留给每屏唯一的主强调。 */
+/** 控件里的当前值：13、ink3；主色只留给每屏唯一的主强调。 */
 @Composable
 internal fun SettingsValue(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
-        style = MaterialTheme.typography.bodyLarge,
-        color = LocalLilyPalette.current.ink2,
+        color = LocalLilyPalette.current.ink3,
+        fontSize = TypeScale.caption.size,
+        lineHeight = TypeScale.caption.line,
         modifier = modifier,
     )
 }
@@ -521,19 +443,55 @@ private fun AppearanceScreen(graph: AppGraph, onBack: () -> Unit) {
     val store = graph.settings
     val stored by store.settings.collectAsStateWithLifecycle()
     SettingsSubpage("主题", onBack) {
-        SettingsGroup("外观模式") {
-            ThemeMode.entries.forEach { mode ->
-                SettingsChoice(mode.label, selected = stored.appearance.mode == mode) {
-                    store.save(store.current.copy(appearance = store.current.appearance.copy(mode = mode)))
-                }
+        SettingsGroup("主题") {
+            SegmentPicker(ThemeMode.entries, stored.appearance.mode, { it.label }) { mode ->
+                store.save(store.current.copy(appearance = store.current.appearance.copy(mode = mode)))
             }
-        }
-        SettingsNote(stringResource(R.string.appearance_mode_hint))
+            SettingsNote(stringResource(R.string.appearance_mode_hint))        }
         // 明暗与背景都是「外观」，拆成两个栏目割裂了。
         // 这里就是全局的默认——每个角色可以在自己的聊天信息里单独换一张。
-        SettingsNote(stringResource(R.string.appearance_background_hint))
-        ChatBackgroundSection(stored.appearance) { appearance ->
-            store.save(store.current.copy(appearance = appearance))
+        SettingsGroup("聊天背景") {
+            SettingsNote(stringResource(R.string.appearance_background_hint))
+            ChatBackgroundSection(stored.appearance) { appearance ->
+                store.save(store.current.copy(appearance = appearance))
+            }
+        }
+    }
+}
+
+/** 一段式选择器：选中档实心主色，其余留表面色。 */
+@Composable
+private fun <T> SegmentPicker(
+    options: List<T>,
+    selected: T,
+    label: @Composable (T) -> String,
+    onSelect: (T) -> Unit,
+) {
+    val palette = LocalLilyPalette.current
+    Row(        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(Radius.pill))
+            .background(palette.surface2)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        options.forEach { option ->
+            val on = option == selected
+            Box(
+                Modifier.weight(1f)
+                    .heightIn(min = 40.dp)
+                    .clip(RoundedCornerShape(Radius.pill))
+                    .background(if (on) palette.accent else androidx.compose.ui.graphics.Color.Transparent)
+                    .selectable(selected = on, role = Role.RadioButton) { onSelect(option) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    label(option),
+                    color = if (on) palette.accentInk else palette.ink2,
+                    fontSize = TypeScale.caption.size,
+                    modifier = Modifier.padding(horizontal = Space.xs),
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -678,30 +636,25 @@ private fun DialogueScreen(graph: AppGraph, onBack: () -> Unit) {
     }
     SettingsSubpage(stringResource(R.string.settings_group_dialog), onBack) {
         if (form.base.replyModeNotice) {
-            Surface(shape = RoundedCornerShape(Radius.md), color = LocalLilyPalette.current.surface2) {
-                Column(Modifier.fillMaxWidth().padding(Space.lg)) {
-                    Text(
-                        "以前固定选的文字或语音，已经改成「看情况」；想固定的话重新选一次就好。",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Normal),
-                        color = LocalLilyPalette.current.ink2,
-                    )
-                    TextButton(
-                        onClick = { persist(form.copy(base = form.base.copy(replyModeNotice = false))) },
-                        modifier = Modifier.align(Alignment.End).tapTarget(),
-                    ) {
-                        Text("知道了", style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-            }
+            LilyInlineNotice(
+                text = "以前固定选的文字或语音，已经改成「看情况」；想固定的话重新选一次就好。",
+                actionLabel = "知道了",
+                onAction = { persist(form.copy(base = form.base.copy(replyModeNotice = false))) },
+            )
         }
-        SettingsGroup("回复方式") {
-            ReplyModeSection(form.base.replyMode) {
+        SettingsGroup("对话方式") {
+            SegmentPicker(
+                options = ReplyMode.entries,
+                selected = form.base.replyMode,
+                label = { stringResource(it.label()) },
+            ) {
                 persist(
                     form.copy(
                         base = form.base.copy(replyMode = it, replyModeChosen = true, replyModeNotice = false),
                     ),
                 )
             }
+            SettingsNote(stringResource(form.base.replyMode.description()))
         }
         SettingsGroup("主动操作") {
             LilyTextField(
@@ -729,16 +682,110 @@ private fun DialogueScreen(graph: AppGraph, onBack: () -> Unit) {
 
 @Composable
 private fun StorageScreen(graph: AppGraph, onBack: () -> Unit) {
-    val context = LocalContext.current
+    var usage by remember { mutableStateOf(computeStorageUsage(graph)) }
+
     SettingsSubpage(stringResource(R.string.settings_group_storage), onBack) {
-        SettingsGroup("目录") {
-            // §6：内部路径是工程术语，不直接摆给用户；需要时用复制按钮拿。
-            SettingsRow("技能", "点右侧复制路径", onClick = { copyToClipboard(context, graph.skillsDir.path) })
-            SettingsRow("记忆", "点右侧复制路径", onClick = { copyToClipboard(context, graph.memoryDir.path) })
-            SettingsRow("运行记录", "点右侧复制路径", onClick = { copyToClipboard(context, graph.tracesDir.path) })
+        SettingsGroup("已用 ${formatStorageSize(usage.total)}") {
+            UsageBar(usage.chat, usage.images, usage.voice)
+            SettingsNote(
+                "聊天 ${formatStorageSize(usage.chat)} · 图片 ${formatStorageSize(usage.images)} · 语音 ${formatStorageSize(usage.voice)}",
+            )
         }
-        SettingsNote("这些目录都在应用私有空间，覆盖安装不会清空；图片按张数、体积与天数自动回收。")
+        SettingsGroup {
+            SettingsRow(
+                title = "清理图片缓存",
+                onClick = {
+                    clearStorageKind(graph, setOf("images", "photos"))
+                    usage = computeStorageUsage(graph)
+                },
+                trailing = { SettingsValue(formatStorageSize(usage.images)) },
+            )
+            SettingsRow(
+                title = "清理语音缓存",
+                onClick = {
+                    clearStorageKind(graph, setOf("audio", "calls"))
+                    usage = computeStorageUsage(graph)
+                },
+                trailing = { SettingsValue(formatStorageSize(usage.voice)) },
+            )
+        }
     }
+}
+
+private data class StorageUsage(val chat: Long = 0, val images: Long = 0, val voice: Long = 0) {
+    val total: Long get() = chat + images + voice
+}
+
+@Composable
+private fun UsageBar(chat: Long, images: Long, voice: Long) {
+    val palette = LocalLilyPalette.current
+    val total = chat + images + voice
+    Row(
+        Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        if (total <= 0) {
+            Box(Modifier.weight(1f).fillMaxHeight().background(palette.surface3))
+        } else {
+            Box(Modifier.weight(chat.toFloat()).fillMaxHeight().background(palette.ink))
+            Box(Modifier.weight(images.toFloat()).fillMaxHeight().background(palette.ink2))
+            Box(Modifier.weight(voice.toFloat()).fillMaxHeight().background(palette.ink3))
+        }
+    }
+}
+
+private fun computeStorageUsage(graph: AppGraph): StorageUsage {
+    var chat = 0L
+    var images = 0L
+    var voice = 0L
+
+    fun walk(dir: java.io.File) {
+        val children = dir.listFiles() ?: return
+        for (f in children) {
+            if (f == graph.externalRoot || !f.isDirectory) continue
+            when (f.name) {
+                "chat" -> chat += dirSize(f)
+                "images", "photos" -> images += dirSize(f)
+                "audio", "calls" -> voice += dirSize(f)
+                else -> walk(f)
+            }
+        }
+    }
+
+    walk(graph.app.filesDir)
+    walk(graph.externalRoot)
+    return StorageUsage(chat, images, voice)
+}
+
+private fun dirSize(dir: java.io.File): Long {
+    var total = 0L
+    dir.walkTopDown().forEach { if (it.isFile) total += it.length() }
+    return total
+}
+
+private fun clearStorageKind(graph: AppGraph, dirNames: Set<String>) {
+    fun clear(dir: java.io.File) {
+        val children = dir.listFiles() ?: return
+        for (f in children) {
+            if (f == graph.externalRoot || !f.isDirectory) continue
+            if (f.name in dirNames) f.deleteRecursively() else clear(f)
+        }
+    }
+    clear(graph.app.filesDir)
+    clear(graph.externalRoot)
+}
+
+private fun formatStorageSize(bytes: Long): String {
+    val gb = bytes / (1024.0 * 1024.0 * 1024.0)
+    if (gb >= 1.0) {
+        val tenth = (gb * 10).toLong()
+        return if (tenth % 10 == 0L) "${tenth / 10} GB" else "${tenth / 10}.${tenth % 10} GB"
+    }
+    val mb = bytes / (1024.0 * 1024.0)
+    if (mb >= 1.0) return "${mb.toLong()} MB"
+    val kb = bytes / 1024.0
+    if (kb >= 1.0) return "${kb.toLong()} KB"
+    return "0 B"
 }
 
 @Composable
@@ -760,7 +807,7 @@ private fun SettingsChoice(title: String, selected: Boolean, description: String
     // RadioButton 已经表达了选中，不需要再描一次边。
     Surface(
         shape = RoundedCornerShape(Radius.lg),
-        color = if (selected) palette.accentSoft else palette.surfaceLow,
+        color = if (selected) palette.accentSoft else palette.surface2,
     ) {
         Row(
             Modifier.fillMaxWidth()
@@ -1395,12 +1442,6 @@ private fun latestUserRecording(context: android.content.Context): java.io.File?
     return newest.listFiles()
         ?.filter { it.isFile && it.name.startsWith("u-") && it.name.endsWith(".wav") }
         ?.maxByOrNull { it.name }
-}
-/** 复制一段文本到剪贴板并给个提示。 */
-private fun copyToClipboard(context: android.content.Context, text: String) {
-    context.getSystemService(ClipboardManager::class.java)
-        ?.setPrimaryClip(ClipData.newPlainText("路径", text))
-    Toast.makeText(context, "已复制路径", Toast.LENGTH_SHORT).show()
 }
 
 /** 单行 URL 显示不下时，提供一个复制完整地址的入口。 */

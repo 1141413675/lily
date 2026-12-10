@@ -252,12 +252,21 @@ enum class ModelVendor(
         val m = model.trim()
         if (m.isEmpty()) return false
         if (this == CUSTOM) return true
-        if (models.any { it.equals(m, ignoreCase = true) }) return true
+        if (ownsKnownCatalogModel(m)) return true
         return when (this) {
             DEEPSEEK -> m.startsWith("deepseek", ignoreCase = true)
-            ARK -> ArkCatalog.byId(m) != null || !m.startsWith("deepseek", ignoreCase = true)
+            ARK -> !m.startsWith("deepseek", ignoreCase = true)
             else -> true
         }
+    }
+
+    /** 能否在这家的内置模型目录里确认归属；用于切换时识别明确属于别家的模型。 */
+    fun ownsKnownCatalogModel(model: String): Boolean {
+        val m = model.trim()
+        if (m.isEmpty() || this == CUSTOM) return false
+        return models.any { it.equals(m, ignoreCase = true) } ||
+            (this == ARK && ArkCatalog.byId(m) != null) ||
+            (this == DEEPSEEK && m.startsWith("deepseek", ignoreCase = true))
     }
 
     /** 生图模型只认这一家自己列出的那几个，避免把别家的图片模型带过来。 */
@@ -302,6 +311,20 @@ enum class ModelVendor(
     /** 这一家能不能生图。 */
     val supportsImage: Boolean get() = imageModels.isNotEmpty()
 
+    /** 一体化模式下是否由这家接管语音；其他厂商沿用自定义语音配置。 */
+    val supportsUnifiedVoice: Boolean get() = this == ARK || this == DEEPSEEK
+
+    /** 一体化厂商列表的能力说明；只列实际会由整包接管的项目。 */
+    fun unifiedCapabilityLabels(
+        chat: String,
+        voice: String,
+        image: String,
+    ): List<String> = buildList {
+        add(chat)
+        if (supportsUnifiedVoice) add(voice)
+        if (supportsImage) add(image)
+    }
+
     /**
      * 某个用途下可选的模型。
      *
@@ -331,6 +354,9 @@ enum class ModelVendor(
         }
 
     companion object {
+        /** 一体化厂商页按设计稿直接平铺的三家；其余厂商进完整列表。 */
+        val unifiedFeatured = listOf(DEEPSEEK, ARK, ANTHROPIC)
+
         fun from(name: String?): ModelVendor = entries.firstOrNull { it.name == name } ?: ARK
 
         /** 某个厂商在设置里的初始形态：地址与首选模型预填，Key 留空。 */

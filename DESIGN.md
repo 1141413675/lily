@@ -1,7 +1,7 @@
 # Lily Design System（原生设计系统 v1）
 
 > 本文件是 Lily Android 端的视觉基线，**由项目自身的 `app/src/main/kotlin/dev/lily/app/ui/DesignTokens.kt` 导出**，
-> 与 `docs/ui-design-xiaoman.md`（设计审计与原则）配套。
+> `docs/ui-design-xiaoman.md` 是历史设计审计稿，其中色值已过期；与代码冲突时一律以本文件和 `DesignTokens.kt` 为准。
 > 所有取值必须能在 `DesignTokens.kt` 里找到对应 token，不允许在本文件里另造数值。
 > 引用写法：`token 名（值）`。
 
@@ -9,15 +9,19 @@
 
 ## 1. 视觉基调
 
-**主题：淡紫柔雾百合。** 亮色是中性白场，暗色是纯黑场，两套色板各自取值、**不做反相**。
-品牌语义是「温柔的克制 + 极轻的暗涌」：柔紫只做点缀，大面积留白，靠明度差分层而不是描边。
+**主题：中性灰阶 + 功能色。** 亮色是纯白场，暗色是近黑场（`#0A0A0A`），两套色板各自取值、**不做反相**。
+品牌语义是「温柔的克制 + 极轻的暗涌」：大面积留白，靠明度差、字号和发丝线分层。
 
-- 紫族守恒：除 `danger` / 错误态，所有彩色元素落在紫族（280°±25°）。绿、蓝、橙不出现在 UI 控件上。
-  （`mood` 原本是暖棕 `#8A6A3C`，色相约 35°，既出族又撞上 §6「不要暖棕灰」——已裁决改回紫族，
-  层次改由 `accent` 系列的明度差承担。）
-- 一屏一个主色：`accent` 实心面积 ≤ 一个胶囊按钮，其余用 `accentSoft` / `accentOnSoft`。
-- 温柔来自留白与低饱和，不来自装饰：禁大面积渐变、禁满屏花瓣、禁立体高光。
-- 卡片默认**不描边**；只用明度差 + 极弱阴影。
+- **强调靠反色，不靠色相**：`accent` 的值恒等于 `ink`（亮 `#111111` / 暗 `#F2F2F2`）。
+  主按钮、选中态、字标、关键数值都用它，不引入品牌紫、品牌蓝。
+- 色相只允许出现在四处，且必须和功能一一对应：
+  `online`（在线与已完成，绿）、`danger`（危险与未读，红）、`like`（已点赞，红）、
+  `gold`（金币、礼物、收藏，金）。
+- 金色只属于钱：`gold` / `goldInk` 只用于金币、礼物、收藏和价格；黑金 `LuxPalette`
+  是唯一的金属渐变，只用于转账支票、礼盒、钱包余额卡。
+- 一屏一个实心反色块：`accent` 实心面积 ≤ 一个胶囊按钮，其余靠留白与字号分层。
+- 卡片默认只有 1dp 发丝描边，**不用阴影、不用内高光**；层级靠留白、字号与 `line`。
+- 温柔来自留白与克制，不来自装饰：禁大面积渐变、禁满屏花瓣、禁立体高光。
 
 ## 2. 色彩
 
@@ -25,38 +29,66 @@
 | Token | 值 | 用途 |
 |---|---|---|
 | `bg` | `#FFFFFF` | 页面底 |
-| `surface` | `#FFFFFF` | 顶栏 / 底栏 / 输入区 |
-| `surface2` | `#F0F0F0` | 次级块、未选中胶囊 |
-| `surfaceLow` | `#FAFAFA` | 卡片底 |
-| `ink` | `#121212` | 正文主（17:1+） |
-| `ink2` | `#737373` | 次要文字、值 |
-| `ink3` | `#A8A8A8` | **仅装饰**：分隔线、背景块、边框。不承载可读文字（对白仅 2.38:1） |
-| `line` | `#DBDBDB` | 分割线 1dp |
-| `line2` | `#C7C7C7` | 强分割、未选中描边 |
-| `accent` | `#6E4D8F` | 主按钮、选中态、字标、关键数值 |
-| `accentInk` | `#FFFFFF` | 主色上的字 |
-| `accentSoft` | `#F3ECFA` | 标签底、角标底、我的气泡 |
-| `accentOnSoft` | `#5A3D78` | 浅底上的字 |
-| `bubbleUser` | `#F3ECFA` | 我的气泡 |
+| `surface` | `#FFFFFF` | 顶栏 / 底栏 / 输入区 / 卡片底 |
+| `surface2` | `#F5F5F5` | 分组底、输入框、她的气泡 |
+| `surface3` | `#EBEBEB` | 按压态、占位块、骨架 |
+| `ink` | `#111111` | 正文主（18.9:1） |
+| `ink2` | `#555555` | 次要文字、值（约 7.7:1） |
+| `ink3` | `#696969` | 辅助说明、时间、来源、占位（约 5.5:1，可读） |
+| `line` | `#E6E6E6` | 发丝线、分隔线、卡片描边 |
+| `line2` | `#D2D2D2` | 强分割、未选中描边 |
+| `accent` | `#111111` | 强调 = 反色：主按钮、选中态、字标、关键数值 |
+| `accentInk` | `#FFFFFF` | 反色上的字 |
+| `accentSoft` | `#F5F5F5` | 标签底、角标底、次级块 |
+| `accentOnSoft` | `#111111` | 浅底上的字 |
+| `bubbleUser` | `#2B2B30` | 我的气泡（比 `#111` 略浅一档，让白色按压波纹可见） |
+| `bubbleUserInk` | `#FFFFFF` | 我的气泡字 |
 | `bubbleAgent` | `#F5F5F5` | 她的气泡 |
-| `online` | `#8B6BA8` | 在线状态点（紫，不绿） |
-| `danger` | `#C2413F` | 失败 / 危险操作，一屏最多一次 |
-| `errorContainer` / `onErrorContainer` | `#FDECEC` / `#8C1D18` | 错误提示卡 |
-| `mood` | `#8A5C86` | 情绪标签与装饰渐变，禁止用于按钮 |
-| `callAccept` / `callHangup` | `#6E4D8F` / `#C2413F` | 仅通话页 |
+| `bubbleAgentInk` | `#111111` | 她的气泡字 |
+| `online` | `#2E8B57` | 在线与已完成：只做图形，不做文字 |
+| `danger` | `#B3261E` | 失败 / 危险操作 / 未读，一屏最多一次 |
+| `dangerSoft` | `#FBECEA` | 错误提示卡底 |
+| `onDangerSoft` | `#8C1D18` | 错误提示卡字 |
+| `like` | `#E5484D` | 已点赞的爱心 |
+| `gold` | `#C26A00` | 金币、礼物、收藏的图形与填充 |
+| `goldInk` | `#8F5A00` | 金币与礼物价格文字 |
+| `scrim` | `#66000000` | 弹层遮罩 |
 
 ### 暗色（`DesignTokens.dark`）
-`bg #000000`、`surface #000000`、`surface2 #161616`、`surfaceLow #0A0A0A`、
-`ink #F5F5F5`、`ink2 #A8A8A8`、`ink3 #737373`、`line #202020`、`line2 #3A3A3A`、
-`accent #C7A6E3`、`accentInk #1A0E24`、`accentSoft #241A30`、`accentOnSoft #E2C6F4`、
-`bubbleUser #2A2135`、`bubbleAgent #1A1A1A`、`online #B08BD0`、`danger #E0736B`。
+| Token | 值 | 用途 |
+|---|---|---|
+| `bg` / `surface` | `#0A0A0A` | 页面底、顶栏 / 底栏 / 卡片底 |
+| `surface2` | `#1A1A1A` | 分组底、输入框、她的气泡 |
+| `surface3` | `#262626` | 按压态、占位块、骨架 |
+| `ink` | `#F2F2F2` | 正文主 |
+| `ink2` | `#B0B0B0` | 次要文字、值（约 9.2:1） |
+| `ink3` | `#8C8C8C` | 辅助说明、时间、来源（约 5.9:1，可读） |
+| `line` | `#242424` | 发丝线、分隔线、卡片描边 |
+| `line2` | `#3A3A3A` | 强分割、未选中描边 |
+| `accent` / `accentInk` | `#F2F2F2` / `#0A0A0A` | 强调 = 反色及其上的字 |
+| `accentSoft` / `accentOnSoft` | `#1A1A1A` / `#F2F2F2` | 浅底 / 浅底上的字 |
+| `bubbleUser` / `bubbleUserInk` | `#F2F2F2` / `#0A0A0A` | 我的气泡及其上的字 |
+| `bubbleAgent` / `bubbleAgentInk` | `#1A1A1A` / `#F2F2F2` | 她的气泡及其上的字 |
+| `online` | `#5FBF8F` | 在线与已完成，只做图形 |
+| `danger` / `dangerSoft` / `onDangerSoft` | `#E0736B` / `#2E1A19` / `#F2C6C2` | 危险态、错误卡底色与字 |
+| `like` | `#FF6369` | 已点赞的爱心 |
+| `gold` / `goldInk` | `#F5A524` / `#F5A524` | 金币、礼物、收藏与价格 |
+| `scrim` | `#99000000` | 弹层遮罩 |
 
-暗色**不用阴影立边界**，改用 1dp 顶部内高光（白 6%）。
-暗色补项（代码里已有、此前文档漏列）：`errorContainer #3A1F1F`、`onErrorContainer #F2C6C2`、
-`mood #D3A0CE`、`callAccept #C7A6E3` / `callAcceptInk #1A0E24`、
-`callHangup #E0736B` / `callHangupInk #FFFFFF`。
-暗色表面栈相邻层只有 1.00–1.16:1，明度差分不出边界——这道内高光是暗色唯一有效的边界手段，
-`LilyCard` 已实现（`Elevation.darkTopHighlight`）。
+暗色表面栈靠 `#0A0A0A → #1A1A1A → #262626` 三档明度差和 `line #242424` 发丝线立边界，
+**不加顶部内高光，也不用阴影**。`LilyCard` 的实现就是 `surface` + 1dp `line` 描边。
+
+### 黑金（`DesignTokens.luxLight` / `luxDark`，唯一金属套）
+| Token | luxLight | luxDark | 用途 |
+|---|---|---|---|
+| `bg` | `#0E0E10` | `#17171A` | 卡面底色（黑不用纯黑） |
+| `bg2` | `#1D1D21` | `#26262B` | 漆面高光 |
+| `line` | `#85D4AF6A` | `#75D4AF6A` | 金色发丝线与 1px 描边（带 alpha） |
+| `goldHi` | `#F3DDA6` | `#F3DDA6` | 金色高光 |
+| `gold` | `#D4AF6A` | `#D4AF6A` | 金色主 |
+| `goldLo` | `#A8823A` | `#A8823A` | 金色暗部 |
+| `ink` / `ink2` | `#FFFFFF` / `#99FFFFFF` | `#FFFFFF` / `#9EFFFFFF` | 卡面字与弱化字 |
+| `hi` | `#14FFFFFF` | `#1AFFFFFF` | 卡面一道极淡白高光 |
 
 ## 3. 字体
 
@@ -64,78 +96,80 @@
 
 | 档 | 字号/行高 | 用途 | 字重 |
 |---|---|---|---|
-| `display` | 28 / 36 | 一级页标题 | 600 |
-| `title` | 22 / 30 | 二级页标题（设置子页） | 600 |
-| `headline` | 17 / 26 | 卡片主标题、字段名、角色名 | 600 |
-| `body` | 15 / 24 | 正文、设置行标签 | 400 |
-| `bodySmall` | 13 / 20 | 副标题、说明 | 400 |
-| `caption` | 13 / 18 | 信息性辅助说明：时间戳、状态句、占位文字 | 400 |
-| `label` | 12.5 / 17 | 按钮、chip、计数 | 500 |
-| `micro` | 11 / 16 | 角标（仅装饰） | 500 |
+| `display` | 30 / 36 | 一级页标题 | 600 |
+| `title` | 22 / 28 | 二级页标题（设置子页） | 600 |
+| `headline` | 17 / 24 | 卡片主标题、字段名、角色名 | 600 |
+| `body` | 15 / 22 | 正文、设置行标签 | 400 |
+| `caption` | 13 / 18 | 辅助说明：时间戳、状态句、来源、占位文字 | 400 |
+| `label` | 12 / 16 | 按钮、chip、计数、角标 | 500 |
 
-`caption` 与 `bodySmall` 同为 13sp 但行高不同（1.4 / 1.54）：前者给单行的时间戳与状态句，
-后者给会换行的说明段落。两者都是 13sp，不额外增加一屏的字号档数。
+只有这六档，没有 `bodySmall`、没有 `micro`。辅助文字不再低于 WCAG AA，
+装饰性小字不再承载信息，所以最小的 `label` 就是 12sp。
 
-禁止：中文 300 及以下字重（安卓发虚）；一屏内出现 3 种以上字号；
-`ink` 以下再出现第 4 种文字色。
+禁止：中文 300 及以下字重（安卓发虚）；一屏内出现 3 种以上字号。
 
-**可读文字只有两级**：`ink`（正文）与 `ink2`（弱化正文，4.74:1 亮 / 8.83:1 暗）。
-`ink3` 退回纯装饰——它对白只有 2.38:1，撑不住可读文字。
-（外部三家 Notion / ElevenLabs / Cal.com 也都是两级文字色；三级的只有 Lily。）
+**可读文字三级，全部是实色**：`ink`（正文，亮 18.9:1）、`ink2`（次要，亮 7.7:1 / 暗 9.2:1）、
+`ink3`（辅助，亮 5.5:1 / 暗 5.9:1）。三档都过 AA；`ink3` 只给时间、来源、占位这类辅助信息，
+不要用它写正文。
 
 **弱化靠换实色，不靠叠 alpha。** 想让某个实色更弱，就换用更弱的那一档 token
-（`ink` → `ink2`），**不要**写 `color.copy(alpha = 0.78f)`。
-叠 alpha 会同时把对比度削掉：`accentOnSoft #5A3D78` 在 `accentSoft #F3ECFA` 上原色约 7.6:1，
-叠 0.78 后掉到约 4.4:1，13px 小字已跌破 WCAG AA。
+（`ink` → `ink2` → `ink3`），**不要**写 `color.copy(alpha = 0.78f)`。
+叠 alpha 会同时把对比度削掉：`ink3 #696969` 对白原本约 5.5:1，
+叠 0.78 后实际落成约 `#8A8A8A`，掉到约 3.5:1，13px 小字已跌破 WCAG AA。
 （这条是外部标尺补的——见 §8.1。五家一致用实色灰阶，没有一家做「同一个主色降透明度当第二级文字」。）
 
 **不得出现表外档位。** 所有字号/行高必须能对上表里的某一档；Material3 默认的
 `displayLarge 57`、`labelLarge 19`、`labelSmall 11` 这类不在表内的值，一律映射到表内档位。
 `Theme.kt` 里的 M3 槽位是**别名**，不是新档位（`titleMedium` 指 body 档、
-`headlineMedium` 指 headline 档，以此类推）。
+`titleSmall` 指 caption 档、`headlineMedium` 指 headline 档，以此类推）。
 
-**设置页放大规则（本轮新增）**：面向「没有 API Key 常识」的普通用户时，
-说明性文字不得使用 `bodySmall`/`label`，统一按 `body`（15/24）渲染；一屏字号上限放宽到 3 档
-（`title 22` + `headline 17` + `body 15`）。这是对 §3「一屏 3 档」的**唯一例外**，只作用于设置类页面。
+**设置页放大规则**：面向「没有 API Key 常识」的普通用户时，
+说明性文字不得使用 `caption`/`label`，统一按 `body`（15/22）渲染；一屏字号上限放宽到 3 档
+（`title 22` + `headline 17` + `body 15`）。这是对「一屏最多 3 档」的**唯一例外**，只作用于设置类页面。
 
 ## 4. 间距与圆角
 
-- 刻度：`xs 4` / `sm 8` / `md 10` / `lg 12` / `xl 16` / `page 20` / `block 28`（单位 dp）
-- 页面左右边距 `Space.page 20`；卡片内边距 16 水平 / 14 垂直；卡片间距 10；分组间距 `Space.block 28`
-- 列表行最小高 52dp（单行）/ 64dp（双行）；底栏高 54dp + 安全区；顶栏高 56dp
-- 圆角：大卡 16（`Radius.lg`）/ 中卡 12（`Radius.md`）/ 小件 10（`Radius.sm`）/ 气泡 18 / 弹层 28（仅上两角）/ 胶囊 999
-  - 语音气泡另有三档：主体 22（`Radius.voiceBubble`）、尾角 8（`Radius.voiceTail`）、文本气泡尾角 6（`Radius.bubbleTail`）
+- 刻度（`Space`）：`xs 4` / `sm 8` / `lg 12` / `xl 16` / `page 20` / `group 24` / `xxl 32`，
+  多图拼接缝隙 `imageGap 2`（单位 dp）。没有 `md 10`、没有 `block 28`。
+- 页面左右边距 `Space.page 20`；分组间距 `Space.group 24`；大区块与空态上下 `Space.xxl 32`
+- 列表行最小高：单行 `rowSingle 52` / 双行 `rowDouble 64` / 会话 `rowConversation 72`
+- 导航高度：顶栏 `topBar 56`、一级页大标题栏 `pageHeader 64`、底栏 `navHeight 56` + 安全区
+- 头像四档：头部 `28` / 列表 `40` / 资料 `72` / 通话舞台 `112`，来电环底 `96`
+- 圆角（`Radius`）：小件 8（`sm`）/ 中卡与按钮 12（`md`）/ 卡片与对话框 16（`lg`）/
+  气泡 18（`bubble`）/ 气泡尾角 6（`bubbleTail`）/ 底部弹层 24（`sheet`）/ 胶囊 999（`pill`）
 - 同一屏圆角最多两档
-- 阴影仅两档且只在亮色用：`Elevation.card 2dp`（卡片）、`Elevation.floating 3dp`（底栏 / 悬浮层）
+- 卡片**没有阴影**，只有 1dp 发丝描边；仅通话悬浮气泡这类浮层保留少量 6dp 阴影，不推广到卡片
 
 ## 5. 组件
 
-- 卡片：`surfaceLow` 底 + `Radius.lg 16`，**不描边**；用 `LilyCard` 统一，
-  亮色一层柔和落影，暗色一道 1dp 白 6% 内高光（`Elevation.darkTopHighlight`）
-- 输入框：`surface` 底，`Radius.sm 10`，聚焦用 `accent` 描边
-- 主按钮：`accent` 实心 + `accentInk` 字 + 胶囊/12 圆角，**每屏唯一**
+- 卡片：`surface` 底 + `Radius.lg 16` + 1dp `line` 发丝描边，**无阴影、无内高光**；
+  统一走 `LilyCard`
+- 输入框：`surface2` 底，`Radius.sm 8`；聚焦用 `accent` 描边，未聚焦用 `line` 描边
+- 主按钮：`accent` 实心 + `accentInk` 字 + `Radius.md 12`，**每屏唯一**
 - 次按钮：`surface2` 底 + `ink` 字
 - 选中态：`accentSoft` 底 + `accentOnSoft` 字，或 `accent` 描边
-- 分组标题：放大规则下用 `headline 17` + SemiBold + `ink2`（非设置页才用 `bodySmall`）
+- 分组标题：放大规则下用 `headline 17` + SemiBold + `ink2`；非设置页用 `caption 13` + `ink3`
 - 图标四档：`sm 16` / `md 18` / `lg 20` / `nav 24`；线宽统一 1.5dp；触控热区 ≥48dp
   - `IconSize.xl` 与 `nav` 同为 24dp，是同一档的别名，不要当成第五档用
-- 动效：`Motion.fast 140` / `base 180` / `slow 240` / `press 90`；缓动 `CubicBezier(0.2, 0, 0, 1)`
+- 动效：`Motion.fast 120` / `base 180` / `slow 240` / `press 80`；缓动 `CubicBezier(0.2, 0, 0, 1)`
   - 另有两条节拍：`Motion.ambient 4000`（环境动画周期：呼吸、渐变）与 `Motion.loop 1200`（循环小动画：在线点、播放波形）
   - 两处派生时长：`slow × 4 = 960`（`SpinningArc`，转一圈）与 `slow × 2 = 480`（`SlidingBar`，来回一次）
 
 ## 6. Do / Don't
 
 **Do**
-- 大面积留白 + 低饱和柔紫，靠明度差分层
-- 每屏一个实心主色，其余用 `accentSoft`
-- 正文 15sp 起步、字段名 17sp、说明 15sp（设置页放大规则）
+- 大面积留白 + 中性灰阶，靠明度差、字号和发丝线分层
+- 每屏一个反色实心块（`accent` = `ink`），其余用 `accentSoft` / 留白
+- 正文 15sp 起步、字段名 17sp、设置页说明 15sp（设置页放大规则）
+- 彩色只在四处语义上出现：在线（绿）、危险与未读（红）、点赞（红）、金币（金）
 - 状态必有空态 / 加载中 / 失败 / 未配置四态
 
 **Don't**
-- 不要暖米色纸感底、不要衬线标题、不要暖棕灰 —— 那是别的设计系统，本项目一律不用
-- 不要在控件上出现紫族以外的彩色
-- 不要用描边给卡片分层
-- 不要在一屏塞两个实心主色按钮
+- 不要在控件上引入品牌紫、品牌蓝或任何装饰性色相；需要强调就用反色 `accent`
+- 不要把 `gold` / `goldInk` 用在线条、图标底或普通文字上——金色只属于钱
+- 不要用阴影或内高光给卡片分层；卡片只靠 `line` 发丝描边与留白
+- 不要在一屏塞两个反色实心按钮
+- 不要暖米色纸感底、不要衬线标题、不要暖棕灰——与中性灰阶基线冲突
 - 不要把 `Base URL` / `Model` / `Temperature` / `Embedding` / `API Key` /
   `Resource ID` / `Access Key` 这类工程术语直接抛给普通用户。
   说法：`接口地址` / `模型` / `密钥` / `模型版本` / `访问密钥`
@@ -153,9 +187,9 @@
 - **选择器形态**：底部抽屉（`ModalBottomSheet`），不是下拉菜单。理由：24 个名字塞进
   `DropdownMenu` 既长又难找，下拉菜单在 Android 上还会被窗口高度裁掉一半。
 - **顶部必须有搜索框**：按 `displayName` / 枚举名 / `baseUrl` 三路模糊匹配，命中即只剩一条结果。
-- **分组标题写清差别**，不要只写「厂商」：组标题用 `bodySmall` + `ink3`，格式为
+- **分组标题写清差别**，不要只写「厂商」：组标题用 `caption` + `ink3`，格式为
   「<组的性质> · <一句话说明>」。
-- **每行两行**：第一行 `displayName`（`bodyLarge` / `ink`），第二行 `baseUrl`（`bodySmall` / `ink3`）。
+- **每行两行**：第一行 `displayName`（`body` / `ink`），第二行 `baseUrl`（`caption` / `ink3`）。
   地址露出来是为了让人一眼区分「阿里云百炼」和「聚合平台」里名字相近的那几家。
 - **当前选中项**：`accent` 色对勾，靠右；不整行高亮，避免和搜索框的聚焦态打架。
 - **本机服务不索要 Key**：它们的 API Key 字段标注「（可选）」，并在下方给一句
@@ -248,7 +282,7 @@
 | 顶部 | 一个上滑箭头 + 一句「手指上滑，取消发送」 |
 | 中间 | 跳动的波纹柱 + 计时（`0:03`） |
 
-- 滑进取消区（上滑超过 56dp）：箭头变 `danger`，提示变成「松开取消」，输入条同时变 `errorContainer`。
+- 滑进取消区（上滑超过 56dp）：箭头变 `danger`，提示变成「松开取消」，输入条同时变 `dangerSoft`。
 - 松手发送；滑够距离松手丢弃；录不足 1 秒按丢弃处理。
 - 计时和「上滑取消」都是过程，交给浮层的图形和节奏；输入条上只留「按住说话」这一句操作说明。
 

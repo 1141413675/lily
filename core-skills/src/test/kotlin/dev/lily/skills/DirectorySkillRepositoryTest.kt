@@ -11,9 +11,11 @@ import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.test.assertFailsWith
 
 class DirectorySkillRepositoryTest {
     private val tmp: File = Files.createTempDirectory("skills-test").toFile()
@@ -106,6 +108,61 @@ class DirectorySkillRepositoryTest {
         val result = repo(File(tmp, "nope")).reload()
         assertEquals(emptyList(), result.skills)
         assertEquals(emptyList(), result.problems)
+    }
+
+    @Test
+    fun disabledSkillStaysVisibleToSettingsButHiddenFromAgent() = runTest {
+        skill(tmp, "a")
+        skill(tmp, "b")
+        val repo = repo(tmp)
+        repo.reload()
+        val result = repo.setEnabled("a", false)
+        assertEquals(listOf("a", "b"), result.skills.map { it.name })
+        assertEquals(false, result.skills.single { it.name == "a" }.enabled)
+        assertEquals(listOf("b"), repo.list().map { it.name })
+        assertNull(repo.get("a"))
+        assertNotNull(repo.get("b"))
+
+        val reopened = repo(tmp)
+        assertEquals(false, reopened.reload().skills.single { it.name == "a" }.enabled)
+        assertEquals(listOf("b"), reopened.list().map { it.name })
+        repo.setEnabled("a", true)
+        assertNotNull(repo.get("a"))
+    }
+
+    @Test
+    fun builtinTitleOverrideSurvivesReloadAndCannotDeleteBuiltin() = runTest {
+        val bundled = File(tmp, "bundled")
+        val user = File(tmp, "user")
+        skill(bundled, "weather-check")
+        val repo = repo(bundled, user)
+        repo.reload()
+        repo.renameTitle("weather-check", "查天气")
+        assertEquals("查天气", repo.get("weather-check")?.displayTitle)
+        val reopened = repo(bundled, user)
+        assertEquals("查天气", reopened.reload().skills.single().displayTitle)
+        assertFailsWith<IllegalArgumentException> { reopened.deleteUserSkill("weather-check") }
+        assertTrue(File(bundled, "weather-check/SKILL.md").isFile)
+    }
+
+    @Test
+    fun userSkillCanBeRenamedAndDeleted() = runTest {
+        val bundled = File(tmp, "bundled")
+        val user = File(tmp, "user")
+        skill(bundled, "builtin")
+        skill(user, "mine")
+        val repo = repo(bundled, user)
+        repo.reload()
+        assertTrue(repo.isUserSkill(repo.get("mine")!!))
+        assertFalse(repo.isUserSkill(repo.get("builtin")!!))
+
+        repo.renameTitle("mine", "我的技能")
+        assertEquals("我的技能", repo.get("mine")?.title)
+        assertTrue(File(user, "mine/SKILL.md").readText().contains("title: \"我的技能\""))
+
+        val remaining = repo.deleteUserSkill("mine")
+        assertEquals(listOf("builtin"), remaining.skills.map { it.name })
+        assertFalse(File(user, "mine").exists())
     }
 
     @Test

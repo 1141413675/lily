@@ -109,7 +109,6 @@ class ScreenshotTest {
     private fun ChatFrame(showSong: Boolean = false) {
         Column(Modifier.fillMaxSize()) {
             ChatHeader(
-                onCall = {},
                 name = "Lily",
                 presence = "在旁边",
             )

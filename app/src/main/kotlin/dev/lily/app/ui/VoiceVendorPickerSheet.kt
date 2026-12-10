@@ -73,7 +73,7 @@ internal fun VoiceVendorPickerSheet(
     }
     val (both, ttsOnly, asrOnly) = groupVoiceVendors(filtered)
 
-    ModalBottomSheet(
+    LilyModalSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = palette.bg,
@@ -83,7 +83,7 @@ internal fun VoiceVendorPickerSheet(
                 stringResource(R.string.models_voice_sheet_title),
                 style = MaterialTheme.typography.titleLarge,
                 color = palette.ink,
-                modifier = Modifier.padding(bottom = Space.md),
+                modifier = Modifier.padding(bottom = Space.lg),
             )
             LilyTextField(
                 value = query,
@@ -95,7 +95,7 @@ internal fun VoiceVendorPickerSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
             LazyColumn(
-                Modifier.fillMaxWidth().heightIn(max = SizeTokens.sheetMaxHeight).padding(top = Space.md),
+                Modifier.fillMaxWidth().heightIn(max = SizeTokens.sheetMaxHeight).padding(top = Space.lg),
             ) {
                 if (both.isNotEmpty()) {
                     item(key = "head-both") {
@@ -104,7 +104,7 @@ internal fun VoiceVendorPickerSheet(
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = palette.ink2,
-                            modifier = Modifier.padding(top = Space.md, bottom = Space.sm),
+                            modifier = Modifier.padding(top = Space.lg, bottom = Space.sm),
                         )
                     }
                     items(both, key = { it.name }) { vendor ->
@@ -125,7 +125,7 @@ internal fun VoiceVendorPickerSheet(
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = palette.ink2,
-                            modifier = Modifier.padding(top = Space.md, bottom = Space.sm),
+                            modifier = Modifier.padding(top = Space.lg, bottom = Space.sm),
                         )
                     }
                     items(ttsOnly, key = { it.name }) { vendor ->
@@ -146,7 +146,7 @@ internal fun VoiceVendorPickerSheet(
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = palette.ink2,
-                            modifier = Modifier.padding(top = Space.md, bottom = Space.sm),
+                            modifier = Modifier.padding(top = Space.lg, bottom = Space.sm),
                         )
                     }
                     items(asrOnly, key = { it.name }) { vendor ->
@@ -187,7 +187,7 @@ private fun VoiceVendorRow(
         Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(vertical = Space.md),
+            .padding(vertical = Space.lg),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -229,7 +229,7 @@ internal fun VoiceVendorEntry(
     Row(
         Modifier
             .fillMaxWidth()
-            .background(palette.surfaceLow, RoundedCornerShape(Radius.md))
+            .background(palette.surface2, RoundedCornerShape(Radius.md))
             .clickable(onClick = onClick)
             .padding(horizontal = Space.xl, vertical = Space.lg),
         verticalAlignment = Alignment.CenterVertically,

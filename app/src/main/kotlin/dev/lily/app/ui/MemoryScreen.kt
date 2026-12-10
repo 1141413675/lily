@@ -12,7 +12,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,7 +23,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -36,22 +34,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
-import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Favorite
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -68,7 +59,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -165,7 +155,7 @@ class MemoryViewModel(
 
     fun close() = _state.update { it.copy(open = null) }
 
-    /** 先让条目收起 140ms，再真正删掉；不弹确认框。 */
+    /** 先让条目收起 140ms，再真正删掉。 */
     fun forget(note: Note) {
         viewModelScope.launch {
             _state.update { it.copy(open = null, removing = note.permalink) }
@@ -188,7 +178,6 @@ internal fun MemoryScreen(
     onFocusConsumed: () -> Unit = {},
     onDetailChange: (Boolean) -> Unit = {},
     onBack: (() -> Unit)? = null,
-    onOpenDream: (() -> Unit)? = null,
 ) {
     val vm = viewModel(key = "memory-${conversation.id}") {
         MemoryViewModel(conversation.memory) { conversation.dreamStore.days() }
@@ -243,10 +232,8 @@ internal fun MemoryScreen(
     MemoryTimeline(
         state = state,
         vm = vm,
-        personaName = personaName,
         pronoun = pronoun,
         onBack = onBack,
-        onOpenDream = onOpenDream,
         searchHits = searchHits,
         indexStatus = indexStatus,
         indexing = indexing,
@@ -263,15 +250,13 @@ internal fun MemoryScreen(
     }
 }
 
-/** 顶栏显示角色昵称和记忆数量，下面按月份分组。 */
+/** 顶部只有「记得 N 件事」与搜索；下面按月份分段，右侧小灰标区分来源。 */
 @Composable
 private fun MemoryTimeline(
     state: MemoryState,
     vm: MemoryViewModel,
-    personaName: String,
     pronoun: String,
     onBack: (() -> Unit)?,
-    onOpenDream: (() -> Unit)?,
     searchHits: Set<String>,
     indexStatus: String?,
     indexing: Boolean,
@@ -294,7 +279,7 @@ private fun MemoryTimeline(
                     it.title.contains(q, ignoreCase = true) || it.body.contains(q, ignoreCase = true)
             }
             .map { TimelineEntry.Memory(it, isInferred(it)) }
-        // 时间线只列真的留下内容的夜晚；空跑和失败只在底部入口里说明，不占记忆时间线。
+        // 时间线只列真的留下内容的夜晚；空跑和失败只在做梦页里说明。
         val dreams = state.dreams
             .filter { day -> day.items.any { it.applied || it.selected } }
             .map { TimelineEntry.Dream(it, dreamLine(it)) }
@@ -302,61 +287,53 @@ private fun MemoryTimeline(
         (notes + dreams + marks).sortedByDescending { it.at }
     }
     val groups = remember(entries) { entries.groupBy { monthLabel(it.at) } }
-    val latestNight = remember(state.dreams) { state.dreams.firstOrNull() }
-    // 入口不能只在「已落地」时出现：待确认、空跑、失败都要能进去看，进去后才知道实际发生了什么。
-    val nightText = when {
-        latestNight == null -> stringResource(R.string.memory_night_entry_idle)
-        latestNight.status == DreamTypes.FAILED -> stringResource(R.string.memory_night_entry_failed)
-        latestNight.pending > 0 -> stringResource(R.string.memory_night_entry_pending, latestNight.pending)
-        rememberedCount(latestNight) > 0 ->
-            stringResource(R.string.memory_last_night, pronoun, rememberedCount(latestNight))
-        else -> stringResource(R.string.memory_night_entry_none)
-    }
 
     Column(Modifier.fillMaxSize()) {
         if (onBack != null) {
-            LilyTopBar(
-                title = stringResource(R.string.memory_title, personaName),
-                subtitle = stringResource(R.string.memory_count, state.notes.size),
-                onBack = onBack,
+            LilyTopBar(title = stringResource(R.string.memory_title_short), onBack = onBack)
+        }
+        Column(Modifier.fillMaxWidth().padding(start = Space.page, end = Space.page, top = Space.page)) {
+            Text(
+                stringResource(R.string.memory_count, state.notes.size),
+                color = palette.ink,
+                fontSize = TypeScale.headline.size,
+                lineHeight = TypeScale.headline.line,
+                fontWeight = FontWeight.SemiBold,
             )
-        } else {
-            Column(Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = Space.md)) {
+            MemorySearch(
+                query = state.query,
+                onQueryChange = vm::setQuery,
+                modifier = Modifier.padding(top = Space.lg),
+            )
+            if (indexStatus != null) {
                 Text(
-                    stringResource(R.string.memory_title, personaName),
-                    style = MaterialTheme.typography.titleLarge,
+                    indexStatus,
+                    color = palette.ink3,
+                    fontSize = TypeScale.caption.size,
+                    lineHeight = TypeScale.caption.line,
+                    modifier = Modifier.padding(top = Space.sm),
                 )
-                SettingsNote(stringResource(R.string.memory_count, state.notes.size))
             }
-        }
-        MemorySearch(
-            query = state.query,
-            onQueryChange = vm::setQuery,
-            modifier = Modifier.padding(horizontal = Space.page).padding(top = Space.md, bottom = Space.sm),
-        )
-        if (indexStatus != null) {
-            Box(Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = Space.xs)) {
-                SettingsNote(indexStatus)
-            }
-        }
-        // 索引刚起步时：过程交给转圈，文字只留「在弄什么」这个主语。
-        if (indexing) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = Space.xs),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                SpinningArc(
-                    color = LocalLilyPalette.current.ink2,
-                    size = SizeTokens.inlineSpinner,
-                    strokeWidth = SizeTokens.hairline,
-                    description = "正在构建语义索引",
-                )
-                Spacer(Modifier.size(Space.md))
-                Text(
-                    "语义索引",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = LocalLilyPalette.current.ink2,
-                )
+            // 索引刚起步时：过程交给转圈，文字只留「在弄什么」这个主语。
+            if (indexing) {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = Space.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SpinningArc(
+                        color = palette.ink2,
+                        size = SizeTokens.inlineSpinner,
+                        strokeWidth = SizeTokens.hairline,
+                        description = "正在构建语义索引",
+                    )
+                    Text(
+                        "语义索引",
+                        color = palette.ink2,
+                        fontSize = TypeScale.caption.size,
+                        lineHeight = TypeScale.caption.line,
+                        modifier = Modifier.padding(start = Space.sm),
+                    )
+                }
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -379,9 +356,6 @@ private fun MemoryTimeline(
                 else -> TimelineList(state, groups, vm, pronoun)
             }
         }
-        if (onOpenDream != null && !state.loading && !state.failed) {
-            NightEntry(text = nightText, onClick = onOpenDream)
-        }
     }
 }
 
@@ -389,48 +363,46 @@ private fun MemoryTimeline(
 private fun MemorySearch(query: String, onQueryChange: (String) -> Unit, modifier: Modifier = Modifier) {
     val palette = LocalLilyPalette.current
     val focus = LocalFocusManager.current
-    Surface(
-        shape = RoundedCornerShape(Radius.md),
-        color = palette.surface,
-        modifier = modifier.fillMaxWidth(),
+    Row(
+        modifier
+            .fillMaxWidth()
+            .heightIn(min = SizeTokens.touchTarget)
+            .clip(RoundedCornerShape(Radius.md))
+            .background(palette.surface2)
+            .padding(start = Space.lg, end = Space.xs),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = SizeTokens.touchTarget).padding(start = Space.lg, end = Space.xs),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Outlined.Search, contentDescription = null, tint = palette.ink2, modifier = Modifier.size(IconSize.sm))
-            BasicTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.ink),
-                cursorBrush = SolidColor(palette.accent),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
-                decorationBox = { inner ->
-                    Box(Modifier.fillMaxWidth().padding(start = Space.sm)) {
-                        if (query.isEmpty()) {
-                            Text(
-                                stringResource(R.string.memory_search_hint),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = palette.ink2,
-                            )
-                        }
-                        inner()
+        Icon(Icons.Outlined.Search, contentDescription = null, tint = palette.ink3, modifier = Modifier.size(IconSize.sm))
+        BasicTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            singleLine = true,
+            textStyle = androidx.compose.material3.MaterialTheme.typography.bodyMedium.copy(color = palette.ink),
+            cursorBrush = SolidColor(palette.accent),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+            decorationBox = { inner ->
+                Box(Modifier.fillMaxWidth().padding(start = Space.sm)) {
+                    if (query.isEmpty()) {
+                        Text(
+                            stringResource(R.string.memory_search_hint),
+                            color = palette.ink3,
+                            fontSize = TypeScale.body.size,
+                            lineHeight = TypeScale.body.line,
+                        )
                     }
-                },
-                modifier = Modifier.weight(1f),
-            )
-            if (query.isNotEmpty()) {
-                IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(SizeTokens.touchTarget)) {
-                    Icon(
-                        Icons.Outlined.Close,
-                        contentDescription = stringResource(R.string.clear),
-                        tint = palette.ink2,
-                        modifier = Modifier.size(IconSize.sm),
-                    )
+                    inner()
                 }
-            }
+            },
+            modifier = Modifier.weight(1f),
+        )
+        if (query.isNotEmpty()) {
+            LilyIconButton(
+                icon = Icons.Outlined.Close,
+                contentDescription = stringResource(R.string.clear),
+                onClick = { onQueryChange("") },
+                iconSize = IconSize.sm,
+            )
         }
     }
 }
@@ -459,8 +431,16 @@ private fun TimelineList(
                                 pronoun = pronoun,
                                 onClick = { vm.open(entry.note.permalink) },
                             )
-                            is TimelineEntry.Dream -> DreamRow(entry.text, pronoun)
-                            is TimelineEntry.MilestoneEntry -> MilestoneRow(entry.milestone)
+                            is TimelineEntry.Dream -> TimelineRow(
+                                text = entry.text,
+                                source = stringResource(R.string.memory_dream_source_short),
+                                dream = true,
+                            )
+                            is TimelineEntry.MilestoneEntry -> TimelineRow(
+                                text = entry.milestone.label,
+                                source = "${entry.milestone.date.monthValue} 月 ${entry.milestone.date.dayOfMonth} 日",
+                                dream = false,
+                            )
                         }
                     }
                 }
@@ -484,176 +464,72 @@ private fun MemoryAppear(content: @Composable () -> Unit) {
 @Composable
 private fun MonthHeader(month: String) {
     val palette = LocalLilyPalette.current
-    Column(Modifier.fillMaxWidth().background(palette.bg).padding(start = Space.page, end = Space.page, top = Space.xl, bottom = Space.sm)) {
-        Text(month, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = palette.ink2)
-    }
-}
-
-/** 左侧 20 处一条 1dp 竖线，节点 6dp；内容从 36 开始。 */
-@Composable
-private fun TimelineRail(accent: Boolean) {
-    val palette = LocalLilyPalette.current
-    Box(Modifier.width(36.dp).fillMaxHeight()) {
-        Box(
-            Modifier.padding(start = 19.dp).width(1.dp).fillMaxHeight()
-                .background(palette.line),
-        )
-        Box(
-            Modifier.padding(start = 17.dp, top = 23.dp).size(6.dp).clip(CircleShape)
-                .background(if (accent) palette.accent else palette.ink3),
+    Column(
+        Modifier.fillMaxWidth().background(palette.bg)
+            .padding(start = Space.page, end = Space.page, top = Space.xl, bottom = Space.sm),
+    ) {
+        Text(
+            month,
+            color = palette.ink3,
+            fontSize = TypeScale.label.size,
+            lineHeight = TypeScale.label.line,
         )
     }
 }
 
-/** 一条记忆，来源与正文左对齐，便于连续浏览。 */
+/** 一条记忆：左一个 6dp 圆点，中间句子，右边来源小灰标。 */
 @Composable
 private fun NoteRow(note: Note, inferred: Boolean, pronoun: String, onClick: () -> Unit) {
-    val palette = LocalLilyPalette.current
-    Row(
-        Modifier.fillMaxWidth().height(IntrinsicSize.Min).clickable(onClick = onClick),
-        verticalAlignment = Alignment.Top,
-    ) {
-        TimelineRail(accent = false)
-        Column(Modifier.weight(1f).padding(end = Space.page, top = 14.dp, bottom = 14.dp)) {
-            Text(
-                shortLine(note),
-                style = MaterialTheme.typography.bodyMedium,
-                color = palette.ink,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                stringResource(if (inferred) R.string.memory_source_her else R.string.memory_source_user, pronoun),
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = TypeScale.micro.size,
-                    lineHeight = TypeScale.micro.line,
-                ),
-                color = palette.ink2,
-                modifier = Modifier.fillMaxWidth().padding(top = Space.xs),
-            )
-        }
-    }
+    TimelineRow(
+        text = shortLine(note),
+        source = stringResource(if (inferred) R.string.memory_source_her else R.string.memory_source_user, pronoun),
+        dream = false,
+        onClick = onClick,
+    )
 }
 
-/** 做梦结果：浅紫底的小卡，和正文拉开一层，不抢句子的位置。 */
+/** 时间线的一行：圆点 + 句子 + 右侧来源；做梦的结果用实心点区分。 */
 @Composable
-private fun DreamRow(text: String, pronoun: String) {
+private fun TimelineRow(
+    text: String,
+    source: String,
+    dream: Boolean,
+    onClick: (() -> Unit)? = null,
+) {
     val palette = LocalLilyPalette.current
-    Row(
-        Modifier.fillMaxWidth().height(IntrinsicSize.Min),
-        verticalAlignment = Alignment.Top,
-    ) {
-        TimelineRail(accent = true)
-        Surface(
-            Modifier.weight(1f).padding(end = Space.page, top = 14.dp, bottom = 14.dp),
-            shape = RoundedCornerShape(Radius.md),
-            color = palette.accentSoft,
-        ) {
-            Column(Modifier.fillMaxWidth().padding(Space.lg)) {
-                Row(verticalAlignment = Alignment.Top) {
-                    Icon(
-                        Icons.Filled.DarkMode,
-                        contentDescription = null,
-                        tint = palette.accentOnSoft,
-                        modifier = Modifier.padding(top = 3.dp).size(14.dp),
-                    )
-                    Text(
-                        text,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.accentOnSoft,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f).padding(start = Space.sm),
-                    )
-                }
-                Text(
-                    stringResource(R.string.memory_dream_source, pronoun),
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontSize = TypeScale.micro.size,
-                        lineHeight = TypeScale.micro.line,
-                    ),
-                    // 弱化靠换实色，不在既有色上叠 alpha（外部标尺一致反对）。
-                    color = palette.ink2,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier.fillMaxWidth().padding(top = Space.xs),
-                )
-            }
-        }
-    }
-}
-
-/** 里程碑：浅浅一条，不抢句子的位置，也不能点开——它不是一个可编辑的记忆。 */
-@Composable
-private fun MilestoneRow(milestone: Milestone) {
-    val palette = LocalLilyPalette.current
-    Row(
-        Modifier.fillMaxWidth().height(IntrinsicSize.Min),
-        verticalAlignment = Alignment.Top,
-    ) {
-        TimelineRail(accent = true)
-        Surface(
-            Modifier.weight(1f).padding(end = Space.page, top = 10.dp, bottom = 10.dp),
-            shape = RoundedCornerShape(Radius.md),
-            color = palette.accentSoft,
-        ) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.md),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    Icons.Outlined.Favorite,
-                    contentDescription = null,
-                    tint = palette.accentOnSoft,
-                    modifier = Modifier.size(14.dp),
-                )
-                Text(
-                    milestone.label,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.accentOnSoft,
-                    modifier = Modifier.weight(1f).padding(start = Space.sm),
-                )
-                Text(
-                    "${milestone.date.monthValue} 月 ${milestone.date.dayOfMonth} 日",
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontSize = TypeScale.micro.size,
-                        lineHeight = TypeScale.micro.line,
-                    ),
-                    color = palette.accentOnSoft,
-                )
-            }
-        }
-    }
-}
-
-/** 夜里整理的入口：常驻，文案说清最近一次的实际状态。 */
-@Composable
-private fun NightEntry(text: String, onClick: () -> Unit) {
-    val palette = LocalLilyPalette.current
-    Surface(
-        shape = RoundedCornerShape(Radius.md),
-        color = palette.surface,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = Space.md),
-    ) {
+    Column(Modifier.fillMaxWidth()) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = SizeTokens.rowSingle).clickable(onClick = onClick)
-                .padding(horizontal = Space.lg, vertical = Space.sm),
-            horizontalArrangement = Arrangement.spacedBy(Space.sm),
-            verticalAlignment = Alignment.CenterVertically,
+            Modifier
+                .fillMaxWidth()
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                .padding(start = Space.page, end = Space.page, top = Space.lg, bottom = Space.lg),
+            verticalAlignment = Alignment.Top,
         ) {
-            Icon(Icons.Filled.DarkMode, contentDescription = null, tint = palette.accent, modifier = Modifier.size(IconSize.md))
+            Box(
+                Modifier
+                    .padding(top = 8.dp)
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(if (dream) palette.ink else palette.ink3),
+            )
             Text(
                 text,
-                style = MaterialTheme.typography.bodyMedium,
                 color = palette.ink,
-                modifier = Modifier.weight(1f),
+                fontSize = TypeScale.body.size,
+                lineHeight = TypeScale.body.line,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(start = Space.lg),
             )
-            Icon(
-                Icons.Outlined.ChevronRight,
-                contentDescription = null,
-                tint = palette.ink2,
-                modifier = Modifier.size(IconSize.md),
+            Text(
+                source,
+                color = palette.ink3,
+                fontSize = TypeScale.label.size,
+                lineHeight = TypeScale.label.line,
+                modifier = Modifier.padding(start = Space.lg, top = 3.dp),
             )
         }
+        HorizontalDivider(color = palette.line)
     }
 }
 
@@ -661,7 +537,7 @@ private fun NightEntry(text: String, onClick: () -> Unit) {
 @Composable
 private fun MemorySkeleton() {
     val palette = LocalLilyPalette.current
-    Column(Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = Space.md)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = Space.lg)) {
         repeat(3) {
             Column(Modifier.fillMaxWidth().padding(vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(Space.sm)) {
                 Box(Modifier.fillMaxWidth(0.72f).height(12.dp).clip(RoundedCornerShape(Radius.bubbleTail)).background(palette.line))
@@ -671,7 +547,7 @@ private fun MemorySkeleton() {
     }
 }
 
-/** 详情浮层：70% 高，完整内容在上，「忘掉这条」在下，二次确认就在原位。 */
+/** 详情浮层：完整内容在上，「忘掉这条」和「知道了」两颗图标按钮在下。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NoteDetailSheet(
@@ -682,77 +558,83 @@ private fun NoteDetailSheet(
     onForget: () -> Unit,
 ) {
     val palette = LocalLilyPalette.current
-    var confirm by remember(note.permalink) { mutableStateOf(false) }
+    var confirming by remember(note.permalink) { mutableStateOf(false) }
     val content = fullContent(note)
-    ModalBottomSheet(
+    LilyModalSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = palette.surface,
         contentColor = palette.ink,
-        dragHandle = null,
     ) {
         Column(
             Modifier.fillMaxWidth().fillMaxHeight(0.7f)
-                .padding(start = Space.page, end = Space.page, top = Space.sm)
+                .padding(start = Space.page, end = Space.page, bottom = Space.page)
                 .navigationBarsPadding(),
         ) {
-            Row(
-                Modifier.fillMaxWidth().padding(bottom = Space.sm),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-                    Text(
-                        stringResource(if (inferred) R.string.memory_source_her else R.string.memory_source_user, pronoun),
-                        style = MaterialTheme.typography.labelMedium,
-                        // §3：来源是弱化正文，用 ink2。
-                        color = palette.ink2,
-                    )
-                    Text(dateLabel(note.updatedAtMillis), style = MaterialTheme.typography.labelMedium, color = palette.ink2)
-                }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.cancel), tint = palette.ink2)
-                }
-            }
+            Text(
+                shortLine(note),
+                color = palette.ink,
+                fontSize = TypeScale.headline.size,
+                lineHeight = TypeScale.headline.line,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                listOf(
+                    stringResource(if (inferred) R.string.memory_source_her else R.string.memory_source_user, pronoun),
+                    dateLabel(note.updatedAtMillis),
+                ).filter { it.isNotBlank() }.joinToString(" · "),
+                color = palette.ink3,
+                fontSize = TypeScale.caption.size,
+                lineHeight = TypeScale.caption.line,
+                modifier = Modifier.padding(top = Space.xs),
+            )
+            HorizontalDivider(color = palette.line, modifier = Modifier.padding(top = Space.lg))
             Column(
                 Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
-                    .padding(top = Space.md, bottom = Space.lg),
+                    .padding(top = Space.lg, bottom = Space.lg),
             ) {
                 SelectionContainer {
                     Text(
                         chatRichText(content),
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = TypeScale.headline.size,
-                            lineHeight = TypeScale.headline.line,
-                        ),
-                        color = palette.ink,
+                        color = palette.ink2,
+                        fontSize = TypeScale.body.size,
+                        lineHeight = TypeScale.body.line,
                     )
                 }
             }
-            HorizontalDivider(color = palette.line)
-            if (confirm) {
-                Text(
-                    stringResource(R.string.memory_forget_confirm_line),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.ink2,
-                    modifier = Modifier.padding(top = Space.sm),
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Space.sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LilyIconButton(
+                    icon = Icons.Outlined.DeleteOutline,
+                    contentDescription = stringResource(R.string.memory_forget_this),
+                    tone = IconButtonTone.DANGER,
+                    onClick = { confirming = true },
                 )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = { confirm = false }, modifier = Modifier.tapTarget()) {
-                        Text(stringResource(R.string.memory_forget_cancel), color = palette.ink2)
-                    }
-                    TextButton(onClick = onForget, modifier = Modifier.tapTarget()) {
-                        Text(stringResource(R.string.memory_forget_action), color = MaterialTheme.colorScheme.error)
-                    }
-                }
-            } else {
-                TextButton(
-                    onClick = { confirm = true },
-                    modifier = Modifier.fillMaxWidth().tapTarget(),
-                ) {
-                    Text(stringResource(R.string.memory_forget_this), color = MaterialTheme.colorScheme.error)
-                }
+                Spacer(Modifier.weight(1f))
+                LilyIconButton(
+                    icon = Icons.Outlined.Check,
+                    contentDescription = stringResource(R.string.memory_detail_ok),
+                    tone = IconButtonTone.PRIMARY,
+                    onClick = onDismiss,
+                )
             }
         }
+    }
+
+    if (confirming) {
+        ConfirmDangerDialog(
+            title = stringResource(R.string.memory_forget_this),
+            text = stringResource(R.string.memory_forget_confirm_line),
+            confirmLabel = stringResource(R.string.memory_forget_action),
+            onConfirm = {
+                confirming = false
+                onForget()
+            },
+            onDismiss = { confirming = false },
+        )
     }
 }
 
@@ -777,7 +659,7 @@ private fun fullContent(note: Note): String {
         .joinToString("\n")
     val observations = note.observations
         .map { it.content.trim() }
-        .filterNot { it.isBlank() || isTitleLike(it) }
+        .filterNot { it.isNotBlank() && isTitleLike(it) }
     return body.ifBlank { observations.joinToString("\n") }
         .ifBlank { title }
 }
@@ -787,20 +669,14 @@ private fun dreamLine(day: DreamDay): String =
         day.items.firstOrNull { it.applied }?.title?.trim().orEmpty()
     }.ifBlank { "夜里整理了几件事" }
 
-/** 昨晚真正想起来的事：只数角色写下的新增与合并。 */
-private fun rememberedCount(day: DreamDay): Int =
-    day.items.count { item ->
-        item.applied && (item.type == DreamTypes.REMEMBER || item.type == DreamTypes.MERGE)
-    }
-
 private fun monthLabel(millis: Long): String {
     if (millis <= 0) return "更早"
     val date = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate()
-    return "${date.year}年${date.monthValue}月"
+    return "${date.monthValue} 月"
 }
 
 private fun dateLabel(millis: Long): String {
     if (millis <= 0) return ""
     val date = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate()
-    return "${date.monthValue}月${date.dayOfMonth}日"
+    return "${date.monthValue} 月 ${date.dayOfMonth} 日"
 }

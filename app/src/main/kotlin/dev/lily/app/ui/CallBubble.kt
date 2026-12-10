@@ -215,8 +215,8 @@ private fun CallBubbleControls(
         shadowElevation = 6.dp,
     ) {
         Row(
-            Modifier.padding(horizontal = Space.md, vertical = Space.sm),
-            horizontalArrangement = Arrangement.spacedBy(Space.md),
+            Modifier.padding(horizontal = Space.lg, vertical = Space.sm),
+            horizontalArrangement = Arrangement.spacedBy(Space.lg),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BubbleAction(
@@ -236,8 +236,8 @@ private fun CallBubbleControls(
             BubbleAction(
                 icon = Icons.Outlined.CallEnd,
                 label = stringResource(R.string.call_hangup),
-                background = palette.callHangup,
-                tint = palette.callHangupInk,
+                background = palette.danger,
+                tint = palette.accentInk,
                 onClick = onHangUp,
             )
         }

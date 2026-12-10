@@ -3,6 +3,8 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 应用内更新：把下载到私有目录的 APK 交给系统安装器；未授权时只能引导用户去系统设置。 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Live Updates：通话中把通知提升成状态栏胶囊（灵动岛）。Android 16 起才有效，低版本自动忽略。 -->
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <!-- 退出 App 后的通话悬浮胶囊；没授权就退回系统的通话通知。 -->
@@ -76,6 +78,34 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 小镇：切片阶段的独立入口，定稿后再从「小家」接进来。 -->
+        <activity
+            android:name=".town.TownActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Lily" />
+
+        <!-- 等距房间：呓语小镇那一路子的第一版。 -->
+        <activity
+            android:name=".room2d.IsoRoomActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Lily" />
+
+        <!-- 等距小镇：和房间同一套等距坐标与光影，室外也是 45° 俯视。 -->
+        <activity
+            android:name=".towniso.IsoTownActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Lily" />
+
+        <activity
+            android:name=".tiles64.T64Activity"
+            android:exported="false" />
+
+        <!-- 对比实验：B 版美术规格（32px + LPC），只做静态一帧。 -->
+        <activity
+            android:name=".town2.Town2Activity"
+            android:exported="false"
+            android:theme="@style/Theme.Lily" />
 
         <!-- Keeps the process in the foreground while the agent runs a chat turn or operates other apps. -->
         <service

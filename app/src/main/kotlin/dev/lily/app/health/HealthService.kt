@@ -79,10 +79,12 @@ class HealthService(private val context: Context) {
     /** 给对话用的健康小节；没有数据时返回空串。 */
     suspend fun contextText(): String {
         val now = System.currentTimeMillis()
-        val today = cached?.takeIf { now - cachedAt < CACHE_MS } ?: read().also {
-            cached = it
-            cachedAt = now
-        }
+        val today = cached?.takeIf { now - cachedAt < CACHE_MS } ?: runCatching { read() }
+            .getOrDefault(HealthSnapshot(today()))
+            .also {
+                cached = it
+                cachedAt = now
+            }
         return HealthNarrator.context(today, emptyList())
     }
 

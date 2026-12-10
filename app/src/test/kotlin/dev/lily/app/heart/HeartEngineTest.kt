@@ -147,4 +147,27 @@ class HeartEngineTest {
         val sameTick = engine.renderState(t + 1_000).bpm
         assertEquals(first, sameTick, 0.001f)
     }
+
+    @Test
+    fun emotionMemoryIsRecordedAndAggregatesIntoImpression() {
+        val t = at(14)
+        val engine = engine()
+        assertTrue(engine.state().impressionText().isEmpty())
+
+        val first = engine.applyShift(2, "被看见", t, EmotionMemory("被看见", "warm", "你说的话很懂我", t))
+        assertTrue(first is HeartShiftResult.Applied)
+        assertEquals(1, engine.state().memories.size)
+
+        // 锁到期后再来一次同轴：不是覆盖，而是加深。
+        val second = engine.applyShift(
+            1, "被看见", t + HeartEngine.LOCK_MILLIS + 1,
+            EmotionMemory("被看见", "warm", "又让我觉得被看见", t),
+        )
+        assertTrue(second is HeartShiftResult.Applied)
+        assertEquals(2, engine.state().memories.size)
+
+        val impression = engine.state().impressionText()
+        assertTrue(impression.contains("被看见"), "印象里应出现轴标签，实际：$impression")
+        assertTrue(impression.contains("暖2"), "同轴两次应聚合为暖2，实际：$impression")
+    }
 }

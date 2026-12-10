@@ -56,6 +56,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 /** 当前生效的语义色；字号与颜色都以 DesignTokens 为唯一来源。 */
 val LocalLilyPalette = staticCompositionLocalOf { DesignTokens.light }
 
+/** 黑金卡一套：转账支票、礼盒、钱包余额卡共用。 */
+val LocalLuxPalette = staticCompositionLocalOf { DesignTokens.luxLight }
+
 /**
  * 系统「移除动画」（动画缩放为 0）时为 false。
  * 所有时长压到 0，循环动画停在静止帧；无障碍开关和系统设置都走这一条。
@@ -148,7 +151,7 @@ fun rememberReduceMotion(): Boolean {
 }
 
 /**
- * 亮色是中性白场：`#FFFFFF` 底 + 一档灰分层，紫只做点缀；暗色是纯黑场 + 浅丁香主色。
+ * 亮色是中性白场，暗色是近黑场；全站只有灰阶，色相只出现在四处语义上。
  * 颜色与字号全部取自 DesignTokens（唯一来源），这里只做 Material 映射，不改业务逻辑。
  */
 @Composable
@@ -159,62 +162,78 @@ fun LilyTheme(mode: dev.lily.app.appearance.ThemeMode = dev.lily.app.appearance.
         dev.lily.app.appearance.ThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
     val t = (if (dark) DesignTokens.dark else DesignTokens.light).copy(isDark = dark)
+    val lux = if (dark) DesignTokens.luxDark else DesignTokens.luxLight
     val scheme = if (dark) darkColorScheme(
         primary = t.accent, onPrimary = t.accentInk,
         primaryContainer = t.accentSoft, onPrimaryContainer = t.accentOnSoft,
+        secondary = t.accent, onSecondary = t.accentInk,
         secondaryContainer = t.accentSoft, onSecondaryContainer = t.accentOnSoft,
-        tertiary = t.mood,
-        background = t.bg, surface = t.surface,
-        surfaceContainerLow = t.surfaceLow, surfaceVariant = t.surface2,
-        onSurface = t.ink, onSurfaceVariant = t.ink2,
-        outline = t.line, outlineVariant = t.line, error = t.danger,
-        errorContainer = t.errorContainer, onErrorContainer = t.onErrorContainer,
+        tertiary = t.accent, onTertiary = t.accentInk,
+        tertiaryContainer = t.accentSoft, onTertiaryContainer = t.accentOnSoft,
+        background = t.bg, onBackground = t.ink,
+        surface = t.surface, onSurface = t.ink,
+        surfaceVariant = t.surface2, onSurfaceVariant = t.ink2,
+        surfaceContainerLowest = t.bg, surfaceContainerLow = t.surface2,
+        surfaceContainer = t.surface2, surfaceContainerHigh = t.surface3, surfaceContainerHighest = t.surface3,
+        surfaceBright = t.surface, surfaceDim = t.bg,
+        inverseSurface = t.ink, inverseOnSurface = t.accentInk,
+        outline = t.line, outlineVariant = t.line, scrim = t.scrim,
+        error = t.danger, onError = t.accentInk,
+        errorContainer = t.dangerSoft, onErrorContainer = t.onDangerSoft,
     ) else lightColorScheme(
         primary = t.accent, onPrimary = t.accentInk,
         primaryContainer = t.accentSoft, onPrimaryContainer = t.accentOnSoft,
+        secondary = t.accent, onSecondary = t.accentInk,
         secondaryContainer = t.accentSoft, onSecondaryContainer = t.accentOnSoft,
-        tertiary = t.mood,
-        background = t.bg, surface = t.surface,
-        surfaceContainerLow = t.surfaceLow, surfaceVariant = t.surface2,
-        onSurface = t.ink, onSurfaceVariant = t.ink2,
-        outline = t.line, outlineVariant = t.line, error = t.danger,
-        errorContainer = t.errorContainer, onErrorContainer = t.onErrorContainer,
+        tertiary = t.accent, onTertiary = t.accentInk,
+        tertiaryContainer = t.accentSoft, onTertiaryContainer = t.accentOnSoft,
+        background = t.bg, onBackground = t.ink,
+        surface = t.surface, onSurface = t.ink,
+        surfaceVariant = t.surface2, onSurfaceVariant = t.ink2,
+        surfaceContainerLowest = t.bg, surfaceContainerLow = t.surface2,
+        surfaceContainer = t.surface2, surfaceContainerHigh = t.surface3, surfaceContainerHighest = t.surface3,
+        surfaceBright = t.surface, surfaceDim = t.bg,
+        inverseSurface = t.ink, inverseOnSurface = t.accentInk,
+        outline = t.line, outlineVariant = t.line, scrim = t.scrim,
+        error = t.danger, onError = t.accentInk,
+        errorContainer = t.dangerSoft, onErrorContainer = t.onDangerSoft,
     )
     val typography = lilyTypography()
     val reduceMotion = rememberReduceMotion()
-    CompositionLocalProvider(LocalLilyPalette provides t, LocalMotionEnabled provides !reduceMotion) {
+    CompositionLocalProvider(
+        LocalLilyPalette provides t,
+        LocalLuxPalette provides lux,
+        LocalMotionEnabled provides !reduceMotion,
+    ) {
         MaterialTheme(colorScheme = scheme, typography = typography, content = content)
     }
 }
 
 /**
- * 全 app 的字号档位。
+ * 全 app 的字号档位：30 / 22 / 17 / 15 / 13 / 12，六档，行高成对。
  *
  * 抽成顶层函数是为了让守卫测试（`DesignTokenGuardTest`）能直接检查它——
  * 规范要能失败，而不是只写在文档里。
- * 档位见 DESIGN.md §3；M3 的槽位是别名，不是新档位。
+ * M3 的槽位是别名，不是新档位。
  */
 internal fun lilyTypography(): Typography = Typography(
-            // M3 的这些槽位默认尺寸（57/45/36/32）不在 §3 档位表里，
-            // 统一映射到 display / headline 两档，避免出现表外字号。
-            displayLarge = TextStyle(fontFamily = LilySans, fontSize = TypeScale.display.size, lineHeight = TypeScale.display.line, fontWeight = FontWeight.SemiBold),
-            displayMedium = TextStyle(fontFamily = LilySans, fontSize = TypeScale.display.size, lineHeight = TypeScale.display.line, fontWeight = FontWeight.SemiBold),
-            displaySmall = TextStyle(fontFamily = LilySans, fontSize = TypeScale.display.size, lineHeight = TypeScale.display.line, fontWeight = FontWeight.SemiBold),
-            headlineLarge = TextStyle(fontFamily = LilySans, fontSize = TypeScale.headline.size, lineHeight = TypeScale.headline.line, fontWeight = FontWeight.SemiBold),
-            headlineSmall = TextStyle(fontFamily = LilySans, fontSize = TypeScale.titleLarge.size, lineHeight = TypeScale.titleLarge.line, fontWeight = FontWeight.SemiBold),
-            // 17/26 这一档（字段名、分组标题）此前没有对应槽位；headlineMedium 原本没人用，给它。
-            headlineMedium = TextStyle(fontFamily = LilySans, fontSize = TypeScale.headline.size, lineHeight = TypeScale.headline.line, fontWeight = FontWeight.SemiBold),
-            titleLarge = TextStyle(fontFamily = LilySans, fontSize = TypeScale.titleLarge.size, lineHeight = TypeScale.titleLarge.line, fontWeight = FontWeight.SemiBold),
-            bodyLarge = TextStyle(fontFamily = LilySans, fontSize = TypeScale.titleMedium.size, lineHeight = TypeScale.body.line),
-            bodyMedium = TextStyle(fontFamily = LilySans, fontSize = TypeScale.body.size, lineHeight = TypeScale.body.line),
-            bodySmall = TextStyle(fontFamily = LilySans, fontSize = TypeScale.bodySmall.size, lineHeight = TypeScale.bodySmall.line),
-            titleMedium = TextStyle(fontFamily = LilySans, fontSize = TypeScale.titleMedium.size, lineHeight = TypeScale.titleMedium.line, fontWeight = FontWeight.SemiBold),
-            titleSmall = TextStyle(fontFamily = LilySans, fontSize = TypeScale.titleSmall.size, lineHeight = TypeScale.titleSmall.line, fontWeight = FontWeight.SemiBold),
-            labelLarge = TextStyle(fontFamily = LilySans, fontSize = TypeScale.label.size, lineHeight = TypeScale.label.line, fontWeight = FontWeight.Medium),
-            labelMedium = TextStyle(fontFamily = LilySans, fontSize = TypeScale.labelMedium.size, lineHeight = TypeScale.labelMedium.line, fontWeight = FontWeight.Medium),
-            // §3：中文不设字距（letter-spacing = 0）。
-            labelSmall = TextStyle(fontFamily = LilySans, fontSize = TypeScale.labelSmall.size, lineHeight = TypeScale.labelSmall.line),
-    )
+    displayLarge = TextStyle(fontFamily = LilySans, fontSize = TypeScale.display.size, lineHeight = TypeScale.display.line, fontWeight = FontWeight.SemiBold),
+    displayMedium = TextStyle(fontFamily = LilySans, fontSize = TypeScale.display.size, lineHeight = TypeScale.display.line, fontWeight = FontWeight.SemiBold),
+    displaySmall = TextStyle(fontFamily = LilySans, fontSize = TypeScale.display.size, lineHeight = TypeScale.display.line, fontWeight = FontWeight.SemiBold),
+    headlineLarge = TextStyle(fontFamily = LilySans, fontSize = TypeScale.headline.size, lineHeight = TypeScale.headline.line, fontWeight = FontWeight.SemiBold),
+    headlineMedium = TextStyle(fontFamily = LilySans, fontSize = TypeScale.headline.size, lineHeight = TypeScale.headline.line, fontWeight = FontWeight.SemiBold),
+    headlineSmall = TextStyle(fontFamily = LilySans, fontSize = TypeScale.headline.size, lineHeight = TypeScale.headline.line, fontWeight = FontWeight.SemiBold),
+    titleLarge = TextStyle(fontFamily = LilySans, fontSize = TypeScale.title.size, lineHeight = TypeScale.title.line, fontWeight = FontWeight.SemiBold),
+    titleMedium = TextStyle(fontFamily = LilySans, fontSize = TypeScale.body.size, lineHeight = TypeScale.body.line, fontWeight = FontWeight.SemiBold),
+    titleSmall = TextStyle(fontFamily = LilySans, fontSize = TypeScale.caption.size, lineHeight = TypeScale.caption.line, fontWeight = FontWeight.SemiBold),
+    bodyLarge = TextStyle(fontFamily = LilySans, fontSize = TypeScale.body.size, lineHeight = TypeScale.body.line),
+    bodyMedium = TextStyle(fontFamily = LilySans, fontSize = TypeScale.body.size, lineHeight = TypeScale.body.line),
+    bodySmall = TextStyle(fontFamily = LilySans, fontSize = TypeScale.caption.size, lineHeight = TypeScale.caption.line),
+    labelLarge = TextStyle(fontFamily = LilySans, fontSize = TypeScale.label.size, lineHeight = TypeScale.label.line, fontWeight = FontWeight.Medium),
+    labelMedium = TextStyle(fontFamily = LilySans, fontSize = TypeScale.label.size, lineHeight = TypeScale.label.line, fontWeight = FontWeight.Medium),
+    // 中文不设字距（letter-spacing = 0）。
+    labelSmall = TextStyle(fontFamily = LilySans, fontSize = TypeScale.label.size, lineHeight = TypeScale.label.line),
+)
 
 /** 数字与计时用等宽，避免通话秒数跳动。 */
 val MonoDigits = FontFamily.Monospace

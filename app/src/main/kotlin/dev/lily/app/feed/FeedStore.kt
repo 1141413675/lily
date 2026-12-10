@@ -76,6 +76,14 @@ class FeedStore(private val dir: File) {
         _loadFailed.value = stored == null
     }
 
+    /** 导入 / 恢复后重新读 posts.json；读失败保留旧列表，不把界面清空。 */
+    @Synchronized
+    fun reload() {
+        val stored = read() ?: return
+        _posts.value = stored
+        _loadFailed.value = false
+    }
+
     @Synchronized
     fun retryLoad(): Boolean {
         if (!_loadFailed.value) return true

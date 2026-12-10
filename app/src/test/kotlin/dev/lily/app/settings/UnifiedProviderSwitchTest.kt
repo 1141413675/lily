@@ -122,6 +122,75 @@ class UnifiedProviderSwitchTest {
     }
 
     @Test
+    fun `切换厂商不带出上一家密钥并能恢复原配置`() {
+        val initial = baseForm(ModelVendor.ARK)
+        val anthropic = initial.withUnified(initial.unified.switchVendor(ModelVendor.ANTHROPIC))
+        assertEquals("", anthropic.unified.apiKey)
+        assertEquals(ModelVendor.ANTHROPIC.defaultModel, anthropic.unified.chatModel)
+        // 保存并从磁盘表单重建后再切回，旧 Key 也必须还在。
+        val reopened = SettingsForm.of(anthropic.toSettings()!!)
+        val back = reopened.withUnified(reopened.unified.switchVendor(ModelVendor.ARK))
+        assertEquals(arkKey, back.unified.apiKey)
+    }
+
+    @Test
+    fun `切到 Anthropic 后温度保存上限跟随整包协议`() {
+        val initial = baseForm(ModelVendor.ARK).copy(
+            chat = SettingsForm.ModelForm(
+                vendor = ModelVendor.ARK,
+                protocol = dev.lily.api.ApiProtocol.OPENAI,
+                temperature = "1.5",
+            ),
+        )
+        val switched = initial.withUnified(initial.unified.switchVendor(ModelVendor.ANTHROPIC))
+        val next = switched.copy(unified = switched.unified.copy(apiKey = "sk-ant-test"))
+        // 自定义聊天档案不被整包切换改写；但保存温度时按 Anthropic 的上限校验。
+        assertEquals(dev.lily.api.ApiProtocol.OPENAI, next.chat.protocol)
+        assertEquals(null, next.toSettings())
+        assertEquals(0.8, next.copy(chat = next.chat.copy(temperature = "0.8")).toSettings()?.chat?.temperature)
+    }
+
+    @Test
+    fun `整包保存按当前厂商校验温度但不改写聊天协议`() {
+        val form = baseForm(ModelVendor.ANTHROPIC, key = "sk-ant-test").copy(
+            chat = SettingsForm.ModelForm(
+                vendor = ModelVendor.ARK,
+                protocol = dev.lily.api.ApiProtocol.OPENAI,
+                temperature = "0.8",
+            ),
+        )
+        val saved = form.toSettings()
+        assertEquals(dev.lily.api.ApiProtocol.OPENAI, saved?.chat?.protocol)
+        assertEquals(0.8, saved?.chat?.temperature)
+    }
+
+    @Test
+    fun `本机服务没有密钥也能接管`() {
+        val provider = UnifiedProvider(vendor = ModelVendor.OLLAMA, apiKey = "")
+        assertTrue(provider.enabled)
+        assertFalse(UnifiedProvider(vendor = ModelVendor.ARK, apiKey = "").enabled)
+    }
+
+    @Test
+    fun `自定义整包保留用户填写的地址和协议`() {
+        val initial = baseForm(ModelVendor.ARK).copy(
+            chat = SettingsForm.ModelForm(
+                vendor = ModelVendor.CUSTOM,
+                baseUrl = "https://gateway.example.com/v1",
+                protocol = dev.lily.api.ApiProtocol.ANTHROPIC,
+                model = "claude-custom",
+            ),
+        )
+        val next = initial.withUnified(initial.unified.switchVendor(ModelVendor.CUSTOM))
+        assertEquals("claude-custom", next.unified.chatModel)
+        assertEquals("https://gateway.example.com/v1", next.chat.baseUrl)
+        assertEquals(dev.lily.api.ApiProtocol.ANTHROPIC, next.chat.protocol)
+        val runtime = RuntimeCapabilities(next.toSettings()!!)
+        assertEquals("https://gateway.example.com/v1", runtime.chatModel().baseUrl)
+        assertEquals(dev.lily.api.ApiProtocol.ANTHROPIC, runtime.chatModel().protocol)
+    }
+
+    @Test
     fun `语音密钥填成方舟密钥会被认出来`() {
         assertTrue(UnifiedProvider(apiKey = arkKey, voiceApiKey = arkKey).voiceKeyLooksArkOnly)
         assertFalse(UnifiedProvider(apiKey = arkKey, voiceApiKey = "volc-iam-key").voiceKeyLooksArkOnly)

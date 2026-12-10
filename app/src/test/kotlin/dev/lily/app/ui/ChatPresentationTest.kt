@@ -19,20 +19,22 @@ class ChatPresentationTest {
         val restored = rows.flatMap { when (it) {
             is TimelineRow.Message -> listOf(it.item)
             is TimelineRow.Process -> it.entries
+            is TimelineRow.Money -> emptyList()
         } }
         assertEquals(original, restored)
     }
 
-    @Test fun legacyCallRecordsAreDroppedFromTheChatTimeline() {
-        val legacy = ChatItem.CallRecord(
+    @Test fun callRecordsStayInTheChatTimelineAsOneNotice() {
+        val call = ChatItem.CallRecord(
             id = 9,
             startedAt = 1_000,
             connectedAt = 2_000,
             endedAt = 5_000,
             outcome = dev.lily.app.session.CallOutcome.CONNECTED,
+            incoming = true,
         )
-        val rows = chatTimeline(listOf(ChatItem.User(1, "在吗"), legacy, ChatItem.Assistant(2, "在")))
-        assertEquals(listOf(1L, 2L), rows.map { it.id })
+        val rows = chatTimeline(listOf(ChatItem.User(1, "在吗"), call, ChatItem.Assistant(2, "在")))
+        assertEquals(listOf(1L, 9L, 2L), rows.map { it.id })
     }
 
     @Test fun newProgressKeepsCardIdentityStable() {

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -94,14 +95,9 @@ fun PersonaScreen(
     var resetConfirm by remember { mutableStateOf(false) }
     var clearLifeConfirm by remember { mutableStateOf(false) }
     var previewVoice by remember { mutableStateOf<String?>(null) }
-    var choosingVoice3 by remember { mutableStateOf(false) }
-    var hint by remember { mutableStateOf<String?>(null) }
     var saveError by remember { mutableStateOf(false) }
-    var speed by remember(settings.tts.speed) { mutableStateOf(settings.tts.speed) }
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    val speaker = remember { Speaker(File(context.cacheDir, "voice").apply { mkdirs() }) }
-    val api = remember { VoiceApi() }
+    /** 当前打开的选项弹层：self / tone / length / expression / emoji。 */
+    var choosing by remember { mutableStateOf<String?>(null) }
 
     fun save(next: RoleSettings): Boolean {
         if (onSaveSettings(next)) {
@@ -115,278 +111,130 @@ fun PersonaScreen(
 
     fun update(p: PersonaSettings) = save(settings.copy(persona = p))
 
-    DisposableEffect(speaker) { onDispose { speaker.stop() } }
     val palette = LocalLilyPalette.current
 
     val today = LocalDate.now()
-    SettingsSubpage("更多设置", onBack) {
+    val portraits = rememberPortraitPicker(graph, portraitStore)
+    LilySubpage(title = "人设", onBack = onBack) {
         if (saveError) InlineError("保存失败，请重试。")
-        // 头像、名字、性别、生日、家乡、简介、其它资料、生活已经搬到主页就地改；
-        // 这里只留主页不展示的行为配置。
-        ProfileGroup("相处方式") {
-            ChoiceRow(
-                title = "自称",
-                options = SelfRef.entries,
-                selected = persona.selfRef,
-                label = { it.choiceLabel() },
-                onPick = { update(persona.copy(selfRef = it)) },
-            )
-            if (persona.selfRef == SelfRef.CUSTOM) {
-                ProfileRow(
-                    "自定义称呼",
-                    persona.customSelf.takeIf { it.isNotBlank() },
-                    onClick = { editingCustomSelf = true },
+
+        LilySection("基本") {
+            LilyList {
+                LilyRow(
+                    "头像",
+                    value = if (portraitStore.displayFile() != null) "已设置" else "还没传",
+                    onClick = portraits,
                 )
+                AgentProfileRow(AgentProfileField.NICKNAME, settings) { editing = it }
+                AgentProfileRow(AgentProfileField.BIO, settings) { editing = it }
             }
-            ChoiceRow(
-                title = "说话的样子",
-                options = Tone.entries,
-                selected = persona.tone,
-                label = { it.label },
-                onPick = { update(persona.copy(tone = it)) },
-            )
-            ChoiceRow(
-                title = "说多少",
-                options = Length.entries,
-                selected = persona.length,
-                label = { it.label },
-                onPick = { update(persona.copy(length = it)) },
-            )
-            ChoiceRow(
-                title = "距离感",
-                options = Expression.entries,
-                selected = persona.expression,
-                label = { it.label },
-                onPick = { update(persona.copy(expression = it)) },
-            )
+        }
+
+        LilySection("说话") {
+            LilyList {
+                LilyRow(
+                    "自称",
+                    value = persona.selfRef.choiceLabel(),
+                    onClick = { choosing = "self" },
+                )
+                if (persona.selfRef == SelfRef.CUSTOM) {
+                    LilyRow(
+                        "自定义称呼",
+                        value = persona.customSelf.takeIf { it.isNotBlank() } ?: "还没写",
+                        onClick = { editingCustomSelf = true },
+                    )
+                }
+                LilyRow("说话的样子", value = persona.tone.label, onClick = { choosing = "tone" })
+                LilyRow("说多少", value = persona.length.label, onClick = { choosing = "length" })
+                LilyRow("距离感", value = persona.expression.label, onClick = { choosing = "expression" })
+                AgentProfileRow(AgentProfileField.SPEECH_STYLE, settings) { editing = it }
+                LilyRow("表情", value = settings.emojiStyle.label, onClick = { choosing = "emoji" })
+            }
         }
 
         if (isPrimary && settings.personaVoiceNotice) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(Radius.lg),
-                colors = CardDefaults.cardColors(containerColor = palette.accentSoft),
-            ) {
-                Column(Modifier.padding(Space.lg)) {
-                    Text(stringResource(R.string.persona_voice_migrated), style = MaterialTheme.typography.bodyMedium)
-                    TextButton(onClick = { graph.settings.clearVoiceNotice() }) {
-                        Text(stringResource(R.string.persona_voice_migrated_ok))
-                    }
-                }
-            }
-        }
-
-        PersonaCard(stringResource(R.string.settings_emoji)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-                EmojiStyle.entries.forEach { style ->
-                    LilyChip(
-                        selected = settings.emojiStyle == style,
-                        onClick = { save(settings.copy(emojiStyle = style)) },
-                        label = style.label,
-                    )
-                }
-            }
-            Text(
-                stringResource(R.string.settings_emoji_hint),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            LilyInlineNotice(
+                text = stringResource(R.string.persona_voice_migrated),
+                actionLabel = stringResource(R.string.persona_voice_migrated_ok),
+                onAction = { graph.settings.clearVoiceNotice() },
+                modifier = Modifier.padding(horizontal = Space.page, vertical = Space.sm),
             )
         }
 
-        ProfileGroup("生活细节") {
-            // 主页只展示概况；常驻城市与宠物这类细节仍在这里改。
-            AgentProfileRow(AgentProfileField.CITY, settings) { editing = it }
-            AgentProfileRow(AgentProfileField.PET, settings) { editing = it }
-            AgentProfileRow(AgentProfileField.DOING, settings) { editing = it }
-            AgentProfileRow(AgentProfileField.ROUTINE, settings) { editing = it }
-            AgentProfileRow(AgentProfileField.WAKE_AT, settings) { editing = it }
-            AgentProfileRow(AgentProfileField.SLEEP_AT, settings) { editing = it }
-            AgentProfileRow(AgentProfileField.WORK_HOURS, settings) { editing = it }
-            AgentProfileRow(AgentProfileField.CURRENT_CITY, settings) { editing = it }
-            AgentProfileRow(AgentProfileField.MEDIA, settings) { editing = it }
-            AgentProfileRow(AgentProfileField.LIFE_BIO, settings) { editing = it }
-        }
-        PersonaCard("生活图库") {
-            if (isPrimary) {
-                Text(
-                    "新动态会参考这些生活设定，时间按手机时区计算。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        LilySection("生活") {
+            LilyList {
+                AgentProfileRow(AgentProfileField.LIFESTYLE, settings) { editing = it }
+                AgentProfileRow(AgentProfileField.CITY, settings) { editing = it }
+                AgentProfileRow(AgentProfileField.PET, settings) { editing = it }
             }
+        }
+
+        LilySection("更多资料") {
+            LilyList {
+                AgentProfileRow(AgentProfileField.GENDER, settings) { editing = it }
+                AgentProfileRow(AgentProfileField.BIRTHDAY, settings) { editing = it }
+                AgentProfileRow(AgentProfileField.AGE, settings) { editing = it }
+                AgentProfileRow(AgentProfileField.HOMETOWN, settings) { editing = it }
+                AgentProfileRow(AgentProfileField.EDUCATION, settings) { editing = it }
+                AgentProfileRow(AgentProfileField.RELATIONSHIP, settings) { editing = it }
+                AgentProfileRow(AgentProfileField.APPEARANCE, settings) { editing = it }
+                AgentProfileRow(AgentProfileField.PERSONALITY, settings) { editing = it }
+                AgentProfileRow(AgentProfileField.BACKGROUND, settings) { editing = it }
+                AgentProfileRow(AgentProfileField.DOING, settings) { editing = it }
+                AgentProfileRow(AgentProfileField.ROUTINE, settings) { editing = it }
+                AgentProfileRow(AgentProfileField.WAKE_AT, settings) { editing = it }
+                AgentProfileRow(AgentProfileField.SLEEP_AT, settings) { editing = it }
+                AgentProfileRow(AgentProfileField.WORK_HOURS, settings) { editing = it }
+                AgentProfileRow(AgentProfileField.CURRENT_CITY, settings) { editing = it }
+                AgentProfileRow(AgentProfileField.MEDIA, settings) { editing = it }
+                AgentProfileRow(AgentProfileField.LIFE_BIO, settings) { editing = it }
+            }
+        }
+
+        LilySection("生活图库") {
+            Text(
+                "新动态会参考这些生活设定，时间按手机时区计算。",
+                color = palette.ink3,
+                fontSize = TypeScale.caption.size,
+                lineHeight = TypeScale.caption.line,
+            )
             ScenerySection(sceneryStore, name = persona.nameOr(stringResource(R.string.app_name)))
-            TextButton(
+            LilyTextButton(
+                text = "清空生活设定",
                 enabled = !settings.life.isEmpty,
                 onClick = { clearLifeConfirm = true },
-            ) { Text("清空生活设定") }
-        }
-
-        PersonaCard(stringResource(R.string.persona_voice)) {
-            val clones by graph.clones.voices.collectAsStateWithLifecycle()
-            // 实际音色只看这个角色自己的选择；引擎由运行时按整包解析。
-            val runtime = settings.runtime
-            val provider = runtime.voiceVendor
-            val picked = persona.voice.trim()
-            val current = when (provider) {
-                // 人设里存的音色只有确实属于这家引擎时才用；
-                // 换引擎后残留的旧音色（比如硅基的 speech:）会被换回这一家的默认。
-                dev.lily.app.settings.VoiceVendor.DOUBAO ->
-                    picked.takeIf { Voices.vendorOf(it) == provider } ?: Voices.doubaoDefault(persona.gender)
-                dev.lily.app.settings.VoiceVendor.DOUBAO3 ->
-                    picked.takeIf { Voices.vendorOf(it) == provider } ?: Voices.doubao3Default(persona.gender)
-                dev.lily.app.settings.VoiceVendor.DEEPSEEK ->
-                    picked.takeIf { Voices.vendorOf(it) == provider } ?: Voices.deepseekDefault(persona.gender)
-                dev.lily.app.settings.VoiceVendor.SILICONFLOW ->
-                    picked.takeIf { Voices.vendorOf(it) == provider } ?: Voices.defaultVoice(persona.gender)
-                // 其它家音色 id 各不相同：人设里选的那个就用自己的，没选就用这一家的默认。
-                else -> picked.ifBlank { provider.defaultVoice }
-            }
-            val currentGender = Voices.of(current)?.gender
-            if (currentGender != null && persona.gender != Gender.UNSPECIFIED && currentGender != persona.gender) {
-                Text(
-                    stringResource(R.string.persona_voice_group_changed, currentGender.label),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error,
-                )
-                TextButton(
-                    onClick = {
-                        val fallback = when (provider) {
-                            dev.lily.app.settings.VoiceVendor.DOUBAO -> Voices.doubaoDefault(persona.gender)
-                            dev.lily.app.settings.VoiceVendor.DOUBAO3 -> Voices.doubao3Default(persona.gender)
-                            dev.lily.app.settings.VoiceVendor.DEEPSEEK -> Voices.deepseekDefault(persona.gender)
-                            else -> Voices.defaultVoice(persona.gender)
-                        }
-                        update(persona.copy(voice = fallback, voiceChosen = true))
-                    },
-                    modifier = Modifier.tapTarget(),
-                ) { Text("换成${persona.gender.label}声") }
-            }
-            if (dev.lily.app.voice.VoiceRouting.isClone(current) &&
-                !dev.lily.app.voice.VoiceRouting.realtimeSupports(settings.realtime.baseUrl, current)
-            ) {
-                Text(
-                    "克隆音色用于朗读、语音消息与免提通话；实时通话仍用角色自己的音色。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            // 当前音色：抬成一张大卡，一眼看到现在用的是哪一个。
-            val (femaleVoices, maleVoices) = Voices.forVendor(provider)
-            // 克隆音色只给能用它的那家引擎看：硅基的 speech: uri 在豆包里合成不了，
-            // 火山 3.0 的 speaker_id 在 2.0 里也用不了。混在一起只会让人选了个坏音色。
-            val cloneVoices = clones
-                .filter { it.vendor == provider }
-                .map { PickerVoice(it.uri, it.name, null) }
-            val currentName = Voices.of(current)?.label?.substringBeforeLast(" ")
-                ?: cloneVoices.firstOrNull { it.id == current }?.name
-                ?: Voices.label(current)
-            val currentSub = buildString {
-                append(Voices.of(current)?.gender?.label ?: "克隆音色")
-                append(" · ")
-                append(provider.displayName)
-            }
-            // 2.0 的音色在 3.0 没有同名款时会被换成默认音色：必须说出来，并给一个改选入口。
-            runtime.voiceNotice(picked)?.let { notice ->
-                VoiceNoticeCard(notice) { choosingVoice3 = true }
-            }
-            VoicePicker(
-                female = femaleVoices,
-                male = maleVoices,
-                clones = cloneVoices,
-                current = current,
-                currentName = currentName,
-                currentSub = currentSub,
-                previewing = previewVoice,
-                configured = runtime.tts(current, persona.gender).configured,
-                onSelect = { update(persona.copy(voice = it, voiceChosen = true)) },
-                onNeedTts = { hint = context.getString(R.string.persona_voice_preview_need_tts) },
-                onPreview = { id ->
-                    if (previewVoice == id) {
-                        speaker.stop()
-                        previewVoice = null
-                    } else {
-                        hint = null
-                        previewVoice = id
-                        // 试听同样走当前引擎，音色按供应商换算，切到豆包后不会再把硅基 id 发过去。
-                        val voice = runtime.tts(id, persona.gender)
-                        scope.launch {
-                            try {
-                                val audio = withContext(Dispatchers.IO) { api.speak(voice, PREVIEW_LINE) }
-                                withContext(Dispatchers.Main) { speaker.play(audio) { previewVoice = null } }
-                            } catch (e: Exception) {
-                                previewVoice = null
-                                hint = e.message ?: context.getString(R.string.persona_voice_preview_need_tts)
-                            }
-                        }
-                    }
-                },
-                avatar = { PortraitAvatar(graph, SizeTokens.avatarRow, store = portraitStore) },
             )
-            if (choosingVoice3) {
-                Voice3PickerDialog(
-                    voices = femaleVoices + maleVoices,
-                    current = picked,
-                    onPick = { id ->
-                        choosingVoice3 = false
-                        update(persona.copy(voice = id, voiceChosen = true))
-                    },
-                    onDismiss = { choosingVoice3 = false },
-                )
-            }
-            Column(Modifier.fillMaxWidth().padding(top = Space.sm)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("语速", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    Text(
-                        String.format(java.util.Locale.ROOT, "%.1f×", speed),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Slider(
-                    value = speed,
-                    onValueChange = { speed = ((it * 10).roundToInt() / 10f).coerceIn(0.8f, 1.2f) },
-                    valueRange = 0.8f..1.2f,
-                    steps = 3,
-                    onValueChangeFinished = {
-                        if (settings.tts.speed != speed) {
-                            // 语速两套引擎共用：保存时同时写进硅基与豆包 的配置。
-                            if (!save(settings.copy(speechSpeed = speed))) {
-                                speed = settings.speechSpeed
-                            }
-                        }
-                    },
-                )
-                Row(Modifier.fillMaxWidth()) {
-                    Text("0.8×", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.weight(1f))
-                    Text("1.2×", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            if (onOpenVoiceClone != null) {
-                TextButton(onClick = onOpenVoiceClone, modifier = Modifier.tapTarget()) {
-                    Text("声音克隆 · 录制与管理")
-                }
-            }
-            Text(
-                stringResource(R.string.persona_voice_hint),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            hint?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
         }
 
-        if (onOpenRelation != null) {
-            PersonaCard("关系档案") {
-                Text(
-                    "共同经历、未完成的话题、习惯打卡与边界，都在关系档案里。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+        LilySection {
+            LilyList {
+                LilyRow(
+                    stringResource(R.string.persona_reset),
+                    danger = true,
+                    showChevron = false,
+                    onClick = { resetConfirm = true },
                 )
-                TextButton(onClick = onOpenRelation, modifier = Modifier.tapTarget()) { Text("打开关系档案") }
             }
         }
+        Spacer(Modifier.height(Space.group))
+    }
 
-        TextButton(onClick = { resetConfirm = true }) { Text(stringResource(R.string.persona_reset)) }
+    when (choosing) {
+        "self" -> ChoiceSheet("自称", SelfRef.entries, persona.selfRef, { it.choiceLabel() }, { choosing = null }) { pick ->
+            update(persona.copy(selfRef = pick))
+        }
+        "tone" -> ChoiceSheet("说话的样子", Tone.entries, persona.tone, { it.label }, { choosing = null }) { pick ->
+            update(persona.copy(tone = pick))
+        }
+        "length" -> ChoiceSheet("说多少", Length.entries, persona.length, { it.label }, { choosing = null }) { pick ->
+            update(persona.copy(length = pick))
+        }
+        "expression" -> ChoiceSheet("距离感", Expression.entries, persona.expression, { it.label }, { choosing = null }) { pick ->
+            update(persona.copy(expression = pick))
+        }
+        "emoji" -> ChoiceSheet("表情", EmojiStyle.entries, settings.emojiStyle, { it.label }, { choosing = null }) { pick ->
+            save(settings.copy(emojiStyle = pick))
+        }
     }
 
     if (editingCustomSelf) {
@@ -458,7 +306,11 @@ private fun AgentProfileRow(
     settings: RoleSettings,
     onEdit: (AgentProfileField) -> Unit,
 ) {
-    ProfileRow(field.label, field.value(settings).takeIf(String::isNotBlank), onClick = { onEdit(field) })
+    LilyRow(
+        title = field.label,
+        value = field.value(settings).takeIf(String::isNotBlank) ?: "还没写",
+        onClick = { onEdit(field) },
+    )
 }
 
 @Composable
@@ -654,6 +506,46 @@ private fun <T> ChoiceRow(
     }
 }
 
+/** 选项弹层：一行一个，选中打勾。 */
+@Composable
+private fun <T> ChoiceSheet(
+    title: String,
+    options: List<T>,
+    selected: T,
+    label: (T) -> String,
+    onDismiss: () -> Unit,
+    onPick: (T) -> Unit,
+) {
+    val palette = LocalLilyPalette.current
+    LilySheet(onDismiss = onDismiss, title = title) {
+        LilyList {
+            options.forEach { option ->
+                val isSelected = option == selected
+                LilyRow(
+                    title = label(option),
+                    showChevron = false,
+                    onClick = {
+                        onPick(option)
+                        onDismiss()
+                    },
+                    trailing = if (isSelected) {
+                        {
+                            Icon(
+                                Icons.Filled.Check,
+                                contentDescription = "已选",
+                                tint = palette.ink,
+                                modifier = Modifier.size(IconSize.md),
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                )
+            }
+        }
+    }
+}
+
 private fun SelfRef.choiceLabel(): String = when (this) {
     SelfRef.ME -> "我"
     SelfRef.NAME -> "昵称"
@@ -666,7 +558,7 @@ private fun VoiceNoticeCard(text: String, onChoose: () -> Unit) {
     val palette = LocalLilyPalette.current
     Surface(color = palette.accentSoft, shape = RoundedCornerShape(Radius.lg)) {
         Column(
-            Modifier.fillMaxWidth().padding(Space.md),
+            Modifier.fillMaxWidth().padding(Space.lg),
             verticalArrangement = Arrangement.spacedBy(Space.xs),
         ) {
             Text(

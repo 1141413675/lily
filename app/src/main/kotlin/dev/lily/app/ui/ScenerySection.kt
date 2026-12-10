@@ -117,7 +117,7 @@ internal fun ScenerySection(store: dev.lily.app.media.SceneryStore, name: String
                 if (items.isEmpty()) "" else "${items.size} 张 · ${store.places().size} 个地点",
                 style = MaterialTheme.typography.bodyMedium,
                 color = LocalLilyPalette.current.ink2,
-                modifier = Modifier.padding(start = Space.md),
+                modifier = Modifier.padding(start = Space.lg),
             )
         }
         LilyTextField(
@@ -133,10 +133,10 @@ internal fun ScenerySection(store: dev.lily.app.media.SceneryStore, name: String
                 Surface(
                     onClick = { editing = s },
                     shape = RoundedCornerShape(Radius.lg),
-                    color = palette.surfaceLow,
+                    color = palette.surface2,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Row(Modifier.padding(start = Space.md, end = Space.xs, top = Space.sm, bottom = Space.sm), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.padding(start = Space.lg, end = Space.xs, top = Space.sm, bottom = Space.sm), verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             Modifier.size(44.dp).clip(RoundedCornerShape(Radius.sm))
                                 .background(MaterialTheme.colorScheme.surfaceContainerLow),
@@ -149,7 +149,7 @@ internal fun ScenerySection(store: dev.lily.app.media.SceneryStore, name: String
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
-                        Column(Modifier.weight(1f).padding(horizontal = Space.md)) {
+                        Column(Modifier.weight(1f).padding(horizontal = Space.lg)) {
                             Text(s.place.ifBlank { "未标地点" }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                             Text(
                                 "点一下改地点或删除",

@@ -57,6 +57,12 @@ class WellbeingStore(
     val state: StateFlow<State> = _state.asStateFlow()
     private val issueKey = "wellbeing:${file.absolutePath}"
 
+    /** 导入 / 恢复后重新读账本；计时器之后照常在这一份状态上累加。 */
+    @Synchronized
+    fun reload() {
+        _state.value = read()
+    }
+
     @Synchronized
     fun setSettings(settings: Settings) {
         val current = _state.value

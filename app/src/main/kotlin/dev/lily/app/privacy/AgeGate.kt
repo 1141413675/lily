@@ -99,7 +99,7 @@ fun AgeGateScreen() {
 
     BackHandler(onBack = {})
     Column(
-        Modifier.fillMaxSize().background(palette.surfaceLow).padding(Space.page),
+        Modifier.fillMaxSize().background(palette.surface2).padding(Space.page),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -116,7 +116,7 @@ fun AgeGateScreen() {
             color = palette.ink2,
             textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(Space.block))
+        Spacer(Modifier.height(Space.xxl))
         AgeOption("我已满 18 岁") {
             AgeGate.declare(adult = true)
         }
@@ -134,7 +134,7 @@ fun AgeGateScreen() {
             color = palette.ink2,
             textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(Space.block))
+        Spacer(Modifier.height(Space.xxl))
         Text(
             "退出",
             style = MaterialTheme.typography.bodyMedium,
@@ -142,7 +142,7 @@ fun AgeGateScreen() {
             modifier = Modifier
                 .heightIn(min = SizeTokens.touchTarget)
                 .clickable { activity.finishAffinity() }
-                .padding(horizontal = Space.xl, vertical = Space.md),
+                .padding(horizontal = Space.xl, vertical = Space.lg),
         )
     }
 }

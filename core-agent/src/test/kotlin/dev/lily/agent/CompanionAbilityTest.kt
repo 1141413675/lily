@@ -23,6 +23,14 @@ class CompanionAbilityTest {
     ) = Harness(sendImage = sendImage, postDynamic = postDynamic)
 
     @Test
+    fun sendImageDescriptionSaysAStickerCannotReplaceARequestedPicture() {
+        val description = AgentTools.specs.first { it.name == AgentTools.SEND_IMAGE }.description
+        // 用户要图时，工具描述必须明确「这一轮要调用它」；表情/表情包不能代替。
+        assertTrue("这一轮必须实际调用本工具" in description)
+        assertTrue("不算发图，不能代替" in description)
+    }
+
+    @Test
     fun toolsAreOfferedWhenTheDeviceCanDoThem() = runTest {
         val h = harness()
         h.chat.reply("好")

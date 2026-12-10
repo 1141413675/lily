@@ -66,6 +66,15 @@ object Prompts {
     const val RULES_HEADER = "## 已确认的长期规则"
     const val RULES_HINT = "这些是用户确认过的长期规律，回答时默认遵守；与用户当前的说法冲突时，以当前说法为准。"
 
+    /**
+     * 主动回忆：让角色把上面注入的摘要与记忆当成「你们之前聊过的事」，
+     * 在话题相关时自然呼应，而不是每句话都当第一次听说。
+     */
+    const val RECALL_RULE = """## 关于回忆
+上面「更早的对话（摘要）」和「可能相关的记忆」里，有你们之前聊过的事。
+- 当这一轮的话题和它们相关时，自然地接一句「你上次说…」「你之前提到…」来回呼，别把每句话都当第一次听说。
+- 只在确实相关时才用；无关时别硬凑，也别为了显得记得而编造细节。"""
+
     const val NOW_HEADER = "## 当前时间与时段"
     fun nowSection(now: String) =
         "$NOW_HEADER\n$now\n${LocalTimeContext.RULES}\n- 用户说「几分钟后」「明早」等相对时间时，以此为基准换算出 reminder_set 的 at（格式 yyyy-MM-dd'T'HH:mm）。"

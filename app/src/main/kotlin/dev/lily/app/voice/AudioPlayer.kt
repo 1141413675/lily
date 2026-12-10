@@ -93,8 +93,37 @@ class AudioPlayer {
         }
     }
 
-    /** 开始播放流式 PCM（DeepSeek）；返回 false 表示设备开不了播放器。 */
-    fun startPcm(id: Long): Boolean {
+    /** 播放一个已存在的音频文件（通话逐句原声），播完返回；被停止/失败返回 false。 */
+    suspend fun playFileAwait(id: Long, file: File): Boolean {
+        if (!file.isFile) return false
+        stop()
+        val p = MediaPlayer()
+        player = p
+        current = id
+        _playingId.value = id
+        val done = CompletableDeferred<Boolean>()
+        pending = done
+        p.setOnCompletionListener { finishAwait(true) }
+        p.setOnErrorListener { _, _, _ ->
+            finishAwait(false)
+            true
+        }
+        try {
+            p.setDataSource(file.absolutePath)
+            p.prepareAsync()
+            p.setOnPreparedListener { if (current == id) it.start() }
+        } catch (e: Exception) {
+            finishAwait(false)
+        }
+        return try {
+            done.await()
+        } catch (e: CancellationException) {
+            stop()
+            throw e
+        }
+    }
+
+    /** 开始播放流式 PCM（DeepSeek）；返回 false 表示设备开不了播放器。 */    fun startPcm(id: Long): Boolean {
         stop()
         val p = PcmStreamPlayer(usage = android.media.AudioAttributes.USAGE_MEDIA)
         if (!p.start()) return false

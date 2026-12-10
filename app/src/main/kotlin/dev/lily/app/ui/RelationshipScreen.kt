@@ -32,14 +32,13 @@ import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
@@ -67,6 +66,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 
 private class RelationshipViewModel(private val conversation: AppGraph.Conversation) : ViewModel() {
     private val store = conversation.relationship
@@ -100,7 +100,7 @@ private class RelationshipViewModel(private val conversation: AppGraph.Conversat
         saveFailed.value = !conversation.saveRelation(relation)
     }
 
-    fun checkNow() = conversation.proactive.check()
+    fun checkNow() = conversation.proactive.check(dev.lily.app.relationship.ProactiveSource.MANUAL)
 }
 
 @Composable
@@ -109,231 +109,155 @@ internal fun RelationshipScreen(conversation: AppGraph.Conversation, onBack: () 
     val relationship by conversation.relationship.state.collectAsStateWithLifecycle()
     val settings by conversation.effectiveSettings.collectAsStateWithLifecycle()
     val saveFailed by vm.saveFailed.collectAsStateWithLifecycle()
-    if (showBack) BackHandler(onBack = onBack)
-    Column(Modifier.fillMaxSize()) {
-        // 与其它二级页共用 56dp 顶栏；副标题放「我们」这一行事实，不再自写一套标题排布。
-        LilyTopBar(
-            title = if (showBack) {
-                stringResource(R.string.relation_title)
-            } else {
-                settings.persona.nameOr(stringResource(R.string.app_name))
-            },
-            subtitle = stringResource(
-                R.string.us_subtitle,
-                settings.persona.nameOr(stringResource(R.string.app_name)),
-                settings.persona.nameOr(stringResource(R.string.app_name)),
-            ),
-            onBack = if (showBack) onBack else null,
-        )
-        Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState())
-                .padding(start = Space.page, end = Space.page, top = Space.sm, bottom = Space.block),
-            verticalArrangement = Arrangement.spacedBy(Space.xl),
-        ) {
-            ProfileCard(relationship, vm, life = settings.life)
-            MilestoneCard(relationship)
-            SharedCard(relationship, vm)
-            TopicCard(relationship, vm)
-            HabitCard(relationship, vm)
-            ProactiveCard(settings.relation, vm, saveFailed)
-            BoundaryCard(relationship, settings.relation, vm)
-        }
-    }
-}
-
-@Composable
-private fun ProfileCard(
-    relationship: Relationship,
-    vm: RelationshipViewModel,
-    /** 只用来显示「当地几点」；时区按角色所在地算。 */
-    life: dev.lily.app.life.LifeSettings,
-) {
-    var draft by remember(relationship.address) { mutableStateOf(relationship.address) }
+    val palette = LocalLilyPalette.current
     val today = LocalDate.now()
     val days = relationship.daysKnown(today)
-    val next = relationship.tier + 1
-    val canUpgrade = RelationshipTiers.canUpgradeTo(relationship.tier, next, relationship.interactions, days)
-    SectionCard(stringResource(R.string.relation_profile), emphasized = true) {
-        Row(
-            Modifier.fillMaxWidth().padding(vertical = Space.sm),
-            horizontalArrangement = Arrangement.spacedBy(Space.sm),
-        ) {
-            Stat(days.toString(), "天", Modifier.weight(1f))
-            Stat(relationship.interactions.toString(), "次说话", Modifier.weight(1f))
-            Stat(RelationshipTiers.name(relationship.tier), "现在", Modifier.weight(1f))
-        }
-        // 周年日期：每年这天角色会主动开口，先让用户看得到。
-        relationship.anniversaryLabel().takeIf { it.isNotEmpty() }?.let { label ->
-            Text(
-                "相识纪念日：每年 $label",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = Space.xs),
-            )
-        }
-        // 当地现在几点：只有和你时区不同的时候才显示，聊天页不出现。
-        dev.lily.app.life.CharacterTime.clockLine(life)?.let { clock ->
-            Text(
-                clock,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = Space.xs),
-            )
-        }
-        LilyTextField(
-            value = draft,
-            onValueChange = { draft = it },
-            label = { Text(stringResource(R.string.relation_call_name)) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        TextButton(
-            onClick = { vm.setAddress(draft) },
-            modifier = Modifier.align(Alignment.End).tapTarget(),
-        ) {
-            Text(stringResource(R.string.relation_save))
-        }
-        // 显示的是叠了「自然缓和」之后的心情：生气/冷战过一阵会自己淡下去。
-        val mood = relationship.effectiveMood()
-        if (mood.isNotBlank()) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(top = Space.xs),
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(Radius.pill),
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                ) {
-                    Text(
-                        Relationship.moodLabel(mood),
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(horizontal = Space.md, vertical = Space.xs),
-                    )
-                }
-                if (relationship.moodBasis.isNotBlank()) {
-                    Text(
-                        " · ${relationship.moodBasis}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = Space.xs),
-                    )
-                }
-            }
-        }
-        if (relationship.tier < RelationshipTiers.NAMES.lastIndex) {
-            if (canUpgrade) {
-                LilyButton(
-                    onClick = vm::upgrade,
-                    text = stringResource(R.string.relation_upgrade, RelationshipTiers.name(next)),
-                )
-            } else {
-                Text(
-                    stringResource(R.string.relation_next, RelationshipTiers.requirementFor(next)),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        if (relationship.tier > 0) {
-            TextButton(onClick = vm::rollback) { Text(stringResource(R.string.relation_rollback)) }
-        }
-        if (relationship.tier < RelationshipTiers.NAMES.lastIndex) {
-            Text(
-                "走近会让称呼更亲近，${RelationshipTiers.name(next)}之后主动找你的次数也会多一点。",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
+    val since = Milestones.parseSince(relationship.since)
+    if (showBack) BackHandler(onBack = onBack)
 
-/**
- * 里程碑：一眼看到走到第几天、下一站在哪，以及已经走过的几个日子。
- *
- * 只回看、不催：没有「快去互动」之类的提示，日子自己会到。
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun MilestoneCard(relationship: Relationship) {
-    val today = LocalDate.now()
-    val since = Milestones.parseSince(relationship.since) ?: return
-    val reached = Milestones.reached(since, today)
-    val next = Milestones.next(since, today)
-    val palette = LocalLilyPalette.current
-    SectionCard("一起走过的") {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+    LilySubpage(
+        title = if (showBack) stringResource(R.string.relation_title) else settings.persona.nameOr(stringResource(R.string.app_name)),
+        onBack = if (showBack) onBack else null,
+    ) {
+        // 页面顶部只给一个数字：走到第几天，从哪天开始。
+        Column(
+            Modifier.fillMaxWidth().padding(top = Space.xxl, bottom = Space.sm),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Text(
-                "第 ${Milestones.daysKnown(since, today)} 天",
-                style = MaterialTheme.typography.titleLarge,
+                "$days 天",
                 color = palette.ink,
+                fontSize = TypeScale.display.size,
+                lineHeight = TypeScale.display.line,
+                fontWeight = FontWeight.SemiBold,
             )
-            Text(
-                "从 ${since.year} 年 ${since.monthValue} 月 ${since.dayOfMonth} 日开始",
-                style = MaterialTheme.typography.bodyMedium,
-                color = palette.ink2,
-                textAlign = TextAlign.End,
-                modifier = Modifier.weight(1f).padding(start = Space.sm, bottom = 2.dp),
-            )
+            if (since != null) {
+                Text(
+                    "从 ${since.monthValue} 月 ${since.dayOfMonth} 日开始",
+                    color = palette.ink3,
+                    fontSize = TypeScale.caption.size,
+                    lineHeight = TypeScale.caption.line,
+                    modifier = Modifier.padding(top = Space.xs),
+                )
+            }
         }
-        if (next != null) {
-            Text(
-                "下一站 · ${next.label}（${next.date.monthValue} 月 ${next.date.dayOfMonth} 日），还有 ${Milestones.daysUntil(next, today)} 天",
-                style = MaterialTheme.typography.bodyMedium,
-                color = palette.ink2,
-            )
-        } else {
-            Text(
-                "五个年头都走过了。",
-                style = MaterialTheme.typography.bodyMedium,
-                color = palette.ink2,
-            )
-        }
-        if (reached.isNotEmpty()) {
-            Text(
-                "到过的日子",
-                style = MaterialTheme.typography.labelMedium,
-                color = palette.ink2,
-            )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(Space.sm),
-                verticalArrangement = Arrangement.spacedBy(Space.xs),
-            ) {
-                reached.asReversed().take(5).forEach { milestone ->
-                    Surface(
-                        shape = RoundedCornerShape(Radius.pill),
-                        color = palette.surface2,
-                    ) {
-                        Text(
-                            "${milestone.label} · ${milestone.date.monthValue}/${milestone.date.dayOfMonth}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = palette.ink2,
-                            modifier = Modifier.padding(horizontal = Space.md, vertical = Space.xs),
+        if (since != null) {
+            LilySection("里程碑") {
+                LilyList {
+                    listOf(100, 30, 7, 1).forEach { count ->
+                        val date = since.plusDays((count - 1).toLong())
+                        LilyRow(
+                            title = "第 $count 天",
+                            value = if (date.isAfter(today)) {
+                                "还有 ${ChronoUnit.DAYS.between(today, date)} 天"
+                            } else {
+                                "${date.monthValue} 月 ${date.dayOfMonth} 日"
+                            },
+                            showChevron = false,
                         )
                     }
                 }
             }
-            if (reached.size > 5) {
-                Text(
-                    "更早的 ${reached.size - 5} 个也在记忆里。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.ink2,
-                )
-            }
         }
+        AddressCard(relationship, vm)
+        StatusCard(relationship, settings.life, vm)
+        SharedCard(relationship, vm)
+        TopicCard(relationship, vm)
+        HabitCard(relationship, vm)
+        ProactiveCard(settings.relation, vm, saveFailed)
+        BoundaryCard(relationship, settings.relation, vm)
+        Spacer(Modifier.height(Space.group))
     }
 }
 
-/** A big number with a small label, used for the profile stats row. */
+/** 她怎么称呼你：一栏文本，改完按保存。 */
 @Composable
-private fun Stat(value: String, label: String, modifier: Modifier = Modifier) {
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(value, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-        Text(
-            label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = LocalLilyPalette.current.ink2,
-            textAlign = TextAlign.Center,
+private fun AddressCard(relationship: Relationship, vm: RelationshipViewModel) {
+    var draft by remember(relationship.address) { mutableStateOf(relationship.address) }
+    SectionCard(stringResource(R.string.relation_call_name)) {
+        LilyTextField(
+            value = draft,
+            onValueChange = { draft = it },
+            placeholder = { Text(stringResource(R.string.relation_call_name)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
         )
+        LilyTextButton(
+            text = stringResource(R.string.relation_save),
+            enabled = draft.trim() != relationship.address,
+            onClick = { vm.setAddress(draft) },
+            modifier = Modifier.align(Alignment.End),
+        )
+    }
+}
+
+/** 现在的状态：心情、关系、聊过多少次，以及她那边几点。 */
+@Composable
+private fun StatusCard(
+    relationship: Relationship,
+    /** 只用来显示「当地几点」；时区按角色所在地算。 */
+    life: dev.lily.app.life.LifeSettings,
+    vm: RelationshipViewModel,
+) {
+    val palette = LocalLilyPalette.current
+    val today = LocalDate.now()
+    val mood = relationship.effectiveMood()
+    val next = relationship.tier + 1
+    val canUpgrade = RelationshipTiers.canUpgradeTo(relationship.tier, next, relationship.interactions, relationship.daysKnown(today))
+    val clock = dev.lily.app.life.CharacterTime.clockLine(life)
+    val anniversary = relationship.anniversaryLabel()
+    LilySection("现在") {
+        LilyList {
+            if (mood.isNotBlank()) {
+                LilyRow(
+                    title = "心情",
+                    subtitle = relationship.moodBasis.takeIf { it.isNotBlank() },
+                    value = Relationship.moodLabel(mood),
+                    showChevron = false,
+                )
+            }
+            LilyRow(
+                title = "关系",
+                value = RelationshipTiers.name(relationship.tier),
+                showChevron = false,
+            )
+            LilyRow(
+                title = "聊过",
+                value = "${relationship.interactions} 次",
+                showChevron = false,
+            )
+            if (anniversary.isNotEmpty()) {
+                LilyRow(title = "纪念日", value = anniversary, showChevron = false)
+            }
+            if (clock != null) {
+                LilyRow(title = "她那边", subtitle = clock, showChevron = false)
+            }
+        }
+        if (relationship.tier < RelationshipTiers.NAMES.lastIndex) {
+            Column(Modifier.fillMaxWidth().padding(top = Space.lg)) {
+                if (canUpgrade) {
+                    LilyButton(
+                        onClick = vm::upgrade,
+                        text = stringResource(R.string.relation_upgrade, RelationshipTiers.name(next)),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    Text(
+                        stringResource(R.string.relation_next, RelationshipTiers.requirementFor(next)),
+                        color = palette.ink3,
+                        fontSize = TypeScale.caption.size,
+                        lineHeight = TypeScale.caption.line,
+                    )
+                }
+            }
+        }
+        if (relationship.tier > 0) {
+            LilyTextButton(
+                text = stringResource(R.string.relation_rollback),
+                onClick = vm::rollback,
+                modifier = Modifier.padding(top = Space.xs),
+            )
+        }
     }
 }
 
@@ -582,24 +506,15 @@ private fun BoundaryCard(relationship: Relationship, config: RelationSettings, v
 }
 
 @Composable
-private fun SectionCard(title: String, emphasized: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
-    // §5：卡片不描边分层。强调态用 accentSoft 底，其余走 LilyCard
-    //（surfaceLow 底 + Radius.lg + 暗色 1dp 内高光）。
-    val body: @Composable () -> Unit = {
-        Column(
-            Modifier.fillMaxWidth().padding(Space.xl),
-            verticalArrangement = Arrangement.spacedBy(Space.sm),
-            content = content,
-        )
-    }
-    if (emphasized) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(Radius.lg),
-            color = LocalLilyPalette.current.accentSoft,
-        ) { body() }
-    } else {
-        LilyCard(modifier = Modifier.fillMaxWidth()) { body() }
+private fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    LilySection(title) {
+        LilyCard(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                Modifier.fillMaxWidth().padding(Space.xl),
+                verticalArrangement = Arrangement.spacedBy(Space.sm),
+                content = content,
+            )
+        }
     }
 }
 

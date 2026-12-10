@@ -92,7 +92,7 @@ fun HandsGuide(graph: AppGraph) {
         ) {
             Column(Modifier.padding(22.dp)) {
                 Text("替你操作手机之前", style = MaterialTheme.typography.titleLarge)
-                Spacer(Modifier.height(Space.md))
+                Spacer(Modifier.height(Space.lg))
                 Text(
                     "打开 Lily 的无障碍服务，才能看到当前屏幕，替你点按、上下滑动和输入。" +
                         "看到的内容只发给你在设置里填的那个模型。",

@@ -22,6 +22,7 @@ package dev.lily.api
  * Chat workflows forbid apps, deeplinks, confirm_before and flow.yaml; memory is allowed.
  */
 data class Skill(
+    /** 稳定内部 ID：小写英文、数字、短横线；用于查找、去重与执行。 */
     val name: String,
     val description: String,
     val apps: List<String> = emptyList(),
@@ -34,7 +35,13 @@ data class Skill(
     val flow: Flow? = null,
     /** Where the skill was loaded from (folder path or URI), for display and reload. */
     val source: String,
-)
+    /** 设置页可停用；仓库的 list/get 只返回启用项，reload 结果保留停用项供界面管理。 */
+    val enabled: Boolean = true,
+    /** 可选中文显示名；为空时界面回退到 [name]。放在末尾以兼容既有构造调用。 */
+    val title: String = "",
+) {
+    val displayTitle: String get() = title.ifBlank { name }
+}
 
 enum class SkillChannel(val wire: String) {
     API("api"), CLI("cli"), DEEPLINK("deeplink"), GUI("gui"), DEEPLINK_THEN_GUI("deeplink-then-gui"), MIXED("mixed"), CHAT("chat");
@@ -77,9 +84,12 @@ data class SkillProblem(val source: String, val message: String, val line: Int? 
 data class SkillLoadResult(val skills: List<Skill>, val problems: List<SkillProblem>)
 
 interface SkillRepository {
+    /** 重新扫描；结果包含已停用技能，供设置页展示。 */
     suspend fun reload(): SkillLoadResult
 
+    /** 代理可使用的技能，不含已停用项。 */
     suspend fun list(): List<Skill>
 
+    /** 按名字取启用技能；停用后按“不存在”处理。 */
     suspend fun get(name: String): Skill?
 }

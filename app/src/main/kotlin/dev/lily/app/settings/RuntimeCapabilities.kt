@@ -293,35 +293,34 @@ class RuntimeCapabilities(
         return settings.realtime.copy(apiKey = key)
     }
 
-    /** 实时通道能用的音色：DeepSeek 包里仍取豆包那一代的默认，别把 stella/tide 送进去。 */
-    fun speechVoice(): String = when {
-        packed && voiceVendor == VoiceVendor.DEEPSEEK -> Voices.doubaoDefault(persona.gender)
-        settings.tts.vendor == VoiceVendor.DEEPSEEK -> Voices.doubaoDefault(persona.gender)
-        Voices.isDoubao(persona.voice.trim()) -> Voices.defaultVoice(persona.gender)
-        else -> Voices.effective(persona.voice, persona.gender)
-    }
+    /**
+     * 人设当前实际会用于朗读的音色（已经过当前语音引擎的解析与同名映射）。
+     * 实时通道只能原样使用它；不兼容时由通话判定回落轮次，不能在这里换成另一个默认音色。
+     */
+    fun speechVoice(): String = tts(persona.voice, persona.gender).voice
 
     // ------------------------------------------------------------------ 内部解析
 
     private fun chatSource(): ModelSettings {
         if (!packed) return settings.chat
         return settings.chat.copy(
-            baseUrl = unified.vendor.baseUrl,
+            // 自定义厂商的地址和协议在聊天表单里填写，不能被空预设覆盖。
+            baseUrl = unifiedBaseUrl(),
             model = unified.effectiveChatModel,
             apiKey = unified.apiKey,
             vendor = unified.vendor,
-            protocol = unified.vendor.protocol,
+            protocol = unifiedProtocol(),
         )
     }
 
     private fun operatorSource(): ModelSettings {
         if (!packed) return settings.operator
         return settings.operator.copy(
-            baseUrl = unified.vendor.baseUrl,
+            baseUrl = unifiedBaseUrl(),
             model = unified.effectiveOperatorModel,
             apiKey = unified.apiKey,
             vendor = unified.vendor,
-            protocol = unified.vendor.protocol,
+            protocol = unifiedProtocol(),
         )
     }
 
@@ -329,13 +328,20 @@ class RuntimeCapabilities(
         val model = pack.of(VendorCapability.VISION).model
         if (!packed) return if (model.isBlank()) settings.chat else settings.chat.copy(model = model)
         return settings.chat.copy(
-            baseUrl = unified.vendor.baseUrl,
+            baseUrl = unifiedBaseUrl(),
             model = model.ifBlank { unified.effectiveChatModel },
             apiKey = unified.apiKey,
             vendor = unified.vendor,
-            protocol = unified.vendor.protocol,
+            protocol = unifiedProtocol(),
         )
     }
+
+    /** 自定义厂商没有内置地址与协议，沿用用户在连接卡里填写的值。 */
+    private fun unifiedBaseUrl(): String =
+        if (unified.vendor == ModelVendor.CUSTOM) settings.chat.baseUrl else unified.vendor.baseUrl
+
+    private fun unifiedProtocol(): dev.lily.api.ApiProtocol =
+        if (unified.vendor == ModelVendor.CUSTOM) settings.chat.protocol else unified.vendor.protocol
 
     /**
      * 生图：单独填过地址 / 模型 / Key，或换了厂商，就按「发图」页那套走；

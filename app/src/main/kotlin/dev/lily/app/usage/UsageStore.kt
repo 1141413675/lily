@@ -157,6 +157,14 @@ class UsageStore(
         inputImages = list.sumOf { it.byModel.values.sumOf { entry -> entry.inputImages } },
     )
 
+    /** 导入 / 恢复后重新读账本。 */
+    @Synchronized
+    fun reload() {
+        days = linkedMapOf()
+        read()
+        _revision.value++
+    }
+
     /** 清空全部记录。 */
     @Synchronized
     fun clear() {

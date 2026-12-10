@@ -17,7 +17,10 @@ import org.snakeyaml.engine.v2.nodes.ScalarNode
 object SkillParser {
     val NAME: Regex = Regex("^[a-z0-9-]+$")
 
-    val KEYS: List<String> = listOf("name", "description", "apps", "channel", "confirm_before", "memory", "deeplinks")
+    val KEYS: List<String> = listOf("name", "title", "description", "apps", "channel", "confirm_before", "memory", "deeplinks")
+
+    /** 显示名允许中文；不允许控制字符、换行与前后空白，长度上限 40。 */
+    val TITLE: Regex = Regex("^[\\p{L}\\p{N} ._·:：()（）/+\\-]+$")
 
     /**
      * Parses one skill folder.
@@ -67,6 +70,11 @@ object SkillParser {
             !NAME.matches(name) -> doc.problem("name '$name' must match [a-z0-9-]+", entries.getValue("name").keyNode)
         }
 
+        val title = entries["title"]?.let(doc::string)?.trim().orEmpty()
+        if (title.isNotEmpty() && (title.length > 40 || !TITLE.matches(title))) {
+            doc.problem("title 只支持中英文、数字和常用标点，最长 40 个字符", entries.getValue("title").keyNode)
+        }
+
         val descriptionEntry = entries["description"]
         val description = descriptionEntry?.let(doc::string)?.trim()
         when {
@@ -104,6 +112,7 @@ object SkillParser {
         if (doc.problems.isNotEmpty() || name == null || description == null) return null to doc.problems
         return Skill(
             name = name,
+            title = title,
             description = description,
             apps = apps,
             channel = channel,

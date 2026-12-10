@@ -6,8 +6,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -16,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -36,26 +39,239 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.lily.app.AppGraph
+import dev.lily.app.feed.FeedStore
 import dev.lily.app.profile.MyProfile
 import dev.lily.app.profile.ProfileGender
 import java.time.LocalDate
 
 /**
- * 「我的」页顶部的用户本人入口：只留头像、昵称与一行摘要，整卡点开进入资料页。
- * 字段本身与存储不动，首页不再重复罗列，统一收进 [MyProfileScreen] 编辑。
+ * 「我的」页顶部：与角色主页同构的个人主页。
+ *
+ * 头像卡（名字、一句话、动态/收藏/人设三条真实计数）+ 编辑资料 / 我的人设，
+ * 下面按动态、收藏、人设三个分类看内容；字段本身仍收在 [MyProfileScreen] 里改。
  */
 @Composable
-fun MyProfileSection(graph: AppGraph, onOpen: () -> Unit) {
+fun MyProfileSection(
+    graph: AppGraph,
+    onOpen: () -> Unit,
+    onOpenPersonas: () -> Unit,
+) {
+    val palette = LocalLilyPalette.current
     val profile by graph.myProfile.state.collectAsStateWithLifecycle()
-    val pickAvatar = rememberPortraitPicker(graph, graph.myAvatar)
-    val age = profile.ageAt(LocalDate.now())
-    MeCard(
-        graph = graph,
-        profile = profile,
-        age = age,
-        onPickAvatar = pickAvatar,
-        onTap = onOpen,
-    )
+    val posts by graph.feedStore.posts.collectAsStateWithLifecycle()
+    val saved by graph.savedPosts.items.collectAsStateWithLifecycle()
+    val personas by MyPersonaStore.personas.collectAsStateWithLifecycle()
+    val myPosts = remember(posts) {
+        posts.filter { it.author == FeedStore.AUTHOR_ME }.sortedByDescending { it.at }
+    }
+    var tab by remember { mutableStateOf(MeTab.POSTS) }
+    val name = profile.nickname.trim().ifBlank { "我的名字" }
+    val oneLine = profile.personality.trim().lineSequence().firstOrNull()?.trim().orEmpty()
+        .ifBlank { profile.lifestyle.trim().lineSequence().firstOrNull()?.trim().orEmpty() }
+        .ifBlank { "点「编辑资料」写一句你自己" }
+
+    LilyCard(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(Space.xl),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Space.xl),
+        ) {
+            PortraitAvatar(graph, SizeTokens.avatarProfile, store = graph.myAvatar)
+            Column(Modifier.weight(1f)) {
+                Text(
+                    name,
+                    color = palette.ink,
+                    fontSize = TypeScale.headline.size,
+                    lineHeight = TypeScale.headline.line,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    oneLine,
+                    color = palette.ink3,
+                    fontSize = TypeScale.caption.size,
+                    lineHeight = TypeScale.caption.line,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+        }
+        HorizontalDivider(color = palette.line)
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = Space.xl, vertical = Space.lg),
+            horizontalArrangement = Arrangement.spacedBy(Space.lg),
+        ) {
+            MeStat("动态", "${myPosts.size}", Modifier.weight(1f))
+            MeStat("收藏", "${saved.size}", Modifier.weight(1f))
+            MeStat("人设", "${personas.size + 1}", Modifier.weight(1f))
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(start = Space.xl, end = Space.xl, bottom = Space.xl),
+            horizontalArrangement = Arrangement.spacedBy(Space.lg),
+        ) {
+            LilySecondaryButton(onClick = onOpen, text = "编辑资料", modifier = Modifier.weight(1f))
+            LilySecondaryButton(onClick = onOpenPersonas, text = "我的人设", modifier = Modifier.weight(1f))
+        }
+    }
+
+    Row(
+        Modifier.fillMaxWidth().padding(top = Space.lg),
+        horizontalArrangement = Arrangement.spacedBy(Space.sm),
+    ) {
+        MeTab.entries.forEach { item ->
+            LilyChip(selected = tab == item, onClick = { tab = item }, label = item.label)
+        }
+    }
+
+    when (tab) {
+        MeTab.POSTS -> {
+            if (myPosts.isEmpty()) {
+                LilyInlineNotice("还没发过动态。去动态页发一条吧。")
+            } else {
+                myPosts.take(5).forEach { post ->
+                    PostLine(text = post.text, time = meTime(post.at))
+                }
+            }
+        }
+
+        MeTab.SAVED -> {
+            if (saved.isEmpty()) {
+                LilyInlineNotice("还没收藏过动态。")
+            } else {
+                saved.take(5).forEach { item ->
+                    PostLine(text = item.text, time = meTime(item.at), source = item.authorName)
+                }
+            }
+        }
+
+        MeTab.PERSONAS -> {
+            Column(Modifier.fillMaxWidth()) {
+                MePersonaLine(name = "日常的我", detail = "主人设 · 就是「我的资料」", onOpen = onOpen)
+                personas.forEach { persona ->
+                    MePersonaLine(
+                        name = persona.name.trim().ifBlank { "未命名人设" },
+                        detail = listOf(persona.personality, persona.tone)
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() }
+                            .joinToString(" · ")
+                            .ifBlank { "还没写" },
+                        onOpen = onOpenPersonas,
+                    )
+                }
+                TextButton(onClick = onOpenPersonas, modifier = Modifier.padding(top = Space.sm)) {
+                    Text("管理我的人设")
+                }
+            }
+        }
+    }
+}
+
+/** 我的主页三个分类：动态 / 收藏 / 人设。 */
+private enum class MeTab(val label: String) {
+    POSTS("动态"),
+    SAVED("收藏"),
+    PERSONAS("人设"),
+}
+
+@Composable
+private fun MeStat(label: String, value: String, modifier: Modifier = Modifier) {
+    val palette = LocalLilyPalette.current
+    Column(modifier) {
+        Text(
+            label,
+            color = palette.ink3,
+            fontSize = TypeScale.label.size,
+            lineHeight = TypeScale.label.line,
+        )
+        Text(
+            value,
+            color = palette.ink,
+            fontSize = TypeScale.headline.size,
+            lineHeight = TypeScale.headline.line,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+    }
+}
+
+@Composable
+private fun PostLine(text: String, time: String, source: String? = null) {
+    val palette = LocalLilyPalette.current
+    Column(Modifier.fillMaxWidth().padding(vertical = Space.lg)) {
+        if (source != null) {
+            Text(
+                source,
+                color = palette.ink3,
+                fontSize = TypeScale.label.size,
+                lineHeight = TypeScale.label.line,
+            )
+        }
+        Text(
+            text,
+            color = palette.ink,
+            fontSize = TypeScale.body.size,
+            lineHeight = TypeScale.body.line,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = if (source != null) 2.dp else 0.dp),
+        )
+        Text(
+            time,
+            color = palette.ink3,
+            fontSize = TypeScale.label.size,
+            lineHeight = TypeScale.label.line,
+            modifier = Modifier.padding(top = Space.xs),
+        )
+    }
+}
+
+@Composable
+private fun MePersonaLine(name: String, detail: String, onOpen: () -> Unit) {
+    val palette = LocalLilyPalette.current
+    Row(
+        Modifier.fillMaxWidth().pressClick(pressedScale = 0.99f, onClick = onOpen)
+            .padding(vertical = Space.lg),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Space.lg),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                name,
+                color = palette.ink,
+                fontSize = TypeScale.body.size,
+                lineHeight = TypeScale.body.line,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                detail,
+                color = palette.ink3,
+                fontSize = TypeScale.caption.size,
+                lineHeight = TypeScale.caption.line,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+        Icon(
+            Icons.Outlined.ChevronRight,
+            contentDescription = null,
+            tint = palette.ink3,
+            modifier = Modifier.size(IconSize.md),
+        )
+    }
+}
+
+/** 动态时间：今天只给时分，更早给月日。 */
+private fun meTime(at: Long): String {
+    val zoned = java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault())
+    return if (zoned.toLocalDate() == LocalDate.now()) {
+        "%02d:%02d".format(zoned.hour, zoned.minute)
+    } else {
+        "${zoned.monthValue} 月 ${zoned.dayOfMonth} 日"
+    }
 }
 
 /** 我的资料：基本资料、生活、关于你三组都在这里编辑，返回「我的」首页。 */
@@ -65,37 +281,56 @@ fun MyProfileScreen(graph: AppGraph, onBack: () -> Unit) {
     var editing by remember { mutableStateOf<MeEdit?>(null) }
     val today = LocalDate.now()
     val age = profile.ageAt(today)
+    val pickAvatar = rememberPortraitPicker(graph, graph.myAvatar)
 
-    SettingsSubpage("我的资料", onBack) {
-        ProfileGroup("基本资料") {
-            ProfileRow("昵称", profile.nickname.trim().takeIf { it.isNotEmpty() }, onClick = { editing = MeEdit.Nickname })
-            ProfileRow("性别", profile.gender.takeIf { it != ProfileGender.UNSET }?.label, onClick = { editing = MeEdit.Gender })
-            ProfileRow(
-                "生日",
-                profile.birthday.trim().takeIf { it.isNotEmpty() },
-                hint = if (profile.hasBirthday) "年龄按生日实时算" else "1998-03-05，留空用固定年龄",
-                onClick = { editing = MeEdit.Birthday },
-            )
-            if (profile.hasBirthday) {
-                ProfileRow("年龄", age?.let { "$it 岁 · 由生日计算" }, editable = false)
-            } else {
-                ProfileRow("年龄", age?.let { "$it 岁" }, onClick = { editing = MeEdit.Age })
+    LilySubpage("我的资料", onBack) {
+        // 头像不藏进列表里：一进来就看见自己，换照片也只点这一下。
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+                Modifier.size(SizeTokens.avatarStage).clip(CircleShape)
+                    .pressClick(pressedScale = 0.94f, onClick = pickAvatar),
+            ) {
+                PortraitAvatar(graph, SizeTokens.avatarStage, store = graph.myAvatar)
             }
-            ProfileRow("家乡", profile.hometown.takeIf { it.isNotBlank() }, onClick = { editing = MeEdit.text(MeTextField.HOMETOWN) })
-            ProfileRow("常驻城市", profile.city.takeIf { it.isNotBlank() }, onClick = { editing = MeEdit.text(MeTextField.CITY) })
+            Text(
+                "点一下换照片",
+                color = LocalLilyPalette.current.ink3,
+                fontSize = TypeScale.caption.size,
+                lineHeight = TypeScale.caption.line,
+                modifier = Modifier.padding(top = Space.sm),
+            )
         }
-        ProfileGroup("生活") {
-            ProfileRow("学历", profile.education.takeIf { it.isNotBlank() }, onClick = { editing = MeEdit.text(MeTextField.EDUCATION) })
-            ProfileRow("宠物", profile.pets.takeIf { it.isNotBlank() }, onClick = { editing = MeEdit.text(MeTextField.PETS) })
-            ProfileRow("感情状态", profile.relationship.takeIf { it.isNotBlank() }, onClick = { editing = MeEdit.text(MeTextField.RELATIONSHIP) })
-            ProfileRow("生活偏好", profile.lifestyle.takeIf { it.isNotBlank() }, onClick = { editing = MeEdit.text(MeTextField.LIFESTYLE) })
+        LilySection("基本资料") {
+            LilyList {
+                LilyRow("昵称", value = profile.nickname.trim().takeIf { it.isNotEmpty() }, onClick = { editing = MeEdit.Nickname })
+                LilyRow("性别", value = profile.gender.takeIf { it != ProfileGender.UNSET }?.label, onClick = { editing = MeEdit.Gender })
+                LilyRow("生日", value = profile.birthday.trim().takeIf { it.isNotEmpty() }, onClick = { editing = MeEdit.Birthday })
+                if (profile.hasBirthday) {
+                    LilyRow("年龄", value = age?.let { "$it 岁" }, showChevron = false)
+                } else {
+                    LilyRow("年龄", value = age?.let { "$it 岁" }, onClick = { editing = MeEdit.Age })
+                }
+                LilyRow("家乡", value = profile.hometown.takeIf { it.isNotBlank() }, onClick = { editing = MeEdit.text(MeTextField.HOMETOWN) })
+                LilyRow("常驻城市", value = profile.city.takeIf { it.isNotBlank() }, onClick = { editing = MeEdit.text(MeTextField.CITY) })
+            }
         }
-        ProfileGroup("关于你") {
-            ProfileRow("外貌特征", profile.appearance.takeIf { it.isNotBlank() }, onClick = { editing = MeEdit.text(MeTextField.APPEARANCE) })
-            ProfileRow("性格设定", profile.personality.takeIf { it.isNotBlank() }, onClick = { editing = MeEdit.text(MeTextField.PERSONALITY) })
-            ProfileRow("语气设定", profile.tone.takeIf { it.isNotBlank() }, onClick = { editing = MeEdit.text(MeTextField.TONE) })
-            ProfileRow("经历补充", profile.background.takeIf { it.isNotBlank() }, onClick = { editing = MeEdit.text(MeTextField.BACKGROUND) })
+        LilySection("生活") {
+            LilyList {
+                LilyRow("学历", value = profile.education.takeIf { it.isNotBlank() }, onClick = { editing = MeEdit.text(MeTextField.EDUCATION) })
+                LilyRow("宠物", value = profile.pets.takeIf { it.isNotBlank() }, onClick = { editing = MeEdit.text(MeTextField.PETS) })
+                LilyRow("感情状态", value = profile.relationship.takeIf { it.isNotBlank() }, onClick = { editing = MeEdit.text(MeTextField.RELATIONSHIP) })
+                LilyRow("生活偏好", value = profile.lifestyle.takeIf { it.isNotBlank() }, onClick = { editing = MeEdit.text(MeTextField.LIFESTYLE) })
+            }
         }
+        LilySection("关于你") {
+            LilyList {
+                LilyRow("外貌特征", value = profile.appearance.takeIf { it.isNotBlank() }, onClick = { editing = MeEdit.text(MeTextField.APPEARANCE) })
+                LilyRow("性格设定", value = profile.personality.takeIf { it.isNotBlank() }, onClick = { editing = MeEdit.text(MeTextField.PERSONALITY) })
+                LilyRow("语气设定", value = profile.tone.takeIf { it.isNotBlank() }, onClick = { editing = MeEdit.text(MeTextField.TONE) })
+                LilyRow("经历补充", value = profile.background.takeIf { it.isNotBlank() }, onClick = { editing = MeEdit.text(MeTextField.BACKGROUND) })
+            }
+        }
+        Spacer(Modifier.height(Space.xxl))
     }
 
     editing?.let { target ->
@@ -109,167 +344,6 @@ fun MyProfileScreen(graph: AppGraph, onBack: () -> Unit) {
                 editing = null
             },
         )
-    }
-}
-
-@Composable
-private fun MeCard(
-    graph: AppGraph,
-    profile: MyProfile,
-    age: Int?,
-    onPickAvatar: () -> Unit,
-    onTap: () -> Unit,
-) {
-    val palette = LocalLilyPalette.current
-    val summary = remember(profile, age) {
-        buildList {
-            if (profile.gender != ProfileGender.UNSET) add(profile.gender.label)
-            age?.let { add("$it 岁") }
-            profile.birthday.trim().takeIf { it.isNotEmpty() }?.let { add("生日 $it") }
-        }.joinToString(" · ").ifBlank { "性别、年龄、生日还没填" }
-    }
-    // §5：卡片走 LilyCard（surfaceLow 底 + Radius.lg + 不描边 + 暗色内高光）。
-    LilyCard(
-        modifier = Modifier.fillMaxWidth().pressClick(pressedScale = 0.985f, onClick = onTap),
-    ) {
-        Row(Modifier.fillMaxWidth().padding(Space.lg), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(SizeTokens.avatarProfile)) {
-                Box(
-                    Modifier.fillMaxSize().clip(CircleShape)
-                        .pressClick(pressedScale = 0.94f, onClick = onPickAvatar),
-                ) {
-                    PortraitAvatar(graph, SizeTokens.avatarProfile, store = graph.myAvatar)
-                }
-                Box(
-                    Modifier.align(Alignment.BottomEnd).size(IconSize.xl).clip(CircleShape)
-                        .background(palette.accentSoft),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Outlined.PhotoCamera,
-                        contentDescription = null,
-                        tint = palette.accent,
-                        modifier = Modifier.size(IconSize.sm),
-                    )
-                }
-            }
-            Column(
-                Modifier.weight(1f).padding(start = Space.lg),
-                verticalArrangement = Arrangement.spacedBy(Space.imageGap),
-            ) {
-                Text(
-                    profile.nickname.trim().ifBlank { "还没填昵称" },
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(summary, style = MaterialTheme.typography.bodyMedium, color = palette.ink2)
-                if (profile.isEmpty) {
-                    Text(
-                        "点这里填一下自己，让聊天更贴近你。",
-                        // §3：micro 不承载整句；说明文字按 body（15/24）。
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                } else {
-                    Text(
-                        "点头像换照片 · 点开修改资料",
-                        // §3：micro 不承载整句；说明文字按 body（15/24）。
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.ink2,
-                    )
-                }
-            }
-            Icon(
-                Icons.Outlined.ChevronRight,
-                contentDescription = null,
-                tint = palette.ink2,
-                modifier = Modifier.size(IconSize.md),
-            )
-        }
-    }
-}
-
-@Composable
-internal fun ProfileGroup(title: String, content: @Composable () -> Unit) {
-    val palette = LocalLilyPalette.current
-    Column(Modifier.fillMaxWidth()) {
-        Text(
-            title,
-            // §5：放大规则下分组标题用 headline 17 + SemiBold + ink2。
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = palette.ink2,
-            modifier = Modifier.padding(start = Space.xs, bottom = Space.sm),
-        )
-        // §5/§6：卡片不描边分层，走 LilyCard。
-        LilyCard {
-            Column { content() }
-        }
-    }
-}
-
-/** 一行一个字段：左标签、右值和编辑入口。 */
-@Composable
-internal fun ProfileRow(
-    label: String,
-    value: String?,
-    hint: String? = null,
-    editable: Boolean = true,
-    trailingContent: (@Composable () -> Unit)? = null,
-    onClick: (() -> Unit)? = null,
-) {
-    val palette = LocalLilyPalette.current
-    Column(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth()
-                // §4：列表行最小高 52dp。
-                .heightIn(min = SizeTokens.rowSingle)
-                .then(
-                    if (onClick != null) {
-                        Modifier.pressClick(pressedScale = 0.995f, onClick = onClick)
-                    } else {
-                        Modifier
-                    },
-                )
-                .padding(horizontal = Space.xl, vertical = Space.sm),
-            horizontalArrangement = Arrangement.spacedBy(Space.sm),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(label, style = MaterialTheme.typography.bodyMedium, color = palette.ink, modifier = Modifier.weight(1f))
-            if (trailingContent != null) {
-                Box(Modifier.weight(1.3f), contentAlignment = Alignment.CenterEnd) {
-                    trailingContent()
-                }
-            } else {
-                Text(
-                    value ?: "未填",
-                    // §3 设置页放大规则：弱化正文按 body（15/24）渲染。
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (value == null) palette.ink2 else palette.ink2,
-                    textAlign = TextAlign.End,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1.3f),
-                )
-            }
-            if (editable) {
-                Icon(
-                    Icons.Outlined.ChevronRight,
-                    contentDescription = null,
-                    tint = palette.ink2,
-                    modifier = Modifier.size(IconSize.md),
-                )
-            }
-        }
-        if (hint != null) {
-            Text(
-                hint,
-                // §3：micro 不承载整句；说明文字按 body（15/24）。
-                style = MaterialTheme.typography.bodyMedium,
-                color = palette.ink2,
-                modifier = Modifier.padding(start = Space.xl, end = Space.xl, bottom = Space.sm),
-            )
-        }
     }
 }
 

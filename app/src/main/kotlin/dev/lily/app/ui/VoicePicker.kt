@@ -95,20 +95,20 @@ internal fun VoicePicker(
     // 说明文字整组都一样就没有信息量（豆包 90 个全是「豆包 2.0」）。
     val showDesc = shown.hasDistinctDescriptions()
 
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.md)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.lg)) {
         // 当前音色：抬成一张大卡，一眼看到现在用的是什么。
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(Radius.lg),
-            color = palette.surfaceLow,
+            color = palette.surface2,
             shadowElevation = 2.dp,
         ) {
             Row(
-                Modifier.fillMaxWidth().padding(Space.md),
+                Modifier.fillMaxWidth().padding(Space.lg),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 avatar?.let { Box(Modifier.size(SizeTokens.avatarRow)) { it() } }
-                Column(Modifier.weight(1f).padding(start = if (avatar == null) 0.dp else Space.md)) {
+                Column(Modifier.weight(1f).padding(start = if (avatar == null) 0.dp else Space.lg)) {
                     Text(
                         currentName,
                         style = MaterialTheme.typography.titleMedium,
@@ -243,7 +243,7 @@ private fun VoiceTile(
     val palette = LocalLilyPalette.current
     Surface(
         modifier = modifier.heightIn(min = SizeTokens.optionCard),
-        color = if (selected) palette.accentSoft else palette.surfaceLow,
+        color = if (selected) palette.accentSoft else palette.surface2,
         border = if (selected) BorderStroke(1.5.dp, palette.accent) else null,
     ) {
         Column(

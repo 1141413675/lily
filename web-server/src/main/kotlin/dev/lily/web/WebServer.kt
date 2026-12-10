@@ -246,8 +246,11 @@ class WebServer(
                             val agent = s.assemble(body, config, factory, transports, options.timezone, clock)
                             agent.handle(body.str("message"), AgentListener { e ->
                                 when (e) {
-                                    // 工具轮里的过程文字不算正式回复；网页只收最终那一句。
-                                    is AgentEvent.Reply -> if (e.final) emit(event("reply") { put("text", e.text) })
+                                    // 工具轮里的「先说一句再动手」单独走 progress：既让网页看得到过程，
+                                    // 又不会被当成这一轮的正式回复。
+                                    is AgentEvent.Reply ->
+                                        if (e.final) emit(event("reply") { put("text", e.text) })
+                                        else emit(event("progress") { put("text", e.text) })
                                     is AgentEvent.ToolCalled -> emit(event("tool") { put("tool", e.tool); put("ok", e.ok); put("summary", e.summary) })
                                     is AgentEvent.MemoryUpdated -> emit(s.memory.snapshot(e.permalink)?.let(BrowserMemory::saved) ?: BrowserMemory.deleted(e.permalink))
                                     is AgentEvent.Failed -> emit(event("error") { put("message", e.message) })

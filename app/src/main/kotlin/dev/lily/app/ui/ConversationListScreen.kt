@@ -87,7 +87,6 @@ internal fun ConversationListScreen(
     val readAt by Unread.readAt.collectAsStateWithLifecycle()
     // 群聊入口：先进群列表，再进群本身；这块的返回只回对话列表。
     var groupHub by rememberSaveable { mutableStateOf(false) }
-    var searching by rememberSaveable { mutableStateOf(false) }
     val groups by graph.groupChats.groups.collectAsStateWithLifecycle()
     // 群聊也进未读：汇总所有群。群消息和已读标记都是 Flow，成员一说话角标就跟着变。
     val groupUnread by produceState(0, groups) {
@@ -121,32 +120,15 @@ internal fun ConversationListScreen(
         GroupHub(graph, onBack = { groupHub = false })
         return
     }
-    if (searching) {
-        ChatSearchScreen(
-            entries = conversations,
-            onBack = { searching = false },
-            onOpen = { id ->
-                searching = false
-                onOpenConversation(id)
-            },
-        )
-        return
-    }
     Column(Modifier.fillMaxSize().background(palette.surface)) {
         LilyPageHeader(
             title = stringResource(R.string.nav_chat),
             action = {
-                IconButton(onClick = { searching = true }, modifier = Modifier.size(SizeTokens.touchTarget)) {
-                    Icon(
-                        Icons.Outlined.Search,
-                        contentDescription = "搜索聊天记录",
-                        tint = palette.ink,
-                        modifier = Modifier.size(IconSize.lg),
-                    )
-                }
-                IconButton(onClick = onStartCreate, modifier = Modifier.size(SizeTokens.touchTarget)) {
-                    Icon(Icons.Outlined.Add, contentDescription = "添加角色", tint = palette.ink, modifier = Modifier.size(IconSize.lg))
-                }
+                LilyIconButton(
+                    icon = Icons.Outlined.Add,
+                    contentDescription = "添加角色",
+                    onClick = onStartCreate,
+                )
             },
         )
         PullToRefreshBox(
@@ -168,6 +150,7 @@ internal fun ConversationListScreen(
             LazyColumn(Modifier.fillMaxSize()) {
                 item {
                     GroupEntryRow(
+                        graph = graph,
                         count = groups.size,
                         memberIds = groups.firstOrNull()?.memberIds.orEmpty(),
                         unread = groupUnread,
@@ -187,7 +170,7 @@ internal fun ConversationListScreen(
                             text = "还没有私聊。",
                             detail = "添加一个角色，对话会出现在这里。",
                             modifier = Modifier.fillMaxWidth()
-                                .padding(horizontal = Space.page, vertical = Space.block),
+                                .padding(horizontal = Space.page, vertical = Space.xxl),
                             icon = Icons.Outlined.Add,
                             actionLabel = "添加角色",
                             onAction = onStartCreate,
@@ -197,6 +180,37 @@ internal fun ConversationListScreen(
             }
         }
     }
+}
+
+/**
+ * 底栏「聊天」上的未读红点：任一处对话或群有未读就亮。
+ *
+ * 消息和已读标记都是 Flow，角色或群里一说话红点就跟着变。
+ */
+@Composable
+internal fun rememberChatUnread(graph: AppGraph): Boolean {
+    val agents by graph.agentDirectory.agents.collectAsStateWithLifecycle()
+    val primaryState by graph.agentDirectory.primary.collectAsStateWithLifecycle()
+    val groups by graph.groupChats.groups.collectAsStateWithLifecycle()
+    val ids = remember(agents, primaryState) {
+        buildList {
+            if (primaryState.deletedAt == null) add(dev.lily.app.persona.AgentDirectory.PRIMARY_ID)
+            agents.filter { it.deletedAt == null }.forEach { add(it.id) }
+        }
+    }
+    val sessions = remember(ids) { ids.mapNotNull { graph.conversation(it)?.session } }
+    return produceState(false, sessions, groups) {
+        val rooms = groups.mapNotNull { graph.groupRoom(it.id) }
+        if (sessions.isEmpty() && rooms.isEmpty()) {
+            value = false
+            return@produceState
+        }
+        val flows = sessions.map { it.items } + rooms.map { it.items }
+        val keys = ids + groups.map { Unread.groupKey(it.id) }
+        combine(Unread.readAt, combine(flows) { it }) { readAt, lists ->
+            lists.indices.any { index -> Unread.count(lists[index], readAt[keys[index]] ?: 0L) > 0 }
+        }.collect { value = it }
+    }.value
 }
 
 @Composable
@@ -332,27 +346,28 @@ private fun ConversationRowMenu(
 
 /** 对话列表顶部的「群聊」入口，跟单聊排在一起，位置和微信一致。 */
 @Composable
-private fun GroupEntryRow(count: Int, memberIds: List<String>, unread: Int, onClick: () -> Unit) {
+private fun GroupEntryRow(
+    graph: AppGraph,
+    count: Int,
+    memberIds: List<String>,
+    unread: Int,
+    onClick: () -> Unit,
+) {
     val palette = LocalLilyPalette.current
     Row(
         modifier = Modifier.fillMaxWidth().pressClickable(pressedScale = 0.98f, onClick = onClick)
             .padding(horizontal = Space.page, vertical = Space.lg),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier.size(SizeTokens.avatarRow).clip(CircleShape).background(palette.surface2),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("群", color = palette.ink2, fontSize = TypeScale.body.size, lineHeight = TypeScale.body.line)
-        }
+        StackedAvatars(graph, memberIds)
         Spacer(Modifier.width(Space.lg))
         Column(Modifier.weight(1f)) {
             Text("群聊", color = palette.ink, fontSize = TypeScale.body.size, lineHeight = TypeScale.body.line)
             Text(
                 if (count == 0) "还没建群" else "$count 个群",
                 color = palette.ink2,
-                fontSize = TypeScale.bodySmall.size,
-                lineHeight = TypeScale.bodySmall.line,
+                fontSize = TypeScale.caption.size,
+                lineHeight = TypeScale.caption.line,
             )
         }
         if (unread > 0) {
@@ -369,25 +384,15 @@ private fun GroupEntryRow(count: Int, memberIds: List<String>, unread: Int, onCl
 }
 
 /**
- * 群聊未读数：红底小白字，跟私聊的红点同一个颜色。
- * 群里一条消息可能好几个人接话，只给一个点看不出积了几条。
+ * 未读：8dp 红点，不显示数字。未读是状态，用危险色表达。
  */
 @Composable
 internal fun UnreadBadge(count: Int) {
     if (count <= 0) return
     val palette = LocalLilyPalette.current
     Box(
-        Modifier.size(if (count > 9) SizeTokens.badgeWide else SizeTokens.badge)
+        Modifier.size(SizeTokens.unreadDot)
             .clip(CircleShape).background(palette.danger)
             .semantics { contentDescription = "$count 条未读" },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = if (count > 99) "99+" else count.toString(),
-            color = Color.White,
-            fontSize = TypeScale.micro.size,
-            lineHeight = TypeScale.micro.line,
-            fontWeight = FontWeight.Medium,
-        )
-    }
+    )
 }

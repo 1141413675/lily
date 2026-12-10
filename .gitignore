@@ -39,3 +39,9 @@ __pycache__/
 
 # ---- 本地设计草稿与沙箱（含本机绝对路径）----
 .superpowers/
+
+# ---- 调试产物 ----
+.screenshots/
+outputs/
+.archify/
+.trae-html-share-packages/

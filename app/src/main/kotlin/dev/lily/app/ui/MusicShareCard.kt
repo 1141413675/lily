@@ -88,11 +88,11 @@ internal fun MusicShareBubble(
                     color = palette.ink,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = Space.md, end = Space.md, top = Space.md),
+                    modifier = Modifier.padding(start = Space.lg, end = Space.lg, top = Space.lg),
                 )
             }
             Row(
-                Modifier.fillMaxWidth().padding(Space.md),
+                Modifier.fillMaxWidth().padding(Space.lg),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
@@ -115,7 +115,7 @@ internal fun MusicShareBubble(
                         )
                     }
                 }
-                Column(Modifier.weight(1f).padding(start = Space.md)) {
+                Column(Modifier.weight(1f).padding(start = Space.lg)) {
                     Text(
                         share.title.ifBlank { "分享的音乐" },
                         style = MaterialTheme.typography.bodyMedium,

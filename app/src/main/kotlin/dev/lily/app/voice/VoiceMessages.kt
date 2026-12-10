@@ -7,6 +7,7 @@ import dev.lily.app.settings.RuntimeCapabilities
 import dev.lily.app.session.AgentSession
 import dev.lily.app.session.ChatItem
 import dev.lily.app.text.ReplyParts
+import dev.lily.app.text.ReplyParser
 import dev.lily.app.text.SongReply
 import dev.lily.app.text.TextPolicy
 import kotlinx.coroutines.CancellationException
@@ -47,52 +48,46 @@ class VoiceMessages(
     private val recorder = Recorder(context)
     private val api = VoiceApi()
     private val engine = TtsEngine(api)
-    private val clipDir = File(context.cacheDir, "tts").apply { mkdirs() }
 
     private val _send = MutableStateFlow<VoiceSend>(VoiceSend.Idle)
     val send: StateFlow<VoiceSend> = _send.asStateFlow()
 
     /** Pressed the mic: start capturing; the recording stays local until it is transcribed. */
-    fun startRecording() {
-        if (_send.value == VoiceSend.Recording) return
+    fun startRecording(): Boolean {
+        if (_send.value == VoiceSend.Recording) return true
         val asr = settings().runtime.asr()
         if (!asr.configured) {
             val missing = asr.missing.joinToString("、")
             _send.value = VoiceSend.Failed("还没有配置语音识别，去设置里补上：$missing。")
-            return
+            return false
         }
         player.stop()
         if (!recorder.start()) {
             _send.value = VoiceSend.Failed("打不开麦克风，检查录音权限。")
-            return
+            return false
         }
         _send.value = VoiceSend.Recording
+        return true
     }
 
     /** Released the mic: transcribe, keep the audio, and hand only the text to the agent. */
-    fun stopAndSend() {
+    fun stopAndSend(quote: ChatItem.Quote? = null) {
         if (_send.value != VoiceSend.Recording) return
+        pendingQuote = quote
         val recording = recorder.stop()
         if (recording == null) {
             _send.value = VoiceSend.Failed("没有录到声音，再试一次。")
             return
         }
         _send.value = VoiceSend.Transcribing
-        scope.launch {
-            val duration = AudioStore.durationMs(recording)
-            val text = try {
-                // 按设置里的引擎识别；豆包失败会自动回落到已配置的硅基。
-                api.transcribe(settings().runtime.asr(), recording)
-            } catch (e: CancellationException) {
-                recording.delete()
-                throw e
-            } catch (e: Exception) {
-                recording.delete()
-                _send.value = VoiceSend.Failed(e.message ?: "识别失败")
-                return@launch
-            }
-            send(text, recording, duration)
+        val duration = AudioStore.durationMs(recording)
+        // 先占住聊天顺序：语音和随后发出的文字属于同一批，不能等 ASR 回来再排队。
+        val submission = submitPlaceholder(recording, duration)
+        if (submission == null) {
+            recording.delete()
+            return
         }
+        transcribe(submission.rowId, recording, reportGlobalState = true)
     }
 
     /** 上滑取消或录音过短：停掉采集、删掉临时文件，不发也不落盘。 */
@@ -106,24 +101,105 @@ class VoiceMessages(
         if (_send.value is VoiceSend.Failed || _send.value == VoiceSend.Transcribing) _send.value = VoiceSend.Idle
     }
 
-    /** Runs on a background thread: the recording is moved into [audio] under the new chat row id. */
-    private fun send(text: String, recording: File, durationMs: Int) {
-        val result = session.submit(text, display = { id ->
+    private data class PendingVoice(val rowId: Long, val turnId: String)
+
+    /** 语音发送时输入栏选中的引用；由聊天页在停止录音前传入。 */
+    @Volatile
+    private var pendingQuote: ChatItem.Quote? = null
+
+    /** 空转写先入批；ready 取决于该行不再处于 transcribing。 */
+    private fun submitPlaceholder(recording: File, durationMs: Int): PendingVoice? {
+        var adoptedPath: String? = null
+        val quote = pendingQuote
+        val result = session.submit("", allowEmpty = true, quote = quote, display = { id ->
             val saved = audio.adoptUser(id, recording)
+            adoptedPath = saved?.absolutePath
             if (saved == null) {
-                ChatItem.User(id, text)
+                ChatItem.UserVoice(id, "", durationMs, "", transcribing = true, quote = quote)
             } else {
                 val ms = durationMs.takeIf { it > 0 } ?: AudioStore.durationMs(saved)
-                ChatItem.UserVoice(id, saved.absolutePath, ms, text)
+                ChatItem.UserVoice(id, saved.absolutePath, ms, "", transcribing = true, quote = quote)
             }
         })
-        recording.delete()
-        audio.cleanup()
-        _send.value = when (result) {
-            AgentSession.Submit.Busy -> VoiceSend.Failed("手上还有事没做完，等一下再说。")
-            AgentSession.Submit.NotConfigured -> VoiceSend.Failed("还没有配置聊天模型和操作模型。")
-            else -> VoiceSend.Idle
+        pendingQuote = null
+        return when (result) {
+            is AgentSession.Submit.Started -> {
+                audio.cleanup()
+                PendingVoice(result.rowId, result.turnId)
+            }
+            AgentSession.Submit.NotConfigured -> {
+                _send.value = VoiceSend.Failed("还没有配置聊天模型和操作模型。")
+                null
+            }
+            else -> null
         }
+    }
+
+    /** 语音识别失败后点“重试”：复用原录音，不新建气泡、不把失败提示当正文。 */
+    fun retryTranscription(rowId: Long): Boolean {
+        val row = voiceRow(rowId) ?: return false
+        if (row.transcribing || row.file.isBlank()) return false
+        val file = File(row.file)
+        if (!file.isFile) return false
+        session.replace(rowId, row.copy(transcribing = true))
+        transcribe(rowId, file, reportGlobalState = false)
+        return true
+    }
+
+    private fun transcribe(rowId: Long, recording: File, reportGlobalState: Boolean) {
+        val turnId = voiceRow(rowId)?.turnId
+        scope.launch {
+            val text = try {
+                api.transcribe(settings().runtime.asr(), recording)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                markTranscriptionFailed(rowId, e.message ?: "识别失败")
+                if (reportGlobalState) _send.value = VoiceSend.Failed(e.message ?: "识别失败")
+                return@launch
+            }
+            completeTranscript(rowId, text)
+            if (reportGlobalState) _send.value = VoiceSend.Idle
+            // 批次可能已经按超时后的“转写失败”进入过模型；识别成功后补一句给下一轮。
+            if (session.wasBatchDispatched(turnId)) {
+                session.noteImageContext("刚才那条语音的完整转写：$text")
+            }
+        }
+    }
+
+    private fun voiceRow(rowId: Long): ChatItem.UserVoice? =
+        session.items.value.firstOrNull { it.id == rowId } as? ChatItem.UserVoice
+
+    private fun completeTranscript(rowId: Long, text: String) {
+        val row = voiceRow(rowId) ?: return
+        session.replace(rowId, row.copy(transcript = text.trim(), transcribing = false, transcriptionError = null))
+    }
+
+    private fun markTranscriptionFailed(rowId: Long, reason: String) {
+        val row = voiceRow(rowId) ?: return
+        session.replace(rowId, row.copy(transcribing = false, transcriptionError = reason))
+    }
+
+    /**
+     * 流式预览阶段判断这条回复最终会不会变成语音气泡。
+     *
+     * 只读取已到达的文本与当前回复模式，不触发合成/播放；判断结果与 [onReply] 保持一致，
+     * 这样语音回复从第一个字开始就显示声纹占位，而不是先闪现文字再换成气泡。
+     */
+    fun prefersVoice(raw: String): Boolean {
+        val mode = settings().replyMode
+        if (mode == ReplyMode.TEXT || mode == ReplyMode.CALL) return false
+        val parts = ReplyParser.parse(raw)
+        if (parts.song != null) return true
+        if (mode == ReplyMode.VOICE) return true
+        // AUTO：标记优先；没写标记时和最终判定一样看长短与结构。
+        parts.presentation?.let { return it }
+        val speakable = parts.speech.any { it.isLetterOrDigit() }
+        if (!speakable) {
+            // 开头可能是还没接收完整的 [语音] 标记，先占位，避免标记或旁白闪成文字。
+            return raw.trimStart().startsWith("[")
+        }
+        return TextPolicy.shouldSpeak(parts.speech)
     }
 
     /**
@@ -172,16 +248,17 @@ class VoiceMessages(
     }
 
     /**
-     * Adds the bubble immediately (so ordering is kept), then synthesizes and plays:
-     * - DeepSeek：一条 WebSocket 流，收到 PCM 就播，不按句切；
-     * - 其余家：逐句合成、逐句播。
-     * The combined audio is written to the bubble at the end so replaying later does not hit the network.
+     * Adds the bubble immediately (so ordering is kept), then synthesizes the full audio.
+     * 聊天里的语音气泡不自动播放：合成完成后落盘，等用户点击再由 [AudioPlayer] 播放。
+     * - DeepSeek：一条 WebSocket 流，按 PCM 收集；
+     * - 其余家：逐句合成并拼接。
      */
     private fun voiceReply(text: String, id: Long, song: SongReply? = null): ChatItem {
         fun fallback() = ChatItem.Assistant(id, song?.let {
             "给你唱两句 · TTS 清唱\n${it.lyrics}\n语音合成失败，先给你看歌词。"
         } ?: text)
         scope.launch {
+            val startedAt = System.nanoTime()
             val current = settings()
             val runtime = current.runtime
             // 按当前引擎换算音色（硅基 / 豆包 的 voice id 不通用），切换后立刻用新引擎。
@@ -198,47 +275,38 @@ class VoiceMessages(
                 ?.let { TextPolicy.Speech.withoutDirection(it).ifBlank { "语气自然。" } }
                 ?: TextPolicy.Speech.performance(text)
             val buffer = java.io.ByteArrayOutputStream()
-            val stopped = object : Exception() {}
             // DeepSeek 走流式 PCM；其余家仍是一句一个完整音频。
             var pcmPath = false
             if (tts.vendor == dev.lily.app.settings.VoiceVendor.DEEPSEEK) {
                 pcmPath = true
                 var any = false
                 try {
-                    if (!player.startPcm(id)) throw IllegalStateException("播放器打不开")
                     engine.streamPcm(tts, text) { chunk ->
                         buffer.write(chunk)
                         any = true
-                        // 用户点了停止或离开聊天：不再为没人听的部分收音频，已合成的留作气泡。
-                        if (!player.writePcm(chunk)) throw stopped
                     }
-                    player.stopPcm()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    player.stopPcm()
-                    if (e !== stopped || buffer.size() == 0) {
+                    // 已经收到部分音频就保留已合成的部分；一点没收到才回落豆包或文字。
+                    if (!any) {
                         val alt = ttsFallback
-                        // 已经出过声就保留已合成的部分；一点没出声才退回豆包或文字。
-                        if (!any) {
-                            if (alt == null) {
+                        if (alt == null) {
+                            session.replace(id, fallback())
+                            return@launch
+                        }
+                        buffer.reset()
+                        pcmPath = false
+                        try {
+                            engine.stream(alt, text, instruction, null) { _, bytes ->
+                                buffer.write(bytes)
+                            }
+                        } catch (e2: CancellationException) {
+                            throw e2
+                        } catch (e2: Exception) {
+                            if (buffer.size() == 0) {
                                 session.replace(id, fallback())
                                 return@launch
-                            }
-                            buffer.reset()
-                            pcmPath = false
-                            try {
-                                engine.stream(alt, text, instruction, null) { _, bytes ->
-                                    buffer.write(bytes)
-                                    if (!player.playClipAwait(id, clipDir, bytes)) throw stopped
-                                }
-                            } catch (e2: CancellationException) {
-                                throw e2
-                            } catch (e2: Exception) {
-                                if (e2 !== stopped || buffer.size() == 0) {
-                                    session.replace(id, fallback())
-                                    return@launch
-                                }
                             }
                         }
                     }
@@ -247,13 +315,12 @@ class VoiceMessages(
                 try {
                     engine.stream(tts, text, instruction, ttsFallback) { _, bytes ->
                         buffer.write(bytes)
-                        // 用户点了停止或离开聊天：不再为没人听的部分发请求，已合成的留作气泡。
-                        if (!player.playClipAwait(id, clipDir, bytes)) throw stopped
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    if (e !== stopped || buffer.size() == 0) {
+                    // 已经合成出部分音频就保留前半段；一句都没成功才退回文字。
+                    if (buffer.size() == 0) {
                         session.replace(id, fallback())
                         return@launch
                     }
@@ -272,6 +339,10 @@ class VoiceMessages(
                 songEmotion = song?.emotion,
                 spokenText = text,
             ))
+            android.util.Log.i(
+                "Lily",
+                "voice: ready id=$id chars=${text.length} elapsed=${(System.nanoTime() - startedAt) / 1_000_000}ms",
+            )
             audio.cleanup()
         }
         return ChatItem.AssistantVoice(id, "", 0, songLyrics = song?.lyrics, songEmotion = song?.emotion, spokenText = text)

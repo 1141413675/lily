@@ -95,6 +95,23 @@ interface Agent {
     suspend fun handleRetry(userMessage: String, listener: AgentListener, stop: StopSignal) =
         handle(userMessage, listener, stop)
 
+    /**
+     * 带稳定回合键的一轮对话。
+     *
+     * [turnKey] 通常是那条用户消息在聊天记录里的 id：重试/重新生成用同一个键，
+     * 历史与副作用都能按它对齐，不依赖用户正文（可能被图片备注改写过）。
+     * 不关心回合记忆的实现可以只实现 [handle]，它默认退回无键版本。
+     */
+    suspend fun handleTurn(turnKey: String, userMessage: String, listener: AgentListener, stop: StopSignal) =
+        handle(userMessage, listener, stop)
+
+    /** 带回合键的重试；默认退回 [handleRetry]。 */
+    suspend fun retryTurn(turnKey: String, userMessage: String, listener: AgentListener, stop: StopSignal) =
+        handleRetry(userMessage, listener, stop)
+
+    /** 按回合键删掉上一轮；默认退回按用户正文删。 */
+    suspend fun forgetTurn(turnKey: String, userMessage: String) = forgetTurn(userMessage)
+
     /** Runs one phone task directly (used by the developer CLI and skill tests). */
     suspend fun runPhoneTask(goal: String, skillName: String?, listener: AgentListener, stop: StopSignal): AgentEvent.PhoneTaskFinished
 

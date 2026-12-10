@@ -68,6 +68,19 @@ class GroupChatStore internal constructor(private val file: File) {
 
     fun find(id: String): GroupChat? = _groups.value.firstOrNull { it.id == id }
 
+    /** 导入 / 恢复后重新读盘；读坏了保留旧列表，别在界面上把群一次清空。 */
+    @Synchronized
+    fun reload() {
+        val previous = _groups.value
+        loadFailed = false
+        val loaded = load()
+        if (loadFailed) {
+            _groups.value = previous
+            return
+        }
+        _groups.value = loaded
+    }
+
     /**
      * 建群。名字可以不填 —— 不填就用成员名字拼，跟微信一样。
      * 至少两个人才能叫群。

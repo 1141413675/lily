@@ -144,7 +144,8 @@ class WebServerTest {
             WebServer(options(), scripted, logger = logs::add).start().use { s ->
                 val response = request(s, "/api/chat", create(s), body = chatBody(url = mcp.url))
                 val e = events(response.text)
-                assertEquals(listOf("reply", "tool", "reply", "done"), e.map { it.str("type") })
+                // 工具轮里「先说一句再动手」的那句走 progress，不再冒充正式回复。
+                assertEquals(listOf("progress", "tool", "reply", "done"), e.map { it.str("type") })
                 assertEquals(listOf("read"), mcp.calls.toList())
                 assertTrue(e.first { it.str("type") == "tool" }["ok"]!!.jsonPrimitive.boolean)
                 listOf("llm-secret-123", "mcp-secret-456").forEach { secret ->
@@ -177,7 +178,7 @@ class WebServerTest {
                         }
                     }
                 }
-                assertEquals(listOf("reply", "approval", "tool", "reply", "done"), collected.map { it.str("type") })
+                assertEquals(listOf("progress", "approval", "tool", "reply", "done"), collected.map { it.str("type") })
                 assertEquals(approved, collected.first { it.str("type") == "tool" }["ok"]!!.jsonPrimitive.boolean)
                 assertEquals(if (approved) listOf("write") else emptyList(), mcp.calls.toList())
             } finally { c.disconnect() }

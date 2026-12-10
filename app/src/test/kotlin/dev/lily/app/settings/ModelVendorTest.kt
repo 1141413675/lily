@@ -32,6 +32,16 @@ class ModelVendorTest {
     }
 
     @Test
+    fun `unified capability labels only claim integrations actually wired`() {
+        fun labels(vendor: ModelVendor) = vendor.unifiedCapabilityLabels("对话", "语音", "生图")
+        assertEquals(listOf("对话", "语音", "生图"), labels(ModelVendor.ARK))
+        assertEquals(listOf("对话", "语音"), labels(ModelVendor.DEEPSEEK))
+        assertEquals(listOf("对话", "生图"), labels(ModelVendor.OPENAI))
+        assertEquals(listOf("对话"), labels(ModelVendor.ANTHROPIC))
+        assertEquals(listOf("对话"), labels(ModelVendor.CUSTOM))
+    }
+
+    @Test
     fun `only anthropic uses the native messages protocol`() {
         assertEquals(ApiProtocol.ANTHROPIC, ModelVendor.ANTHROPIC.protocol)
         for (vendor in ModelVendor.entries.filter { it != ModelVendor.ANTHROPIC }) {

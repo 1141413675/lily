@@ -180,13 +180,13 @@ class CallCapsule(private val context: Context) {
         }.also { text.addView(it) }
         view.addView(text)
         val hangUpButton = FrameLayout(context).apply {
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(dark.callHangup.toArgb()) }
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(dark.danger.toArgb()) }
             contentDescription = "挂断"
             setOnClickListener { onHangUp() }
             addView(
                 ImageView(context).apply {
                     setImageResource(R.drawable.ic_call_end)
-                    imageTintList = ColorStateList.valueOf(dark.callHangupInk.toArgb())
+                    imageTintList = ColorStateList.valueOf(dark.accentInk.toArgb())
                 },
                 FrameLayout.LayoutParams(dp(18), dp(18)).apply { gravity = Gravity.CENTER },
             )

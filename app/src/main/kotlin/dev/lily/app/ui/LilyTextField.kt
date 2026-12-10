@@ -15,9 +15,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 
 /**
- * 全 app 统一的输入框。
+ * 全 app 统一的输入框：`surface-2` 底，`Radius.sm`，聚焦用 `accent` 描边。
  *
- * 规范见 DESIGN.md §5：「输入框：`surface` 底，`Radius.sm 10`，聚焦用 `accent` 描边」。
  * 之前各处直接用 Material3 的 `OutlinedTextField`，落到默认的 4dp 圆角、
  * 透明底和一圈常驻描边——输入框是设置页里最常被碰的控件，统一一下最划算。
  *
@@ -71,12 +70,12 @@ internal fun LilyTextField(
         shape = shape,
         interactionSource = interactionSource,
         colors = OutlinedTextFieldDefaults.colors(
-            // §5：surface 底。
-            focusedContainerColor = palette.surface,
-            unfocusedContainerColor = palette.surface,
-            disabledContainerColor = palette.surface,
-            errorContainerColor = palette.surface,
-            // §5：聚焦用 accent 描边；未聚焦用最弱的一档分割色。
+            // 输入框用 surface-2 底，和分组底一致。
+            focusedContainerColor = palette.surface2,
+            unfocusedContainerColor = palette.surface2,
+            disabledContainerColor = palette.surface2,
+            errorContainerColor = palette.surface2,
+            // 聚焦用 accent 描边；未聚焦用最弱的一档分割色。
             focusedBorderColor = palette.accent,
             unfocusedBorderColor = palette.line,
             disabledBorderColor = palette.line,

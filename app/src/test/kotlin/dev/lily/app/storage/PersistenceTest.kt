@@ -6,12 +6,16 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
  * 统一落盘出口：写成功要真能读回来，写失败要明确返回 false，并把失败报到界面。
  */
 class PersistenceTest {
+
+    @org.junit.After
+    fun clearIssues() = Persistence.clearForTest()
 
     private fun tempDir(): File = createTempDirectory("persistence").toFile()
 
@@ -37,8 +41,10 @@ class PersistenceTest {
         Persistence.clearForTest()
         var retried = 0
         Persistence.failed("a", "角色档案保存", retry = { retried++ })
+        val first = Persistence.issues.value.single()
         Persistence.failed("a", "角色档案保存", retry = { retried++ })
         assertEquals(1, Persistence.issues.value.size, "同一个文件只留一条")
+        assertSame(first, Persistence.issues.value.single(), "持续失败不能替换条目或触发列表重排")
 
         Persistence.retryAll()
         assertEquals(1, retried, "重试只跑最新那份快照")
@@ -46,6 +52,24 @@ class PersistenceTest {
         Persistence.resolved("a")
         assertNull(Persistence.current)
         Persistence.clearForTest()
+    }
+
+    @Test
+    fun dismissingMutesSameIssueForCooldownButRecoveryResetsIt() {
+        Persistence.failed("trace", "运行记录保存", now = 1_000)
+        Persistence.dismiss("trace", now = 2_000)
+        assertNull(Persistence.current)
+
+        Persistence.failed("trace", "运行记录保存", now = 2_000 + Persistence.DISMISS_COOLDOWN_MS - 1)
+        assertNull(Persistence.current, "冷却期内每次心跳失败不应重新弹提示")
+
+        Persistence.failed("trace", "运行记录保存", now = 2_000 + Persistence.DISMISS_COOLDOWN_MS)
+        assertEquals("trace", Persistence.current?.key, "冷却结束后仍应提醒")
+
+        Persistence.dismiss("trace", now = 3_000 + Persistence.DISMISS_COOLDOWN_MS)
+        Persistence.resolved("trace")
+        Persistence.failed("trace", "运行记录保存", now = 3_001 + Persistence.DISMISS_COOLDOWN_MS)
+        assertEquals("trace", Persistence.current?.key, "真正恢复后的新故障不受上轮冷却影响")
     }
 
     @Test

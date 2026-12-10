@@ -31,6 +31,9 @@ object EventChannel {
 
     /** 身体状态的变化：心率基线永久位移、失败与保护性拒绝。 */
     const val HEART = "heart"
+
+    /** 应用自身的维护动作：检查更新、下载安装包、交给系统安装器。 */
+    const val UPDATE = "update"
 }
 
 /** 动作类型；不是封闭枚举，后续可以继续加。 */
@@ -59,6 +62,15 @@ object EventAction {
 
     /** 心率基线 E 的永久位移（成功、被拒或保存失败）。 */
     const val HEART_SHIFT = "heart_shift"
+
+    /** 检查 GitHub Releases 是否有新版本。 */
+    const val CHECK_UPDATE = "check_update"
+
+    /** 下载新版本 APK 到应用私有目录。 */
+    const val DOWNLOAD_UPDATE = "download_update"
+
+    /** 把 APK 交给系统安装器，或因此失败/被取消。 */
+    const val INSTALL_UPDATE = "install_update"
 }
 
 /** 结果。失败、被拦、被中止都必须在 [ExperienceEvent.reason] 里说明原因。 */

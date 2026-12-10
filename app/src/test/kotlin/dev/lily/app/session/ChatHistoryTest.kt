@@ -35,11 +35,11 @@ class ChatHistoryTest {
         val items = listOf(
             ChatItem.User(1, "在吗", ChatItem.Quote(true, "嗯"), reaction = "❤"),
             ChatItem.Assistant(2, "在", source = MessageSource.PROACTIVE),
-            ChatItem.UserImage(3, image.absolutePath, reaction = "😂"),
+            ChatItem.UserImage(3, image.absolutePath, reaction = "😂", turnId = "b:1", description = "一只猫", quote = ChatItem.Quote(false, "看")),
             ChatItem.AssistantImage(4, image.absolutePath, reaction = "👍"),
-            ChatItem.UserSticker(5, image.absolutePath, reaction = "🥺"),
+            ChatItem.UserSticker(5, image.absolutePath, "st-fluent-hug", "抱抱", listOf("安慰", "难过"), reaction = "🥺", turnId = "b:1", quote = ChatItem.Quote(false, "看")),
             ChatItem.AssistantSticker(10, image.absolutePath, from = "momo", reaction = "👍"),
-            ChatItem.UserVoice(6, voice.absolutePath, 1200, "我录的那句", reaction = "😮"),
+            ChatItem.UserVoice(6, voice.absolutePath, 1200, "我录的那句", reaction = "😮", turnId = "b:1", quote = ChatItem.Quote(false, "看")),
             ChatItem.AssistantVoice(7, voice.absolutePath, 900, "歌词", "温柔", reaction = "😢"),
             ChatItem.UserFeedShare(8, "p1", "小鱼", false, "看这个", listOf(image.absolutePath), 123L, reaction = "❤️"),
             ChatItem.User(9, "撤回的那条", reaction = null, recalled = true),
@@ -47,6 +47,71 @@ class ChatHistoryTest {
         val store = ChatHistoryStore(File(dir, "chat.json"))
         assertTrue(store.save(items))
         assertEquals(items, store.load())
+    }
+
+    @Test
+    fun `call record round trips with direction and outcome`() {
+        val dir = tempDir()
+        val file = File(dir, "chat.json")
+        val record = ChatItem.CallRecord(
+            id = 12,
+            startedAt = 1_000,
+            connectedAt = 2_000,
+            endedAt = 65_000,
+            outcome = CallOutcome.CONNECTED,
+            reason = null,
+            incoming = true,
+        )
+
+        assertTrue(ChatHistoryStore(file).save(listOf(record)))
+        assertEquals(listOf(record), ChatHistoryStore(file).load())
+        assertEquals(63_000L, record.durationMs)
+    }
+
+    @Test
+    fun `temporary call turns are excluded from history but the call event is saved`() = runBlocking {
+        val dir = tempDir()
+        val file = File(dir, "chat.json")
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val excluded = kotlinx.coroutines.flow.MutableStateFlow(setOf(2L, 3L))
+        val thread = ChatThread(scope, file, 500) { excluded.value }
+        thread.add(ChatItem.User(1, "普通聊天"))
+        thread.add(ChatItem.User(2, "通话里说的话"))
+        thread.add(ChatItem.Assistant(3, "通话里的回复"))
+        thread.add(
+            ChatItem.CallRecord(
+                id = 4,
+                startedAt = 10,
+                connectedAt = 20,
+                endedAt = 30,
+                outcome = CallOutcome.CONNECTED,
+            ),
+        )
+
+        val deadline = System.currentTimeMillis() + 3_000
+        while (System.currentTimeMillis() < deadline) {
+            val saved = ChatHistoryStore(file).load()
+            if (saved.any { it is ChatItem.CallRecord }) {
+                assertEquals(
+                    listOf(ChatItem.User(1, "普通聊天"), saved.last()),
+                    saved,
+                    "逐句通话内容不能落盘，只留一条通话事件",
+                )
+                return@runBlocking
+            }
+            delay(50)
+        }
+        throw AssertionError("通话事件没有落盘")
+    }
+
+    @Test
+    fun `old rows without batch fields still load`() {
+        val dir = tempDir()
+        val file = File(dir, "chat.json")
+        file.writeText("""[{"kind":"user","id":1,"text":"旧消息"}]""")
+        val row = ChatHistoryStore(file).load().single() as ChatItem.User
+        assertEquals(null, row.turnId)
+        assertEquals("旧消息", row.text)
     }
 
     @Test
@@ -77,7 +142,7 @@ class ChatHistoryTest {
     }
 
     @Test
-    fun `rows pointing at deleted files are dropped`() {
+    fun `rows pointing at deleted files survive with their original path`() {
         val dir = tempDir()
         val image = File(dir, "gone.png").apply { writeBytes(byteArrayOf(1)) }
         val file = File(dir, "chat.json")
@@ -90,7 +155,38 @@ class ChatHistoryTest {
         image.delete()
 
         val restored = ChatHistoryStore(file).load()
-        assertEquals(listOf(ChatItem.User(2, "图没了也别丢这句")), restored)
+        assertEquals(
+            listOf(
+                ChatItem.UserImage(1, image.absolutePath),
+                ChatItem.User(2, "图没了也别丢这句"),
+            ),
+            restored,
+            "素材被删只是降级显示，不能把整条消息吞掉",
+        )
+        // 再落盘一次也不能把缺失文件的行裁掉，否则重启后就真没了。
+        assertTrue(ChatHistoryStore(file).save(restored))
+        assertEquals(restored, ChatHistoryStore(file).load())
+    }
+
+    @Test
+    fun `missing sticker file still comes back after restart`() {
+        val dir = tempDir()
+        val sticker = File(dir, "sticker.png").apply { writeBytes(byteArrayOf(1)) }
+        val file = File(dir, "chat.json")
+        ChatHistoryStore(file).save(
+            listOf(
+                ChatItem.User(1, "抱抱"),
+                ChatItem.AssistantSticker(2, sticker.absolutePath, from = "momo", reaction = "🥺"),
+            ),
+        )
+        sticker.delete()
+
+        val restored = ChatHistoryStore(file).load()
+        assertEquals(2, restored.size)
+        val row = restored[1] as ChatItem.AssistantSticker
+        assertEquals(sticker.absolutePath, row.file)
+        assertEquals("momo", row.from)
+        assertEquals("🥺", row.reaction)
     }
 
     @Test

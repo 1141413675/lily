@@ -10,7 +10,8 @@ import java.io.File
  * 聊天记录落盘：一个会话一个 JSON 文件，只存重启后还该看见的行。
  *
  * 进度、错误、提问、通话条目这类过场行不落盘——它们要么是任务过程中的噪声，
- * 要么重启后已经没有对应的挂起对象。引用的图片/语音文件如果已经不在，恢复时一并不取。
+ * 要么重启后已经没有对应的挂起对象。引用的图片/语音/表情文件如果已经不在，
+ * 这一行仍然保留并标记原路径，界面降级显示「已删除」占位——素材被清理不能吞掉整条消息。
  *
  * 写盘先写 `.tmp` 再改名：进程写到一半被杀也不会留下半截 JSON 把整段历史读坏。
  */
@@ -58,6 +59,7 @@ class ChatHistoryStore(private val file: File) {
                 if (item.recalled) put("recalled", true)
                 if (item.edited) put("edited", true)
                 if (item.failed) put("failed", true)
+                item.turnId?.let { put("turnId", it) }
             }
 
         is ChatItem.Assistant -> JSONObject()
@@ -68,11 +70,26 @@ class ChatHistoryStore(private val file: File) {
                 item.reaction?.let { put("reaction", it) }
                 item.from?.let { put("from", it) }
                 if (item.source != MessageSource.REPLY) put("source", item.source.name)
+                if (item.streaming) put("streaming", true)
             }
 
-        is ChatItem.UserImage -> fileRow("user-image", item.id, item.file)?.putReaction(item.reaction)
+        is ChatItem.UserImage -> fileRow("user-image", item.id, item.file)?.apply {
+            putReaction(item.reaction)
+            item.turnId?.let { put("turnId", it) }
+            item.description?.let { put("description", it) }
+            item.quote?.let { putQuote(it) }
+            if (item.failed) put("failed", true)
+        }
         is ChatItem.AssistantImage -> fileRow("assistant-image", item.id, item.file)?.putReaction(item.reaction)
-        is ChatItem.UserSticker -> fileRow("sticker", item.id, item.file)?.putReaction(item.reaction)
+        is ChatItem.UserSticker -> fileRow("sticker", item.id, item.file)?.apply {
+            item.stickerId?.let { put("stickerId", it) }
+            item.name?.let { put("name", it) }
+            if (item.tags.isNotEmpty()) put("tags", JSONArray(item.tags))
+            if (item.failed) put("failed", true)
+            item.turnId?.let { put("turnId", it) }
+            item.quote?.let { putQuote(it) }
+            putReaction(item.reaction)
+        }
         is ChatItem.AssistantSticker -> fileRow("assistant-sticker", item.id, item.file)?.apply {
             // 群聊里要记住这句表情是谁发的；私聊恒为 null，不写。
             item.from?.let { put("from", it) }
@@ -83,6 +100,11 @@ class ChatHistoryStore(private val file: File) {
             put("durationMs", item.durationMs)
             put("transcript", item.transcript)
             item.reaction?.let { put("reaction", it) }
+            item.turnId?.let { put("turnId", it) }
+            if (item.transcribing) put("transcribing", true)
+            item.transcriptionError?.let { put("transcriptionError", it) }
+            item.quote?.let { putQuote(it) }
+            if (item.failed) put("failed", true)
         }
 
         is ChatItem.AssistantVoice -> fileRow("assistant-voice", item.id, item.file)?.apply {
@@ -103,13 +125,28 @@ class ChatHistoryStore(private val file: File) {
             .put("at", item.at)
             .apply { item.reaction?.let { put("reaction", it) } }
 
-        // Progress / Error / Question / CallRecord 是过程行，不落盘。
+        is ChatItem.CallRecord -> JSONObject()
+            .put("kind", "call-record")
+            .put("id", item.id)
+            .put("startedAt", item.startedAt)
+            .put("connectedAt", item.connectedAt)
+            .put("endedAt", item.endedAt)
+            .put("outcome", item.outcome.name)
+            .put("incoming", item.incoming)
+            .apply { item.reason?.let { put("reason", it) } }
+
+        // Progress / Error / Question 是过程行，不落盘。
         else -> null
     }
 
-    /** 引用本地文件的行：文件已经不在就没有恢复的意义。 */
+    /**
+     * 引用本地文件的行：路径非空就落盘。
+     *
+     * 文件此刻可能已经不在（用户清理过图片 / 删过表情），但这一行仍是聊天记录的一部分；
+     * 丢掉它等于丢一条消息。界面按路径加载失败时显示「已删除」占位。
+     */
     private fun fileRow(kind: String, id: Long, path: String): JSONObject? {
-        if (path.isBlank() || !File(path).isFile) return null
+        if (path.isBlank()) return null
         return JSONObject().put("kind", kind).put("id", id).put("file", path)
     }
 
@@ -118,6 +155,15 @@ class ChatHistoryStore(private val file: File) {
     }
 
     private fun JSONObject.reaction(): String? = optString("reaction").ifBlank { null }
+
+    private fun JSONObject.putQuote(quote: ChatItem.Quote): JSONObject = put(
+        "quote",
+        JSONObject().put("fromMe", quote.fromMe).put("text", quote.text),
+    )
+
+    private fun JSONObject.quote(): ChatItem.Quote? = optJSONObject("quote")?.let {
+        ChatItem.Quote(it.optBoolean("fromMe"), it.optString("text"))
+    }
 
     private fun read(row: JSONObject): ChatItem? {
         val id = row.optLong("id")
@@ -133,6 +179,7 @@ class ChatHistoryStore(private val file: File) {
                 recalled = row.optBoolean("recalled"),
                 edited = row.optBoolean("edited"),
                 failed = row.optBoolean("failed"),
+                turnId = row.optString("turnId").ifBlank { null },
             )
 
             "assistant" -> ChatItem.Assistant(
@@ -144,11 +191,32 @@ class ChatHistoryStore(private val file: File) {
                     .takeIf { it.isNotBlank() }
                     ?.let { name -> runCatching { MessageSource.valueOf(name) }.getOrNull() }
                     ?: MessageSource.REPLY,
+                streaming = row.optBoolean("streaming"),
             )
 
-            "user-image" -> ChatItem.UserImage(id, existingFile(row), row.reaction())
+            "user-image" -> ChatItem.UserImage(
+                id,
+                existingFile(row),
+                row.reaction(),
+                turnId = row.optString("turnId").ifBlank { null },
+                description = row.optString("description").ifBlank { null },
+                quote = row.quote(),
+                failed = row.optBoolean("failed"),
+            )
             "assistant-image" -> ChatItem.AssistantImage(id, existingFile(row), row.reaction())
-            "sticker" -> ChatItem.UserSticker(id, existingFile(row), row.reaction())
+            "sticker" -> ChatItem.UserSticker(
+                id = id,
+                file = existingFile(row),
+                stickerId = row.optString("stickerId").ifBlank { null },
+                name = row.optString("name").ifBlank { null },
+                tags = row.optJSONArray("tags")?.let { arr ->
+                    (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }
+                }.orEmpty(),
+                failed = row.optBoolean("failed"),
+                reaction = row.reaction(),
+                turnId = row.optString("turnId").ifBlank { null },
+                quote = row.quote(),
+            )
             "assistant-sticker" -> ChatItem.AssistantSticker(
                 id,
                 existingFile(row),
@@ -161,6 +229,11 @@ class ChatHistoryStore(private val file: File) {
                 row.optInt("durationMs"),
                 row.optString("transcript"),
                 row.reaction(),
+                turnId = row.optString("turnId").ifBlank { null },
+                transcribing = row.optBoolean("transcribing"),
+                transcriptionError = row.optString("transcriptionError").ifBlank { null },
+                quote = row.quote(),
+                failed = row.optBoolean("failed"),
             )
 
             "assistant-voice" -> ChatItem.AssistantVoice(
@@ -170,6 +243,18 @@ class ChatHistoryStore(private val file: File) {
                 row.optString("songLyrics").ifBlank { null },
                 row.optString("songEmotion").ifBlank { null },
                 reaction = row.reaction(),
+            )
+
+            "call-record" -> ChatItem.CallRecord(
+                id = id,
+                startedAt = row.optLong("startedAt"),
+                connectedAt = row.optLong("connectedAt"),
+                endedAt = row.optLong("endedAt"),
+                outcome = row.optString("outcome").takeIf { it.isNotBlank() }
+                    ?.let { name -> runCatching { CallOutcome.valueOf(name) }.getOrNull() }
+                    ?: CallOutcome.CONNECTED,
+                reason = row.optString("reason").ifBlank { null },
+                incoming = row.optBoolean("incoming", false),
             )
 
             "feed-share" -> ChatItem.UserFeedShare(
@@ -189,14 +274,15 @@ class ChatHistoryStore(private val file: File) {
         }
     }
 
+    /** 引用文件的路径；文件不存在也保留，交给界面降级显示，不能因此丢掉整行。 */
     private fun existingFile(row: JSONObject): String {
         val path = row.optString("file")
-        require(path.isNotBlank() && File(path).isFile)
+        require(path.isNotBlank())
         return path
     }
 
     companion object {
-        /** 这一行会不会落盘；进度、错误、提问、通话条目都不落。 */
+        /** 这一行会不会落盘；进度、错误、提问不落，通话事件与正常聊天消息落盘。 */
         fun persists(item: ChatItem): Boolean = when (item) {
             is ChatItem.User,
             is ChatItem.Assistant,
@@ -207,6 +293,7 @@ class ChatHistoryStore(private val file: File) {
             is ChatItem.UserVoice,
             is ChatItem.AssistantVoice,
             is ChatItem.UserFeedShare,
+            is ChatItem.CallRecord,
             -> true
 
             else -> false

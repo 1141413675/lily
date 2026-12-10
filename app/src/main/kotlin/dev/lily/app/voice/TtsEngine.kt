@@ -86,7 +86,7 @@ class TtsEngine(private val api: VoiceApi = VoiceApi()) {
             producer.cancel()
             val total = (System.nanoTime() - startedAt) / 1_000_000
             val first = if (firstClipAt == 0L) total else (firstClipAt - startedAt) / 1_000_000
-            Log.i(TAG, "tts: sentences=${sentences.size} first=${first}ms played=${total}ms chars=${TextPolicy.Speech.clean(text).length}")
+            Log.i(TAG, "tts: sentences=${sentences.size} first=${first}ms total=${total}ms chars=${TextPolicy.Speech.clean(text).length}")
         }
         producer.join()
         failure?.let { throw it }

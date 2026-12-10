@@ -26,6 +26,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -40,6 +44,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 /**
  * 一条通话记录点开的详情：方向、状态、时长、时间、没接的原因，以及这通电话的逐句往来。
@@ -56,12 +61,19 @@ internal fun CallDetailDialog(
     val palette = LocalLilyPalette.current
     val outcome = log.outcome
     val playingId by player.playingId.collectAsState()
+    val scope = rememberCoroutineScope()
+    // 逐句原声：两边的句子只要有落盘音频，就能单独播，也能从第一句连着播。
+    val playable = remember(log) {
+        log.turns.mapIndexedNotNull { index, turn ->
+            turn.audio?.let(::File)?.takeIf { it.isFile }?.let { playbackId(log, index) to it }
+        }
+    }
+    var playingAll by remember { mutableStateOf(false) }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             shape = RoundedCornerShape(Radius.lg),
             color = palette.surface,
-            shadowElevation = Elevation.floating,
             modifier = Modifier.fillMaxWidth().padding(horizontal = Space.lg).heightIn(max = 640.dp),
         ) {
             Column(Modifier.padding(top = Space.sm)) {
@@ -79,7 +91,7 @@ internal fun CallDetailDialog(
                         Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.call_detail_close), tint = palette.ink2)
                     }
                 }
-                Column(Modifier.padding(horizontal = Space.page, vertical = Space.md)) {
+                Column(Modifier.padding(horizontal = Space.page, vertical = Space.lg)) {
                     Text(
                         when (outcome) {
                             CallOutcome.CONNECTED.name -> stringResource(R.string.call_record_connected, duration(log.durationMs / 1000))
@@ -108,6 +120,38 @@ internal fun CallDetailDialog(
                             color = palette.ink2,
                             modifier = Modifier.padding(top = Space.sm),
                         )
+                    }
+                    if (playable.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = {
+                                if (playingAll) {
+                                    player.stop()
+                                    playingAll = false
+                                } else {
+                                    playingAll = true
+                                    scope.launch {
+                                        try {
+                                            for ((id, file) in playable) {
+                                                if (!player.playFileAwait(id, file)) break
+                                            }
+                                        } finally {
+                                            playingAll = false
+                                        }
+                                    }
+                                }
+                            },
+                            modifier = Modifier.padding(top = Space.sm),
+                        ) {
+                            Icon(
+                                if (playingAll) Icons.Outlined.Stop else Icons.Filled.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(IconSize.md),
+                            )
+                            Text(
+                                if (playingAll) "停止播放" else "从第一句连续播放",
+                                modifier = Modifier.padding(start = Space.xs),
+                            )
+                        }
                     }
                 }
                 HorizontalDivider(color = palette.line)

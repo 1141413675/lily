@@ -99,7 +99,7 @@ fun McpScreen(graph: AppGraph, onBack: (() -> Unit)? = null) {
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState())
                 .padding(start = Space.page, end = Space.page, top = Space.sm, bottom = Space.page),
-            verticalArrangement = Arrangement.spacedBy(Space.block),
+            verticalArrangement = Arrangement.spacedBy(Space.xxl),
         ) {
             SettingsNote(stringResource(R.string.mcp_intro))
             SettingsGroup("已启用") {
@@ -232,7 +232,7 @@ private fun StatusLine(status: ServerStatus) {
     val palette = LocalLilyPalette.current
     Surface(
         shape = RoundedCornerShape(Radius.sm),
-        color = if (status.connected) palette.accentSoft else palette.errorContainer,
+        color = if (status.connected) palette.accentSoft else palette.dangerSoft,
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
     ) {
         Text(
@@ -240,7 +240,7 @@ private fun StatusLine(status: ServerStatus) {
             else stringResource(R.string.mcp_failed, status.error ?: "?"),
             modifier = Modifier.padding(horizontal = Space.sm, vertical = Space.xs),
             style = MaterialTheme.typography.bodyMedium,
-            color = if (status.connected) palette.accentOnSoft else palette.onErrorContainer,
+            color = if (status.connected) palette.accentOnSoft else palette.onDangerSoft,
         )
     }
 }

@@ -16,9 +16,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,6 +52,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -71,16 +74,15 @@ import java.io.File
 
 @Composable
 internal fun ChatHeader(
-    onCall: () -> Unit,
     name: String,
     /** 在场只说「在 / 有点远 / 还没连上」，不把处理过程写成状态读数。 */
     presence: String = "在",
-    /** 长按通话键：让角色打过来，用来展示来电界面。 */
-    onIncoming: () -> Unit = {},
     /** 左上角返回会话列表。 */
     onBack: (() -> Unit)? = null,
     /** 点头像或名字：进角色的主页。 */
     onOpenHome: (() -> Unit)? = null,
+    /** 右上角入口：进入当前角色自己的 3D 小家。 */
+    onOpenHomeRoom: (() -> Unit)? = null,
     onOpenAgentSettings: (() -> Unit)? = null,
     onOpenCompanionship: (() -> Unit)? = null,
     /** 点「···」直接进聊天信息页；给了这一项就不再弹菜单。 */
@@ -91,137 +93,131 @@ internal fun ChatHeader(
             Box(contentAlignment = Alignment.Center) { Icon(Icons.Outlined.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(IconSize.sm)) }
         }
     },
-    /** 心率主形态；只在这里出现一次，不并存别的形式。 */
-    heart: (@Composable () -> Unit)? = null,
 ) {
     val palette = LocalLilyPalette.current
     Surface(color = palette.surface) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = SizeTokens.rowSingle).padding(horizontal = Space.sm),
+            Modifier.fillMaxWidth().heightIn(min = SizeTokens.topBar),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (onBack != null) {
-                IconButton(onClick = onBack, modifier = Modifier.size(SizeTokens.touchTarget)) {
-                    Icon(
-                        Icons.AutoMirrored.Outlined.ArrowBack,
-                        contentDescription = stringResource(R.string.back),
-                        tint = palette.ink2,
-                        modifier = Modifier.size(IconSize.lg),
-                    )
+            Box(Modifier.width(SizeTokens.topBar), contentAlignment = Alignment.Center) {
+                if (onBack != null) {
+                    IconButton(onClick = onBack, modifier = Modifier.size(SizeTokens.touchTarget)) {
+                        Icon(
+                            Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = stringResource(R.string.back),
+                            tint = palette.ink,
+                            modifier = Modifier.size(IconSize.lg),
+                        )
+                    }
                 }
             }
-            // 头像与名字共用一个 ≥48dp 的点击区：点进去看角色的主页，不是只给 28dp 头像加点击。
+            // 居中：头像 + 名字 + 「在线」。整块可点，进去看角色主页。
             Row(
                 Modifier.weight(1f).heightIn(min = SizeTokens.touchTarget)
                     .then(if (onOpenHome != null) Modifier.clickable(onClick = onOpenHome) else Modifier),
+                horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 avatar()
-                Column(Modifier.padding(horizontal = Space.sm)) {
+                Spacer(Modifier.width(Space.sm))
+                Column {
                     Text(
                         name,
                         fontSize = TypeScale.headline.size,
                         lineHeight = TypeScale.headline.line,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.SemiBold,
                         color = palette.ink,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 1.dp)) {
-                        // 在线点只表示角色在，不用于「正在输入」；状态必须有文字。
-                        if (presence == "在") {
-                            Box(Modifier.size(6.dp).clip(CircleShape).background(palette.online))
-                            Spacer(Modifier.width(5.dp))
-                        }
-                        Text(presence, style = MaterialTheme.typography.labelMedium, color = palette.ink2, maxLines = 1)
-                    }
-                }
-            }
-            heart?.let {
-                Box(Modifier.padding(horizontal = Space.xs), contentAlignment = Alignment.Center) { it() }
-            }
-            HeaderCircleButton(Icons.Outlined.Call, stringResource(R.string.call_start), onCall, palette.accent, palette.accentSoft, onLongPress = onIncoming)
-            if (onOpenInfo != null) {
-                IconButton(
-                    onClick = onOpenInfo,
-                    modifier = Modifier.size(SizeTokens.touchTarget),
-                ) {
-                    Icon(
-                        Icons.Outlined.MoreHoriz,
-                        contentDescription = "聊天信息",
-                        tint = palette.ink2,
-                        modifier = Modifier.size(IconSize.xl),
+                    Text(
+                        if (presence == "在") "在线" else presence,
+                        fontSize = TypeScale.label.size,
+                        lineHeight = TypeScale.label.line,
+                        color = palette.ink3,
+                        maxLines = 1,
                     )
                 }
-            } else if (onOpenAgentSettings != null || onOpenCompanionship != null) {
-                var menuOpen by remember { mutableStateOf(false) }
-                Box {
+            }
+            Row(
+                Modifier.widthIn(min = SizeTokens.touchTarget),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onOpenHomeRoom != null) {
                     IconButton(
-                        onClick = { menuOpen = true },
+                        onClick = onOpenHomeRoom,
+                        modifier = Modifier.size(SizeTokens.touchTarget),
+                    ) {
+                        Icon(
+                            Icons.Outlined.Home,
+                            contentDescription = "小家",
+                            tint = palette.ink,
+                            modifier = Modifier.size(IconSize.lg),
+                        )
+                    }
+                }
+                if (onOpenInfo != null) {
+                    IconButton(
+                        onClick = onOpenInfo,
                         modifier = Modifier.size(SizeTokens.touchTarget),
                     ) {
                         Icon(
                             Icons.Outlined.MoreHoriz,
-                            contentDescription = "更多选项",
-                            tint = palette.ink2,
-                            modifier = Modifier.size(IconSize.xl),
+                            contentDescription = "聊天信息",
+                            tint = palette.ink,
+                            modifier = Modifier.size(IconSize.lg),
                         )
                     }
-                    DropdownMenu(
-                        expanded = menuOpen,
-                        onDismissRequest = { menuOpen = false },
-                        shape = RoundedCornerShape(Radius.md),
-                        containerColor = palette.surface,
-                    ) {
-                        if (onOpenAgentSettings != null) {
-                            DropdownMenuItem(
-                                text = { Text("更多设置") },
-                                leadingIcon = {
-                                    Icon(Icons.Outlined.Person, contentDescription = null, modifier = Modifier.size(IconSize.lg))
-                                },
-                                onClick = {
-                                    menuOpen = false
-                                    onOpenAgentSettings()
-                                },
+                } else if (onOpenAgentSettings != null || onOpenCompanionship != null) {
+                    var menuOpen by remember { mutableStateOf(false) }
+                    Box {
+                        IconButton(
+                            onClick = { menuOpen = true },
+                            modifier = Modifier.size(SizeTokens.touchTarget),
+                        ) {
+                            Icon(
+                                Icons.Outlined.MoreHoriz,
+                                contentDescription = "更多选项",
+                                tint = palette.ink,
+                                modifier = Modifier.size(IconSize.lg),
                             )
                         }
-                        if (onOpenCompanionship != null) {
-                            DropdownMenuItem(
-                                text = { Text("陪伴与回忆") },
-                                leadingIcon = {
-                                    Icon(Icons.Outlined.FavoriteBorder, contentDescription = null, modifier = Modifier.size(IconSize.lg))
-                                },
-                                onClick = {
-                                    menuOpen = false
-                                    onOpenCompanionship()
-                                },
-                            )
+                        DropdownMenu(
+                            expanded = menuOpen,
+                            onDismissRequest = { menuOpen = false },
+                            shape = RoundedCornerShape(Radius.md),
+                            containerColor = palette.surface,
+                        ) {
+                            if (onOpenAgentSettings != null) {
+                                DropdownMenuItem(
+                                    text = { Text("更多设置") },
+                                    leadingIcon = {
+                                        Icon(Icons.Outlined.Person, contentDescription = null, modifier = Modifier.size(IconSize.lg))
+                                    },
+                                    onClick = {
+                                        menuOpen = false
+                                        onOpenAgentSettings()
+                                    },
+                                )
+                            }
+                            if (onOpenCompanionship != null) {
+                                DropdownMenuItem(
+                                    text = { Text("陪伴与回忆") },
+                                    leadingIcon = {
+                                        Icon(Icons.Outlined.FavoriteBorder, contentDescription = null, modifier = Modifier.size(IconSize.lg))
+                                    },
+                                    onClick = {
+                                        menuOpen = false
+                                        onOpenCompanionship()
+                                    },
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
-    }
-}
-
-/** 顶栏圆形操作按钮：淡紫底 + 品牌紫图标，描边退场。 */
-@Composable
-private fun HeaderCircleButton(
-    icon: ImageVector,
-    description: String,
-    onClick: () -> Unit,
-    tint: Color,
-    container: Color,
-    onLongPress: (() -> Unit)? = null,
-) {
-    Surface(shape = CircleShape, color = container) {
-        Box(
-            Modifier.size(SizeTokens.touchTarget).pointerInput(onClick, onLongPress) {
-                detectTapGestures(onTap = { onClick() }, onLongPress = { onLongPress?.invoke() })
-            },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, description, tint = tint, modifier = Modifier.size(IconSize.md))
         }
     }
 }
@@ -252,7 +248,6 @@ private fun WelcomeBody(topPadding: Dp, lastSaid: String?, onExample: (String) -
                 onClick = { onExample(lastSaid) },
                 shape = RoundedCornerShape(Radius.lg),
                 color = MaterialTheme.colorScheme.surface,
-                shadowElevation = Elevation.card,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.padding(Space.lg)) {
@@ -296,8 +291,7 @@ private fun Suggestion(text: String, prompt: String, onExample: (String) -> Unit
 @Composable
 internal fun ProcessCard(entries: List<ChatItem.Progress>) {
     var expanded by rememberSaveable(entries.first().id) { mutableStateOf(false) }
-    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(Radius.lg),
-        shadowElevation = Elevation.card) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shape = RoundedCornerShape(Radius.lg)) {
         Column(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(Space.lg), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.ListAlt, null, modifier = Modifier.size(IconSize.md), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -320,6 +314,8 @@ internal fun ChatMessage(
     onOpenImage: (String) -> Unit = {},
     /** 转发动态卡上的原作者头像。 */
     shareAvatar: (@Composable () -> Unit)? = null,
+    /** 角色消息左侧的头像：设计稿里她的每条消息都带 28dp 头像。 */
+    avatar: (@Composable () -> Unit)? = null,
     /** 我已经回过这条，气泡下方显示已读双勾。 */
     seen: Boolean = false,
     /** 对方的名字，用在引用块里。 */
@@ -332,6 +328,10 @@ internal fun ChatMessage(
     onEdit: ((ChatItem.User) -> Unit)? = null,
     /** 重发一条没送出去的消息。 */
     onRetry: ((ChatItem.User) -> Unit)? = null,
+    /** 重发一条没送出去的表情。 */
+    onRetrySticker: ((ChatItem.UserSticker) -> Unit)? = null,
+    /** 图片、语音等非文字输入失败时，按 rowId 整批重试。 */
+    onRetryRow: ((Long) -> Unit)? = null,
     /** 重新生成角色的这条回复。 */
     onRegenerate: (() -> Unit)? = null,
     /** 转发到另一个角色的会话。 */
@@ -345,9 +345,9 @@ internal fun ChatMessage(
 ) {
     val palette = LocalLilyPalette.current
     val context = LocalContext.current
-    val appear = remember { MutableTransitionState(false).apply { targetState = true } }
+    val appear = remember(item.id) { MutableTransitionState(false).apply { targetState = true } }
     // 撤回、表情、引用变化时高度平滑过渡，不突然跳一格。
-    val body: @Composable () -> Unit = {
+    val content: @Composable () -> Unit = {
     Box(Modifier.fillMaxWidth().animateContentSize(sizeTween())) {
     if (item is ChatItem.User && item.recalled) {
         RecalledNotice()
@@ -419,10 +419,17 @@ internal fun ChatMessage(
                 onReply = onReply?.let { cb -> { cb(ChatItem.Quote(true, item.quoteText())) } },
                 onForward = onForward?.let { cb -> { cb(item) } },
                 onDelete = onDelete?.let { cb -> { cb(item) } },
-            ) { mod -> StickerBubble(item.file, mod) }
+            ) { mod ->
+                Column {
+                    item.quote?.let { QuoteBlock(it, peerName, palette.bubbleUserInk.copy(alpha = 0.12f)) }
+                    StickerBubble(item.file, mod)
+                }
+            }
             if (item.reaction != null) ReactionPill(item.reaction, Alignment.End)
+            if (item.failed) FailedRow(onRetrySticker?.let { retry -> { retry(item) } })
         }
         is ChatItem.UserImage -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+            item.quote?.let { QuoteBlock(it, peerName, palette.bubbleUserInk.copy(alpha = 0.12f)) }
             MessageActions(
                 mine = true,
                 itemId = item.id,
@@ -432,6 +439,7 @@ internal fun ChatMessage(
                 onClick = { onOpenImage(item.file) },
             ) { mod -> ImageBubble(item.file, mod) }
             if (item.reaction != null) ReactionPill(item.reaction, Alignment.End)
+            if (item.failed) FailedRow(onRetryRow?.let { retry -> { retry(item.id) } })
         }
         is ChatItem.UserFeedShare -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
             MessageActions(
@@ -502,15 +510,25 @@ internal fun ChatMessage(
             }
         }
         is ChatItem.UserVoice -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+            item.quote?.let { QuoteBlock(it, peerName, palette.bubbleUserInk.copy(alpha = 0.12f)) }
             MessageActions(
                 mine = true,
                 itemId = item.id,
+                transcript = item.transcript.takeIf { it.isNotBlank() },
                 onReply = onReply?.let { cb -> { cb(ChatItem.Quote(true, item.quoteText())) } },
                 onForward = onForward?.let { cb -> { cb(item) } },
                 onDelete = onDelete?.let { cb -> { cb(item) } },
-                onClick = { if (item.file.isNotBlank()) player.toggle(item.id, File(item.file)) },
+                onClick = {
+                    if (item.file.isNotBlank()) {
+                        VoicePlayed.mark(item.id)
+                        player.toggle(item.id, File(item.file))
+                    }
+                },
             ) { mod -> VoiceBubble(item.id, item.file, item.durationMs, mine = true, player, mod) }
             if (item.reaction != null) ReactionPill(item.reaction, Alignment.End)
+            if (item.failed || item.transcriptionError != null) {
+                FailedRow(onRetryRow?.let { retry -> { retry(item.id) } })
+            }
         }
         is ChatItem.AssistantVoice -> Column(verticalArrangement = Arrangement.spacedBy(Space.sm)) {
             item.songLyrics?.let { lyrics ->
@@ -526,13 +544,19 @@ internal fun ChatMessage(
             MessageActions(
                 mine = false,
                 itemId = item.id,
+                transcript = item.spokenText?.takeIf { it.isNotBlank() },
                 hasReaction = item.reaction != null,
                 onReply = onReply?.let { cb -> { cb(ChatItem.Quote(false, item.quoteText())) } },
                 onReact = onReact,
                 onForward = onForward?.let { cb -> { cb(item) } },
                 onDelete = onDelete?.let { cb -> { cb(item) } },
                 onRegenerate = onRegenerate,
-                onClick = { if (item.file.isNotBlank()) player.toggle(item.id, File(item.file)) },
+                onClick = {
+                    if (item.file.isNotBlank()) {
+                        VoicePlayed.mark(item.id)
+                        player.toggle(item.id, File(item.file))
+                    }
+                },
             ) { mod -> VoiceBubble(item.id, item.file, item.durationMs, mine = false, player, mod) }
             if (item.reaction != null) ReactionPill(item.reaction, Alignment.Start)
         }
@@ -545,10 +569,24 @@ internal fun ChatMessage(
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().padding(vertical = Space.xs),
         )
-        is ChatItem.CallRecord -> Unit // 旧条目不在聊天流显示；通话记录统一在通话记录页。
+        is ChatItem.CallRecord -> CallRecordNotice(item)
         is ChatItem.Progress -> Unit // handled by ProcessCard
     }
     }
+    }
+    val body: @Composable () -> Unit = {
+        val av = avatar
+        val isAssistant = item is ChatItem.Assistant || item is ChatItem.AssistantVoice ||
+            item is ChatItem.AssistantImage || item is ChatItem.AssistantSticker
+        if (av != null && isAssistant) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                av()
+                Spacer(Modifier.width(Space.sm))
+                Box(Modifier.weight(1f)) { content() }
+            }
+        } else {
+            content()
+        }
     }
     if (animateEnter) {
         AnimatedVisibility(
@@ -574,23 +612,30 @@ internal fun DayDivider(label: String = "今天") {
 }
 
 /**
- * 对方正在输入：三个依次呼吸的点，代替生硬的「处理中」。
+ * 对方正在输入：三个依次呼吸的点。
  *
- * 全 app 只有这一套点。等超过十秒就在旁边多一个「停」——久等不候时给用户一个反悔的机会。
- *
- * 点只此一套：语音气泡正在合成声音时，微信式的「正在输入」已经让位，
- * 两套点同时出现会让人以为有两件事在发生。
+ * 当前聊天页不再额外追加这一行；语音合成中的占位直接复用同一套点。
+ * 保留组件供其他对话场景使用。
  */
 @Composable
-internal fun TypingBubble(onStop: (() -> Unit)? = null) {
+internal fun TypingBubble(
+    onStop: (() -> Unit)? = null,
+    avatar: (@Composable () -> Unit)? = null,
+) {
     val palette = LocalLilyPalette.current
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        if (avatar != null) {
+            avatar()
+            Spacer(Modifier.width(Space.sm))
+        }
         Surface(
             color = palette.bubbleAgent,
             shape = RoundedCornerShape(
                 topStart = Radius.bubble, topEnd = Radius.bubble,
                 bottomEnd = Radius.bubble, bottomStart = Radius.bubbleTail,
             ),
+            // 与语音气泡同宽：等待语音合成时不会先缩成一个小点气泡再跳宽。
+            modifier = Modifier.widthIn(min = 96.dp),
         ) {
             PulsingDots(
                 modifier = Modifier.padding(horizontal = SizeTokens.bubblePadX, vertical = SizeTokens.bubblePadVoiceY),
@@ -607,6 +652,44 @@ internal fun TypingBubble(onStop: (() -> Unit)? = null) {
             ) { Text("停", style = MaterialTheme.typography.labelMedium, color = palette.ink2) }
         }
     }
+}
+
+/** 微信式通话事件：只显示方向、结果和时长，不把通话正文带进聊天。 */
+@Composable
+private fun CallRecordNotice(item: ChatItem.CallRecord) {
+    val palette = LocalLilyPalette.current
+    val outcome = when (item.outcome) {
+        dev.lily.app.session.CallOutcome.CONNECTED -> {
+            val duration = callRecordDuration(item.durationMs)
+            if (item.incoming) "来电 · $duration" else "呼出 · $duration"
+        }
+        dev.lily.app.session.CallOutcome.MISSED -> if (item.incoming) "未接来电" else "对方未接听"
+        dev.lily.app.session.CallOutcome.CANCELED -> if (item.incoming) "已拒接" else "已取消"
+        dev.lily.app.session.CallOutcome.FAILED -> "通话未完成"
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = Space.xs),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            Icons.Outlined.Call,
+            contentDescription = null,
+            tint = palette.ink3,
+            modifier = Modifier.size(IconSize.sm),
+        )
+        Text(
+            outcome,
+            style = TypeScale.caption.let { TextStyle(fontSize = it.size, lineHeight = it.line) },
+            color = palette.ink3,
+            modifier = Modifier.padding(start = Space.sm),
+        )
+    }
+}
+
+private fun callRecordDuration(durationMs: Long): String {
+    val seconds = (durationMs / 1_000).coerceAtLeast(0)
+    return "%d:%02d".format(seconds / 60, seconds % 60)
 }
 
 /** 撤回后的原位提示：只留一行灰字，不显示气泡、反应和已读。 */
@@ -671,6 +754,8 @@ internal fun MessageActions(
     itemId: Long,
     modifier: Modifier = Modifier,
     copyText: String? = null,
+    /** 语音才有的转文字内容；只有它在场时长按菜单才出现「转文字」。 */
+    transcript: String? = null,
     hasReaction: Boolean = false,
     onReply: (() -> Unit)? = null,
     onReact: ((String?) -> Unit)? = null,
@@ -682,7 +767,9 @@ internal fun MessageActions(
     onClick: (() -> Unit)? = null,
     bubble: @Composable (Modifier) -> Unit,
 ) {
+    val palette = LocalLilyPalette.current
     var menu by remember { mutableStateOf(false) }
+    var showTranscript by remember(itemId) { mutableStateOf(false) }
     var confirmRecall by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
@@ -691,34 +778,60 @@ internal fun MessageActions(
         menu = true
     }
     val gesture = if (onClick != null) {
-        Modifier.combinedClickable(onClick = onClick, onLongClick = openMenu)
+        // 我的深灰气泡用白色波纹，她的浅灰气泡用墨色；两侧按压透明度一致。
+        val interactionSource = remember { MutableInteractionSource() }
+        Modifier.combinedClickable(
+            interactionSource = interactionSource,
+            indication = ripple(color = if (mine) palette.bubbleUserInk else palette.ink),
+            onClick = onClick,
+            onLongClick = openMenu,
+        )
     } else {
         Modifier.pointerInput(itemId) {
             detectTapGestures(onLongPress = { openMenu() })
         }
     }
-    Box(
-        modifier.fillMaxWidth(),
-        contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart,
-    ) {
+    Column(modifier.fillMaxWidth()) {
         Box(
-            Modifier.fillMaxWidth(SizeTokens.bubbleMaxWidth),
+            Modifier.fillMaxWidth(),
             contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart,
         ) {
-            bubble(gesture)
-            MessageMenu(
-                expanded = menu,
-                onDismiss = { menu = false },
-                text = copyText,
-                hasReaction = hasReaction,
-                onReply = onReply,
-                onReact = onReact,
-                onForward = onForward,
-                onDelete = onDelete,
-                onRecall = if (mine && onRecall != null) ({ confirmRecall = true }) else null,
-                onEdit = onEdit,
-                onRegenerate = onRegenerate,
-            )
+            Box(
+                Modifier.fillMaxWidth(SizeTokens.bubbleMaxWidth),
+                contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart,
+            ) {
+                bubble(gesture)
+                MessageMenu(
+                    expanded = menu,
+                    onDismiss = { menu = false },
+                    text = copyText,
+                    hasReaction = hasReaction,
+                    onReply = onReply,
+                    onReact = onReact,
+                    onForward = onForward,
+                    onDelete = onDelete,
+                    onRecall = if (mine && onRecall != null) ({ confirmRecall = true }) else null,
+                    onEdit = onEdit,
+                    onRegenerate = onRegenerate,
+                    onTranscript = transcript?.takeIf { it.isNotBlank() }?.let { { showTranscript = !showTranscript } },
+                    transcriptShown = showTranscript,
+                )
+            }
+        }
+        if (showTranscript && !transcript.isNullOrBlank()) {
+            Surface(
+                color = palette.surface2,
+                shape = RoundedCornerShape(Radius.md),
+                modifier = Modifier.padding(top = Space.xs).align(if (mine) Alignment.End else Alignment.Start),
+            ) {
+                Text(
+                    transcript,
+                    color = palette.ink,
+                    fontSize = TypeScale.body.size,
+                    lineHeight = TypeScale.body.line,
+                    modifier = Modifier.padding(horizontal = Space.lg, vertical = Space.sm),
+                )
+            }
         }
     }
     if (confirmRecall && onRecall != null) {
@@ -755,16 +868,21 @@ private fun MessageMenu(
     onRecall: (() -> Unit)?,
     onEdit: (() -> Unit)? = null,
     onRegenerate: (() -> Unit)? = null,
+    onTranscript: (() -> Unit)? = null,
+    transcriptShown: Boolean = false,
 ) {
     val context = LocalContext.current
+    val palette = LocalLilyPalette.current
+    val shape = RoundedCornerShape(Radius.md)
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(Radius.md),
-        containerColor = MaterialTheme.colorScheme.surface,
+        shape = shape,
+        containerColor = palette.surface,
         tonalElevation = 0.dp,
-        shadowElevation = 8.dp,
+        shadowElevation = 0.dp,
     ) {
+        Column(Modifier.border(SizeTokens.hairline, palette.line, shape)) {
         if (onReact != null) {
             Row(
                 Modifier.padding(horizontal = Space.lg, vertical = 2.dp),
@@ -783,23 +901,27 @@ private fun MessageMenu(
                 if (hasReaction) {
                     Text(
                         "取消",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = LocalLilyPalette.current.ink2,
+                        color = palette.ink2,
+                        fontSize = TypeScale.label.size,
+                        lineHeight = TypeScale.label.line,
                         modifier = Modifier.clip(RoundedCornerShape(Radius.sm))
                             .clickable { onReact(null); onDismiss() }
                             .padding(horizontal = Space.sm, vertical = 4.dp),
                     )
                 }
             }
-            HorizontalDivider(
-                Modifier.padding(vertical = Space.xs),
-                color = LocalLilyPalette.current.line.copy(alpha = 0.6f),
-            )
+            HorizontalDivider(Modifier.padding(vertical = Space.xs), color = palette.line)
         }
         if (text != null) {
             MenuAction(Icons.Outlined.ContentCopy, "复制") {
                 context.getSystemService(ClipboardManager::class.java)
                     ?.setPrimaryClip(ClipData.newPlainText("消息", text))
+                onDismiss()
+            }
+        }
+        onTranscript?.let { toggle ->
+            MenuAction(Icons.Outlined.Notes, if (transcriptShown) "收起文字" else "转文字") {
+                toggle()
                 onDismiss()
             }
         }
@@ -839,21 +961,23 @@ private fun MessageMenu(
                 onDismiss()
             }
         }
+        }
     }
 }
 
 @Composable
 private fun MenuAction(icon: ImageVector, label: String, danger: Boolean = false, onClick: () -> Unit) {
-    val tint = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+    val palette = LocalLilyPalette.current
+    val tint = if (danger) palette.danger else palette.ink
     Row(
         Modifier.widthIn(min = 168.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = Space.xl, vertical = Space.md),
+            .padding(horizontal = Space.xl, vertical = Space.lg),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.lg),
     ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(IconSize.md))
-        Text(label, style = MaterialTheme.typography.bodySmall, color = tint)
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(IconSize.lg))
+        Text(label, color = tint, fontSize = TypeScale.body.size, lineHeight = TypeScale.body.line)
     }
 }
 
@@ -901,7 +1025,11 @@ internal fun ReactionPill(emoji: String, alignment: Alignment.Horizontal) {
     }
 }
 
-/** 微信式语音气泡：只显示秒数与播放状态；点一下播放/停止，长按走统一菜单。 */
+/**
+ * 语音气泡：播放/暂停图标 + 音柱 + 秒数，按内容收缩，最短 96dp。
+ *
+ * 没播过的音柱整排压淡。聊天页里不带未读红点——红点只属于会话列表。
+ */
 @Composable
 private fun VoiceBubble(
     id: Long,
@@ -913,54 +1041,86 @@ private fun VoiceBubble(
 ) {
     val palette = LocalLilyPalette.current
     val playingId by player.playingId.collectAsState()
+    val played by VoicePlayed.ids.collectAsState()
     val playing = playingId == id
     val ready = path.isNotBlank()
     val seconds = maxOf(1, durationMs / 1000)
-    val width = (112f + minOf(seconds, 60) * 2.2f).coerceAtMost(250f).dp
-    Surface(
-        color = if (mine) palette.bubbleUser else palette.bubbleAgent,
-        contentColor = if (mine) palette.bubbleUserInk else palette.bubbleAgentInk,
-        // §10：两侧用同一样式——主圆角 22dp，只留一个 8dp 尾角，尾角都在下侧、
-        // 落在靠近对方的那一边，靠「气泡靠哪边」区分谁说的。
-        // 之前我的在右下、角色的在左上，上下反着，两条根本不是同一种东西。
-        shape = if (mine) RoundedCornerShape(Radius.voiceBubble, Radius.voiceBubble, Radius.voiceBubble, Radius.voiceTail)
-        else RoundedCornerShape(Radius.voiceBubble, Radius.voiceTail, Radius.voiceBubble, Radius.voiceBubble),
-        modifier = Modifier.width(width).then(modifier),
-    ) {
-        Row(
-            Modifier.padding(horizontal = SizeTokens.bubblePadX, vertical = SizeTokens.bubblePadY),
-            verticalAlignment = Alignment.CenterVertically,
+    val unplayed = !mine && ready && id !in played
+    // 设计稿：最短 96dp，长语音按秒数加宽，46″ 时 168dp 封顶。
+    val minWidth = (96 + minOf(seconds, 45) * 1.6f).dp.coerceAtMost(168.dp)
+    // 与 Surface 同一套圆角；裁剪放在点击手势之前，水波纹才不会在矩形外层闪一下灰块。
+    // RoundedCornerShape 四角顺序：左上、右上、右下、左下。
+    // 我方气泡靠右，小角在右下（朝自己）；她的气泡靠左，小角在左下（朝头像）。
+    val shape = if (mine) RoundedCornerShape(Radius.bubble, Radius.bubble, Radius.bubbleTail, Radius.bubble)
+    else RoundedCornerShape(Radius.bubble, Radius.bubble, Radius.bubble, Radius.bubbleTail)
+    Box(Modifier.clip(shape).then(modifier)) {
+        Surface(
+            color = if (mine) palette.bubbleUser else palette.bubbleAgent,
+            contentColor = if (mine) palette.bubbleUserInk else palette.bubbleAgentInk,
+            shape = shape,
+            // 最小宽度必须设在可见气泡上：之前设在外层 Box，长语音时外层比 Surface 宽，
+            // 我方 Surface 在靠右的外层框里仍按内容靠左画，右边缘就无法和其他气泡对齐。
+            modifier = Modifier.widthIn(min = minWidth),
         ) {
-            // 图标永远在秒数左边、声波永远朝右：角色的和我的长得一模一样，
-            // 只靠气泡靠哪边、尾角在哪边来区分。早先两侧各用各的方向，
-            // 我那条的图标被甩到屏幕最右、声波朝屏幕外指，像坏了。
-            VoiceWaveform(
-                playing = playing,
-                color = if (playing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                description = stringResource(if (playing) R.string.voice_stop else R.string.voice_play),
-            )
-            Spacer(Modifier.weight(1f))
-            VoiceStatus(ready = ready, seconds = seconds, playing = playing)
+            if (!ready) {
+                // 合成中与「正在输入」保持同一形态：只显示三个点，不提前出现播放键和声纹。
+                PulsingDots(
+                    modifier = Modifier.padding(horizontal = SizeTokens.bubblePadX, vertical = SizeTokens.bubblePadVoiceY),
+                    color = if (mine) palette.bubbleUserInk else palette.ink2,
+                    dotSize = 6.dp,
+                    gap = 4.dp,
+                    description = stringResource(R.string.voice_generating),
+                )
+            } else {
+                Row(
+                    Modifier.padding(horizontal = SizeTokens.bubblePadX, vertical = SizeTokens.bubblePadY),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                        contentDescription = stringResource(if (playing) R.string.voice_stop else R.string.voice_play),
+                        modifier = Modifier.size(IconSize.sm),
+                    )
+                    Spacer(Modifier.width(Space.sm))
+                    VoiceBars(
+                        playing = playing,
+                        dimmed = unplayed,
+                        // 设计稿波形用 currentColor：我的黑气泡上必须是反色白，
+                        // 不能沿用角色气泡的深灰/墨色，否则播放时会融进黑底。
+                        color = when {
+                            mine -> palette.bubbleUserInk
+                            playing -> palette.ink
+                            else -> palette.ink2
+                        },
+                        barCount = 7,
+                        width = 26.dp,
+                        height = 16.dp,
+                    )
+                    Spacer(Modifier.width(Space.sm))
+                    VoiceStatus(ready = true, seconds = seconds, playing = playing)
+                }
+            }
         }
     }
 }
 
 /**
- * 语音气泡里的状态：好了显示秒数，还在合成就只给三个依次呼吸的点。
- *
- * 不写「在准备声音…」——那是把过程写成句子，屏幕自己会动就够了。
+ * 语音气泡里的状态：好了显示秒数，还在合成就显示三个依次呼吸的点。
+ * 声纹只在用户点击播放时跳动；合成中的动态由这三个点表达。
  */
 @Composable
 internal fun VoiceStatus(ready: Boolean, seconds: Int, playing: Boolean) {
     if (ready) {
         Text(
             stringResource(R.string.voice_seconds, seconds),
-            style = MaterialTheme.typography.bodyMedium,
+            fontSize = TypeScale.caption.size,
+            lineHeight = TypeScale.caption.line,
             fontWeight = if (playing) FontWeight.SemiBold else FontWeight.Normal,
         )
     } else {
         PulsingDots(
-            color = LocalLilyPalette.current.ink2,
+            // 跟随气泡内容色：我的深灰气泡上是白色，她的浅灰气泡上是深灰。
+            color = LocalContentColor.current,
             dotSize = 5.dp,
             gap = 3.dp,
             description = stringResource(R.string.voice_generating),
@@ -982,7 +1142,7 @@ private fun FeedShareBubble(
     LilyCard(modifier = Modifier.width(252.dp).then(modifier)) {
         Column(Modifier.fillMaxWidth()) {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = Space.md, vertical = 9.dp),
+                Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 avatar?.let { Box(Modifier.size(SizeTokens.avatarHeader)) { it() } }
@@ -1037,7 +1197,7 @@ private fun FeedShareBubble(
                     color = palette.ink,
                     maxLines = 4,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = Space.md, vertical = 9.dp),
+                    modifier = Modifier.padding(horizontal = Space.lg, vertical = 9.dp),
                 )
             }
         }
@@ -1110,8 +1270,8 @@ private fun ImageBubble(path: String, modifier: Modifier = Modifier) {
 private fun NoticeCard(title: String, body: String, error: Boolean) {
     val palette = LocalLilyPalette.current
     // 错误卡的颜色成对取自 token：暗色下是深红底 + 浅粉字，正文始终可读。
-    val container = if (error) palette.errorContainer else MaterialTheme.colorScheme.secondaryContainer
-    val content = if (error) palette.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer
+    val container = if (error) palette.dangerSoft else MaterialTheme.colorScheme.secondaryContainer
+    val content = if (error) palette.onDangerSoft else MaterialTheme.colorScheme.onSecondaryContainer
     Surface(color = container, contentColor = content, shape = RoundedCornerShape(Radius.bubble)) {
         Column(Modifier.fillMaxWidth().padding(Space.xl), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall, color = content)

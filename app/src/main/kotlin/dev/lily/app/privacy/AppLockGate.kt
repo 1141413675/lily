@@ -161,7 +161,7 @@ fun AppLockGate() {
 private fun LockedScreen(onUnlock: () -> Unit, onExit: () -> Unit) {
     val palette = LocalLilyPalette.current
     Column(
-        Modifier.fillMaxSize().background(palette.surfaceLow).padding(Space.page),
+        Modifier.fillMaxSize().background(palette.surface2).padding(Space.page),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -185,7 +185,7 @@ private fun LockedScreen(onUnlock: () -> Unit, onExit: () -> Unit) {
             color = palette.ink2,
             textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(Space.block))
+        Spacer(Modifier.height(Space.xxl))
         Text(
             "解锁",
             style = MaterialTheme.typography.bodyLarge,
@@ -200,7 +200,7 @@ private fun LockedScreen(onUnlock: () -> Unit, onExit: () -> Unit) {
         )
         Spacer(Modifier.height(Space.lg))
         Box(
-            Modifier.fillMaxWidth().clickable(onClick = onExit).padding(vertical = Space.md),
+            Modifier.fillMaxWidth().clickable(onClick = onExit).padding(vertical = Space.lg),
             contentAlignment = Alignment.Center,
         ) {
             Text("退出", style = MaterialTheme.typography.bodyMedium, color = palette.ink2)

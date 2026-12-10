@@ -154,7 +154,7 @@ if (typeof document !== 'undefined') {
     const $ = id => document.getElementById(id);
     const DEFAULT_URL = 'https://ark.cn-beijing.volces.com/api/v3';
     const prefix = 'xiaoman.';
-    const knownTypes = new Set(['user', 'reply', 'tool', 'memory', 'approval', 'question', 'reminder', 'warning', 'error']);
+    const knownTypes = new Set(['user', 'reply', 'progress', 'tool', 'memory', 'approval', 'question', 'reminder', 'warning', 'error']);
     function read(key, fallback, session = false) {
       try {
         const value = (session ? sessionStorage : localStorage).getItem(prefix + key);
@@ -358,7 +358,7 @@ if (typeof document !== 'undefined') {
     }
     function renderRecord(row) {
       const el = node('article', 'message ' + row.type);
-      if (row.type === 'user' || row.type === 'reply') {
+      if (row.type === 'user' || row.type === 'reply' || row.type === 'progress') {
         const bubble = node('div', 'bubble');
         linkedText(bubble, row.text);
         el.append(bubble);
@@ -467,7 +467,7 @@ if (typeof document !== 'undefined') {
       if (!knownTypes.has(type) || type === 'user') return false;
       const row = {type};
       if (type === 'memory') { notes = applyMemoryEvent(notes, event); saveNotes(); }
-      const fields = {reply: ['text'], tool: ['tool', 'ok', 'summary'], memory: ['action', 'permalink', 'title'], approval: ['id', 'title', 'server', 'tool', 'arguments', 'reason'], question: ['id', 'question'], reminder: ['text', 'at', 'ics'], warning: ['message'], error: ['message']};
+      const fields = {reply: ['text'], progress: ['text'], tool: ['tool', 'ok', 'summary'], memory: ['action', 'permalink', 'title'], approval: ['id', 'title', 'server', 'tool', 'arguments', 'reason'], question: ['id', 'question'], reminder: ['text', 'at', 'ics'], warning: ['message'], error: ['message']};
       for (const key of fields[type]) row[key] = event[key];
       if (type === 'approval' || type === 'question') row.status = 'pending';
       addRecord(row);

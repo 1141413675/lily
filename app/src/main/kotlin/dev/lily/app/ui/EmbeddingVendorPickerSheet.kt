@@ -67,7 +67,7 @@ internal fun EmbeddingVendorPickerSheet(
             }
     }
 
-    ModalBottomSheet(
+    LilyModalSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = palette.bg,
@@ -77,7 +77,7 @@ internal fun EmbeddingVendorPickerSheet(
                 stringResource(R.string.models_embedding_sheet_title),
                 style = MaterialTheme.typography.titleLarge,
                 color = palette.ink,
-                modifier = Modifier.padding(bottom = Space.md),
+                modifier = Modifier.padding(bottom = Space.lg),
             )
             LilyTextField(
                 value = query,
@@ -89,7 +89,7 @@ internal fun EmbeddingVendorPickerSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
             LazyColumn(
-                Modifier.fillMaxWidth().heightIn(max = SizeTokens.sheetMaxHeight).padding(top = Space.md),
+                Modifier.fillMaxWidth().heightIn(max = SizeTokens.sheetMaxHeight).padding(top = Space.lg),
             ) {
                 items(filtered, key = { it.name }) { vendor ->
                     Row(
@@ -99,7 +99,7 @@ internal fun EmbeddingVendorPickerSheet(
                                 onPick(vendor)
                                 onDismiss()
                             }
-                            .padding(vertical = Space.md),
+                            .padding(vertical = Space.lg),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
@@ -151,7 +151,7 @@ internal fun ModelVendorEntry(
     Row(
         Modifier
             .fillMaxWidth()
-            .background(palette.surfaceLow, RoundedCornerShape(Radius.md))
+            .background(palette.surface2, RoundedCornerShape(Radius.md))
             .clickable(onClick = onClick)
             .padding(horizontal = Space.xl, vertical = Space.lg),
         verticalAlignment = Alignment.CenterVertically,

@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
 import android.widget.Toast
 import androidx.annotation.StringRes
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.fadeIn
@@ -13,6 +14,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.WindowInsets
@@ -45,15 +48,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -72,14 +78,18 @@ import dev.lily.app.chat.Unread
 import dev.lily.app.persona.AgentDirectory
 import dev.lily.app.storage.Persistence
 
-/** 内部路由。底栏只展示动态 / 聊天 / 我的，聊天固定在正中。 */
+/** 内部路由。底栏只展示聊天 / 动态 / 我的；小家属于角色，从该角色聊天页进入。 */
 enum class Tab(@StringRes val label: Int, val icon: ImageVector) {
-    FEED(R.string.nav_feed, Icons.Outlined.DynamicFeed),
     CHAT(R.string.nav_chat, Icons.AutoMirrored.Outlined.Chat),
+    FEED(R.string.nav_feed, Icons.Outlined.DynamicFeed),
     ME(R.string.nav_me, Icons.Outlined.Person),
 }
 
-private enum class AgentEditorPage { PERSONA, VOICE_CLONE, COMPANIONSHIP, RELATION, MEMORY, DREAM, CALL_RECORDS }
+private enum class AgentEditorPage {
+    PERSONA, VOICE, VOICE_CLONE, VOICE_RECORD, COMPANIONSHIP, RELATION, MEMORY, DREAM, CALL_RECORDS,
+    ROLE_SETTINGS, ROLE_PHOTOS, ROLE_POSTS, ROLE_REFS, BACKGROUND, CATCHPHRASES,
+    MY_PERSONAS, MY_PERSONA_EDIT,
+}
 
 @Composable
 fun LilyRoot(graph: AppGraph) {
@@ -92,15 +102,19 @@ fun LilyRoot(graph: AppGraph) {
     var creatingAgent by rememberSaveable { mutableStateOf(false) }
     /** 角色主页：为哪个角色打开。 */
     var roleHomeFor by rememberSaveable { mutableStateOf<String?>(null) }
-    /** 角色专属聊天背景页：为哪个角色打开。 */
-    var agentBackgroundFor by rememberSaveable { mutableStateOf<String?>(null) }
-    /** 角色专属的语气示例页：为哪个角色打开。 */
-    var styleSamplesFor by rememberSaveable { mutableStateOf<String?>(null) }
+    /** 3D 小家：为哪个角色打开；只从该角色的聊天页进入，各角色独立一套。 */
+    var homeRoomFor by rememberSaveable { mutableStateOf<String?>(null) }
     var editorId by rememberSaveable { mutableStateOf<String?>(null) }
     var editorPage by rememberSaveable { mutableStateOf(AgentEditorPage.PERSONA) }
-    var dreamBackPage by rememberSaveable { mutableStateOf(AgentEditorPage.COMPANIONSHIP) }
+    /** 二级页之间的返回目标；null 表示返回就离开编辑态。 */
+    var editorBack by rememberSaveable { mutableStateOf<AgentEditorPage?>(null) }
+    /** 我的人设编辑：新建时为 true，personaId 也就没意义。 */
+    var myPersonaEditNew by rememberSaveable { mutableStateOf(false) }
+    var myPersonaEditId by rememberSaveable { mutableStateOf<String?>(null) }
     var callId by rememberSaveable { mutableStateOf<String?>(null) }
     var startOutgoing by rememberSaveable { mutableStateOf(false) }
+    // 视频通话：接通后自动打开「给她看」的镜头；结束或收起时清掉。
+    var callVideo by rememberSaveable { mutableStateOf(false) }
     // 动态 ↔ 记忆互相跳转时，把要打开的那一条带到设置里的记忆页。
     var feedFocus by rememberSaveable { mutableStateOf<String?>(null) }
     var memoryFocus by rememberSaveable { mutableStateOf<String?>(null) }
@@ -111,6 +125,8 @@ fun LilyRoot(graph: AppGraph) {
     var viewing by remember { mutableStateOf<Pair<AppGraph.Conversation, ViewingImage>?>(null) }
     val conversation = conversationId?.let(graph::conversation)
     val editor = editorId?.let(graph::conversation)
+    // 底栏聊天 tab 的未读红点：打开着的对话已经标过已读，不算在内。
+    val chatUnread = rememberChatUnread(graph)
     // 打开着的对话不算未读：进来先清一次，期间角色再说的话也随到随标。
     LaunchedEffect(conversationId) {
         val id = conversationId ?: return@LaunchedEffect
@@ -121,28 +137,30 @@ fun LilyRoot(graph: AppGraph) {
     // 切页时保留各屏的滚动位置与输入草稿。
     val stateHolder = rememberSaveableStateHolder()
     // 页面转场统一节奏：淡入 + 轻微横移；进入从右侧 12dp 进来，返回从左侧 12dp 退回去。
-    val pageIn = remember { Animatable(0f) }
+    // 用页面身份做 key：换页时 pageIn 直接重建为 0，新页第一帧就是透明，
+    // 不会先画一帧完整内容再 snapTo(0) 造成闪白。
+    val pageKeys = listOf(
+        tab, conversationId, editorId, editorPage, roleHomeFor, homeRoomFor,
+    )
+    val pageIn = remember(pageKeys) { Animatable(0f) }
     val density = LocalDensity.current
     val enterSpec = enterTween()
     val exitSpec = exitTween()
     var pageDirection by remember { mutableStateOf(1) }
     var pageDepth by remember { mutableStateOf(0) }
-    LaunchedEffect(tab, conversationId, editorId, editorPage, roleHomeFor, agentBackgroundFor, styleSamplesFor) {
+    LaunchedEffect(pageKeys) {
         val depth = when {
             editor != null -> when (editorPage) {
                 AgentEditorPage.PERSONA, AgentEditorPage.COMPANIONSHIP -> 1
-                AgentEditorPage.VOICE_CLONE, AgentEditorPage.RELATION,
-                AgentEditorPage.MEMORY, AgentEditorPage.CALL_RECORDS,
-                -> 2
-                AgentEditorPage.DREAM -> 3
+                AgentEditorPage.DREAM, AgentEditorPage.MY_PERSONA_EDIT -> 3
+                else -> 2
             }
-            conversation != null -> if (roleHomeFor != null || agentBackgroundFor != null || styleSamplesFor != null) 2 else 1
+            conversation != null -> if (roleHomeFor != null || homeRoomFor != null) 2 else 1
             else -> 0
         }
         val next = if (depth >= pageDepth) 1 else -1
         pageDirection = next
         pageDepth = depth
-        pageIn.snapTo(0f)
         pageIn.animateTo(1f, if (next > 0) enterSpec else exitSpec)
     }
 
@@ -152,8 +170,9 @@ fun LilyRoot(graph: AppGraph) {
     fun openContent(next: Tab) {
         conversationId = null
         editorId = null
+        editorBack = null
+        homeRoomFor = null
         memoryFocus = null
-        styleSamplesFor = null
         tab = next
     }
 
@@ -161,24 +180,41 @@ fun LilyRoot(graph: AppGraph) {
         tab = Tab.CHAT
         conversationId = id
         editorId = null
+        editorBack = null
+        homeRoomFor = null
         memoryFocus = null
         chatInfoOpen = false
-        styleSamplesFor = null
     }
 
-    fun openEditor(id: String, page: AgentEditorPage = AgentEditorPage.PERSONA) {
+    fun openEditor(id: String, page: AgentEditorPage = AgentEditorPage.PERSONA, from: AgentEditorPage? = null) {
+        editorBack = from
         editorPage = page
         editorId = id
     }
 
-    fun openDream(from: AgentEditorPage) {
-        dreamBackPage = from
-        editorPage = AgentEditorPage.DREAM
+    /** 二级页返回：有父页就回父页，没有就离开编辑态。 */
+    fun closeEditorPage() {
+        val back = editorBack
+        if (back != null) {
+            editorBack = null
+            editorPage = back
+        } else {
+            editorId = null
+        }
     }
 
     fun openVoiceCall(id: String) {
         val active = graph.activeCallAgentId()
         startOutgoing = active == null
+        callVideo = false
+        callId = active ?: id
+    }
+
+    /** 视频通话：和语音同一条呼出路径，接通后自动开镜头。 */
+    fun openVideoCall(id: String) {
+        val active = graph.activeCallAgentId()
+        startOutgoing = active == null
+        callVideo = true
         callId = active ?: id
     }
 
@@ -188,6 +224,7 @@ fun LilyRoot(graph: AppGraph) {
             if (id != null) {
                 if (graph.conversation(id)?.call?.state?.value?.active == true) {
                     startOutgoing = false
+                    callVideo = false
                     callId = id
                 }
                 graph.openCall.compareAndSet(id, null)
@@ -209,25 +246,30 @@ fun LilyRoot(graph: AppGraph) {
             graph = graph,
             conversation = calling,
             startOutgoing = startOutgoing,
+            startWithCamera = callVideo,
             onOutgoingHandled = { startOutgoing = false },
             onMinimize = {
+                callVideo = false
                 callId = null
                 openConversation(calling.id)
             },
             onOpenSettings = {
                 calling.call.endCall()
                 startOutgoing = false
+                callVideo = false
                 callId = null
                 openContent(Tab.ME)
             },
             onOpenChat = {
                 calling.call.endCall()
                 startOutgoing = false
+                callVideo = false
                 callId = null
                 openConversation(calling.id)
             },
             onEnd = {
                 startOutgoing = false
+                callVideo = false
                 callId = null
                 openConversation(calling.id)
             },
@@ -270,7 +312,7 @@ fun LilyRoot(graph: AppGraph) {
                     enter = fadeIn(enterTween()) + slideInVertically(slideTween()) { it / 3 },
                     exit = fadeOut(exitTween()) + slideOutVertically(exitSlideTween()) { it / 3 },
                 ) {
-                    BottomBar(current = tab, onSelect = ::openContent)
+                    BottomBar(current = tab, onSelect = ::openContent, chatUnread = chatUnread)
                 }
             },
         ) { padding ->
@@ -285,6 +327,7 @@ fun LilyRoot(graph: AppGraph) {
                     val screenKey = when {
                         editor != null && editorPage == AgentEditorPage.PERSONA -> "agent-editor-${editor.id}"
                         editor != null -> "agent-${editor.id}-${editorPage.name}"
+                        homeRoomFor != null -> "home3d-$homeRoomFor"
                         conversation?.isPrimary == true -> Tab.CHAT.name
                         conversation != null -> "chat-${conversation.id}"
                         tab == Tab.CHAT -> "chat-list"
@@ -300,29 +343,57 @@ fun LilyRoot(graph: AppGraph) {
                                     portraitStore = editor.portrait,
                                     sceneryStore = editor.scenery,
                                     onSaveSettings = editor::saveSettings,
-                                    onBack = { editorId = null },
+                                    onBack = ::closeEditorPage,
                                     isPrimary = editor.isPrimary,
-                                    onOpenVoiceClone = { editorPage = AgentEditorPage.VOICE_CLONE },
+                                    onOpenVoiceClone = {
+                                        openEditor(editor.id, AgentEditorPage.VOICE_CLONE, from = AgentEditorPage.PERSONA)
+                                    },
+                                )
+                                AgentEditorPage.VOICE -> VoiceScreen(
+                                    graph = graph,
+                                    settings = settings,
+                                    onSaveSettings = editor::saveSettings,
+                                    onBack = ::closeEditorPage,
+                                    onOpenClone = {
+                                        openEditor(editor.id, AgentEditorPage.VOICE_CLONE, from = AgentEditorPage.VOICE)
+                                    },
                                 )
                                 AgentEditorPage.VOICE_CLONE -> VoiceCloneScreen(
                                     graph = graph,
                                     settings = settings,
                                     onSaveSettings = editor::saveSettings,
                                     isVoiceUsedElsewhere = { graph.isVoiceUsedByAnotherAgent(it, editor.id) },
-                                    onBack = { editorPage = AgentEditorPage.PERSONA },
+                                    onBack = ::closeEditorPage,
+                                    onOpenRecord = {
+                                        openEditor(editor.id, AgentEditorPage.VOICE_RECORD, from = AgentEditorPage.VOICE_CLONE)
+                                    },
+                                )
+                                AgentEditorPage.VOICE_RECORD -> VoiceCloneRecordScreen(
+                                    graph = graph,
+                                    settings = settings,
+                                    onBack = ::closeEditorPage,
+                                    onDone = ::closeEditorPage,
                                 )
                                 AgentEditorPage.COMPANIONSHIP -> CompanionshipScreen(
                                     graph = graph,
                                     conversation = editor,
-                                    onBack = { editorId = null },
-                                    onOpenRelationship = { editorPage = AgentEditorPage.RELATION },
-                                    onOpenMemory = { editorPage = AgentEditorPage.MEMORY },
-                                    onOpenCallRecords = { editorPage = AgentEditorPage.CALL_RECORDS },
-                                    onOpenDream = { openDream(AgentEditorPage.COMPANIONSHIP) },
+                                    onBack = ::closeEditorPage,
+                                    onOpenRelationship = {
+                                        openEditor(editor.id, AgentEditorPage.RELATION, from = AgentEditorPage.COMPANIONSHIP)
+                                    },
+                                    onOpenMemory = {
+                                        openEditor(editor.id, AgentEditorPage.MEMORY, from = AgentEditorPage.COMPANIONSHIP)
+                                    },
+                                    onOpenCallRecords = {
+                                        openEditor(editor.id, AgentEditorPage.CALL_RECORDS, from = AgentEditorPage.COMPANIONSHIP)
+                                    },
+                                    onOpenDream = {
+                                        openEditor(editor.id, AgentEditorPage.DREAM, from = AgentEditorPage.COMPANIONSHIP)
+                                    },
                                 )
                                 AgentEditorPage.RELATION -> RelationshipScreen(
                                     conversation = editor,
-                                    onBack = { editorPage = AgentEditorPage.COMPANIONSHIP },
+                                    onBack = ::closeEditorPage,
                                 )
                                 AgentEditorPage.MEMORY -> MemoryScreen(
                                     conversation = editor,
@@ -330,45 +401,105 @@ fun LilyRoot(graph: AppGraph) {
                                     onFocusConsumed = { memoryFocus = null },
                                     onBack = {
                                         memoryFocus = null
-                                        if (tab == Tab.FEED) editorId = null
-                                        else editorPage = AgentEditorPage.COMPANIONSHIP
+                                        closeEditorPage()
                                     },
-                                    onOpenDream = { openDream(AgentEditorPage.MEMORY) },
                                 )
                                 AgentEditorPage.DREAM -> DreamScreen(
                                     conversation = editor,
-                                    onBack = { editorPage = dreamBackPage },
+                                    onBack = ::closeEditorPage,
                                 )
                                 AgentEditorPage.CALL_RECORDS -> CallRecordsScreen(
                                     conversation = editor,
-                                    onBack = { editorPage = AgentEditorPage.COMPANIONSHIP },
+                                    onBack = ::closeEditorPage,
                                     onCallBack = { openVoiceCall(editor.id) },
+                                )
+                                AgentEditorPage.ROLE_SETTINGS -> RoleSettingsScreen(
+                                    graph = graph,
+                                    conversationId = editor.id,
+                                    onBack = ::closeEditorPage,
+                                    onOpenPersona = {
+                                        openEditor(editor.id, AgentEditorPage.PERSONA, from = AgentEditorPage.ROLE_SETTINGS)
+                                    },
+                                    onOpenVoice = {
+                                        openEditor(editor.id, AgentEditorPage.VOICE, from = AgentEditorPage.ROLE_SETTINGS)
+                                    },
+                                    onOpenCatchphrases = {
+                                        openEditor(editor.id, AgentEditorPage.CATCHPHRASES, from = AgentEditorPage.ROLE_SETTINGS)
+                                    },
+                                    onOpenBackground = {
+                                        openEditor(editor.id, AgentEditorPage.BACKGROUND, from = AgentEditorPage.ROLE_SETTINGS)
+                                    },
+                                    onOpenCompanionship = {
+                                        openEditor(editor.id, AgentEditorPage.COMPANIONSHIP, from = AgentEditorPage.ROLE_SETTINGS)
+                                    },
+                                    onOpenPhotos = {
+                                        openEditor(editor.id, AgentEditorPage.ROLE_PHOTOS, from = AgentEditorPage.ROLE_SETTINGS)
+                                    },
+                                    onOpenPosts = {
+                                        openEditor(editor.id, AgentEditorPage.ROLE_POSTS, from = AgentEditorPage.ROLE_SETTINGS)
+                                    },
+                                    onOpenAppearanceRefs = {
+                                        openEditor(editor.id, AgentEditorPage.ROLE_REFS, from = AgentEditorPage.ROLE_SETTINGS)
+                                    },
+                                )
+                                AgentEditorPage.ROLE_PHOTOS -> RolePhotosScreen(
+                                    graph = graph,
+                                    conversationId = editor.id,
+                                    onBack = ::closeEditorPage,
+                                )
+                                AgentEditorPage.ROLE_POSTS -> RolePostsScreen(
+                                    graph = graph,
+                                    conversationId = editor.id,
+                                    onBack = ::closeEditorPage,
+                                )
+                                AgentEditorPage.ROLE_REFS -> RoleAppearanceRefsScreen(
+                                    graph = graph,
+                                    conversationId = editor.id,
+                                    onBack = ::closeEditorPage,
+                                )
+                                AgentEditorPage.BACKGROUND -> AgentBackgroundScreen(
+                                    graph = graph,
+                                    conversationId = editor.id,
+                                    onBack = ::closeEditorPage,
+                                )
+                                AgentEditorPage.CATCHPHRASES -> CatchphraseScreen(
+                                    graph = graph,
+                                    conversationId = editor.id,
+                                    onBack = ::closeEditorPage,
+                                )
+                                AgentEditorPage.MY_PERSONAS -> MyPersonasScreen(
+                                    graph = graph,
+                                    onBack = ::closeEditorPage,
+                                    onOpenEdit = { id ->
+                                        myPersonaEditNew = id == null
+                                        myPersonaEditId = id
+                                        openEditor(editor.id, AgentEditorPage.MY_PERSONA_EDIT, from = AgentEditorPage.MY_PERSONAS)
+                                    },
+                                )
+                                AgentEditorPage.MY_PERSONA_EDIT -> MyPersonaEditScreen(
+                                    personaId = myPersonaEditId.takeUnless { myPersonaEditNew },
+                                    onBack = ::closeEditorPage,
                                 )
                             }
                         } else when (tab) {
                             Tab.CHAT -> if (conversation != null) {
-                                if (roleHomeFor != null) {
+                                if (homeRoomFor != null) {
+                                    HomeRoomPage(
+                                        roleId = homeRoomFor!!,
+                                        onBack = { homeRoomFor = null },
+                                    )
+                                } else if (roleHomeFor != null) {
                                     RoleHomeScreen(
                                         graph,
                                         conversationId = roleHomeFor!!,
                                         onBack = { roleHomeFor = null },
-                                        onOpenChat = { roleHomeFor = null },
+                                        onOpenCompanionship = { openEditor(roleHomeFor!!, AgentEditorPage.COMPANIONSHIP) },
+                                        onOpenMemory = { openEditor(roleHomeFor!!, AgentEditorPage.MEMORY) },
+                                        onOpenCallRecords = { openEditor(roleHomeFor!!, AgentEditorPage.CALL_RECORDS) },
+                                        onOpenDream = { openEditor(roleHomeFor!!, AgentEditorPage.DREAM) },
+                                        onOpenRoleSettings = { openEditor(roleHomeFor!!, AgentEditorPage.ROLE_SETTINGS) },
+                                        onOpenPosts = { openEditor(roleHomeFor!!, AgentEditorPage.ROLE_POSTS) },
                                     )
-                                } else if (agentBackgroundFor != null) {
-                                    AgentBackgroundScreen(
-                                        graph,
-                                        conversationId = agentBackgroundFor!!,
-                                        onBack = { agentBackgroundFor = null },
-                                    )
-                                } else if (styleSamplesFor != null) {
-                                    // 语气示例按角色分开：这一页只管这一个角色的池子。
-                                    graph.conversation(styleSamplesFor!!)?.let { role ->
-                                        StyleSamplesScreen(
-                                            graph,
-                                            conversation = role,
-                                            onBack = { styleSamplesFor = null },
-                                        )
-                                    }
                                 } else if (chatInfoOpen) {
                                     ChatInfoScreen(
                                         graph,
@@ -376,19 +507,12 @@ fun LilyRoot(graph: AppGraph) {
                                         onBack = { chatInfoOpen = false },
                                         // 只看和只改分开：主页留在聊天信息这一层之上，返回回到聊天信息。
                                         onOpenHome = { roleHomeFor = conversation.id },
-                                        onOpenRoleSettings = { openEditor(conversation.id) },
-                                        onOpenCompanionship = {
-                                            chatInfoOpen = false
-                                            openEditor(conversation.id, AgentEditorPage.COMPANIONSHIP)
-                                        },
-                                        onOpenAppearance = {
-                                            chatInfoOpen = false
-                                            agentBackgroundFor = conversation.id
-                                        },
-                                        onOpenStyleSamples = {
-                                            chatInfoOpen = false
-                                            styleSamplesFor = conversation.id
-                                        },
+                                        onOpenRoleSettings = { openEditor(conversation.id, AgentEditorPage.ROLE_SETTINGS) },
+                                        onOpenCompanionship = { openEditor(conversation.id, AgentEditorPage.COMPANIONSHIP) },
+                                        onOpenMemory = { openEditor(conversation.id, AgentEditorPage.MEMORY) },
+                                        onOpenAppearance = { openEditor(conversation.id, AgentEditorPage.BACKGROUND) },
+                                        onOpenCatchphrases = { openEditor(conversation.id, AgentEditorPage.CATCHPHRASES) },
+                                        onOpenMyPersonas = { openEditor(conversation.id, AgentEditorPage.MY_PERSONAS) },
                                         onDeleted = {
                                             chatInfoOpen = false
                                             openContent(Tab.CHAT)
@@ -403,7 +527,9 @@ fun LilyRoot(graph: AppGraph) {
                                     onOpenAgentSettings = { openEditor(conversation.id) },
                                     onOpenCompanionship = { openEditor(conversation.id, AgentEditorPage.COMPANIONSHIP) },
                                     onOpenHome = { roleHomeFor = conversation.id },
-                                    onCall = { openVoiceCall(conversation.id) },
+                                    onOpenHomeRoom = { homeRoomFor = conversation.id },
+                                    onVoiceCall = { openVoiceCall(conversation.id) },
+                                    onVideoCall = { openVideoCall(conversation.id) },
                                     onOpenChatInfo = { chatInfoOpen = true },
                                     onViewImage = { image -> viewing = image?.let { conversation to it } },
                                 )
@@ -542,40 +668,58 @@ private fun PersistenceBanner(modifier: Modifier = Modifier) {
     }
 }
 
-/** 动态、聊天列表和我的共用主导航的选中态。 */
+/** 3D 小家整页：每个角色按自己的 roleId 创建独立的房间 ViewModel。 */
 @Composable
-internal fun BottomBar(current: Tab, onSelect: (Tab) -> Unit) {
+private fun HomeRoomPage(roleId: String, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    // 显式传 scope——这里不是通过 ViewModelProvider 拿的 ViewModel，viewModelScope 不存在。
+    val viewModel = remember(roleId) {
+        dev.lily.app.home.HomeRoomViewModel(
+            roleId = roleId,
+            store = dev.lily.app.home.HomeRoomStore(context.filesDir),
+            scope = scope,
+        )
+    }
+    DisposableEffect(roleId) {
+        onDispose { viewModel.onClearedRoom() }
+    }
+    BackHandler(onBack = onBack)
+    Home3dScreen(viewModel = viewModel, onBack = onBack, embeddedInLilyRoot = false)
+}
+
+/** 聊天、动态、我的共用主导航：只有图标，选中态是图标下方的 4dp 墨点。 */
+@Composable
+internal fun BottomBar(current: Tab, onSelect: (Tab) -> Unit, chatUnread: Boolean = false) {
     val palette = LocalLilyPalette.current
     Column(
         Modifier.fillMaxWidth().background(palette.surface).navigationBarsPadding(),
     ) {
         HorizontalDivider(color = palette.line)
         Row(
-            Modifier.fillMaxWidth().height(SizeTokens.navHeight).padding(horizontal = Space.lg).selectableGroup(),
+            Modifier.fillMaxWidth().height(SizeTokens.navHeight).selectableGroup(),
         ) {
             val itemSize = Modifier.weight(1f).fillMaxHeight()
-            val feedSelected = current == Tab.FEED
-            val chatSelected = current == Tab.CHAT
-            val meSelected = current == Tab.ME
             BarItem(
-                icon = if (feedSelected) Icons.Filled.DynamicFeed else Tab.FEED.icon,
-                label = stringResource(Tab.FEED.label),
-                modifier = itemSize,
-                isSelected = feedSelected,
-                onClick = { onSelect(Tab.FEED) },
-            )
-            BarItem(
-                icon = if (chatSelected) Icons.AutoMirrored.Filled.Chat else Tab.CHAT.icon,
+                icon = Tab.CHAT.icon,
                 label = stringResource(Tab.CHAT.label),
                 modifier = itemSize,
-                isSelected = chatSelected,
+                isSelected = current == Tab.CHAT,
+                showDot = chatUnread,
                 onClick = { onSelect(Tab.CHAT) },
             )
             BarItem(
-                icon = if (meSelected) Icons.Filled.Person else Tab.ME.icon,
+                icon = Tab.FEED.icon,
+                label = stringResource(Tab.FEED.label),
+                modifier = itemSize,
+                isSelected = current == Tab.FEED,
+                onClick = { onSelect(Tab.FEED) },
+            )
+            BarItem(
+                icon = Tab.ME.icon,
                 label = stringResource(Tab.ME.label),
                 modifier = itemSize,
-                isSelected = meSelected,
+                isSelected = current == Tab.ME,
                 onClick = { onSelect(Tab.ME) },
             )
         }
@@ -589,6 +733,7 @@ private fun BarItem(
     modifier: Modifier,
     isSelected: Boolean,
     onClick: () -> Unit,
+    showDot: Boolean = false,
 ) {
     val palette = LocalLilyPalette.current
     Box(
@@ -599,16 +744,29 @@ private fun BarItem(
         }.pressClick(pressedScale = 0.96f, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            icon,
-            contentDescription = null,
-            tint = if (isSelected) palette.ink else palette.ink2,
-            modifier = Modifier.size(IconSize.nav),
-        )
-        if (isSelected) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Box {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = if (isSelected) palette.ink else palette.ink3,
+                    modifier = Modifier.size(IconSize.nav),
+                )
+                if (showDot) {
+                    // 未读：图标右上角 8dp 红点。
+                    Box(
+                        Modifier.align(Alignment.TopEnd)
+                            .offset(x = 3.dp, y = (-3).dp)
+                            .size(SizeTokens.unreadDot)
+                            .background(palette.danger, CircleShape),
+                    )
+                }
+            }
             Box(
-                Modifier.align(Alignment.BottomCenter).padding(bottom = 7.dp)
-                    .size(width = 14.dp, height = 2.dp).background(palette.accent, CircleShape),
+                Modifier.size(4.dp).background(if (isSelected) palette.ink else Color.Transparent, CircleShape),
             )
         }
     }

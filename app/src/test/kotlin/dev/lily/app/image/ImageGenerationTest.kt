@@ -427,6 +427,50 @@ class ImageGenerationTest {
         assertNull(images.notice.value)
     }
 
+    @Test
+    fun receiptIsSentOnlyAfterImageIsPosted() = runBlocking {
+        val root = createTempDirectory("chat-image-receipt").toFile()
+        val posted = mutableListOf<String>()
+        val images = ChatImages(
+            settings = { dev.lily.app.settings.roleSettings(base = AppSettings(image = ImageSettings(enabled = true))) },
+            items = { emptyList() },
+            portraitFile = { null },
+            store = ChatImageStore(File(root, "images")),
+            post = { posted += it },
+            generate = { _, _ -> "generated".toByteArray() },
+            promptFor = { _, _, _ -> "prompt" },
+        )
+
+        val receipt = images.send("本人腹肌对镜自拍", selfie = true)
+        assertTrue(receipt.sent)
+        assertEquals("sent", receipt.status)
+        assertEquals(1, posted.size)
+        assertTrue(receipt.toToolResult().contains("\"sent\":true"))
+        assertTrue(receipt.toToolResult().contains("image_id"))
+    }
+
+    @Test
+    fun failureReceiptIsNotSentAndContainsRealReason() = runBlocking {
+        val root = createTempDirectory("chat-image-failure").toFile()
+        var posted = 0
+        val images = ChatImages(
+            settings = { dev.lily.app.settings.roleSettings(base = AppSettings(image = ImageSettings(enabled = true))) },
+            items = { emptyList() },
+            portraitFile = { null },
+            store = ChatImageStore(File(root, "images")),
+            post = { posted++ },
+            generate = { _, _ -> throw ImageGenerationException("model-x", "HTTP 400：审核未通过") },
+            promptFor = { _, _, _ -> "prompt" },
+        )
+
+        val receipt = images.send("不合规画面", selfie = true)
+        assertFalse(receipt.sent)
+        assertEquals("failed", receipt.status)
+        assertEquals(0, posted)
+        assertTrue(receipt.toToolResult().contains("HTTP 400"))
+        assertTrue(receipt.toToolResult().contains("\"sent\":false"))
+    }
+
     /** 回同一份 JSON 的最小 HTTP 桩（可接多次请求），避免额外测试依赖。 */
     private fun stubServer(
         json: String,

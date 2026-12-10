@@ -11,7 +11,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -109,6 +108,8 @@ internal fun CallScreen(
     graph: AppGraph,
     conversation: AppGraph.Conversation,
     startOutgoing: Boolean,
+    /** 视频通话：接通后自动打开「给她看」的镜头；角色不会出画面。 */
+    startWithCamera: Boolean = false,
     onOutgoingHandled: () -> Unit,
     onMinimize: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -217,6 +218,10 @@ internal fun CallScreen(
     LaunchedEffect(state.watching) {
         if (!state.watching) cameraOpen = false
     }
+    // 视频通话：接通后自动开镜头；语音通话不受影响。
+    LaunchedEffect(startWithCamera, state.connected) {
+        if (startWithCamera && state.connected && !state.watching) beginWatch()
+    }
     DisposableEffect(Unit) {
         onDispose {
             controller.stopWatching()
@@ -242,9 +247,9 @@ internal fun CallScreen(
     val name = settings.persona.nameOr(stringResource(R.string.app_name))
     val palette = LocalLilyPalette.current
     // 通话页不再自带调色板：背景、控制键、挂断全部取自 DesignTokens。
-    val background = palette.surfaceLow
+    val background = palette.surface2
     val controlColor = palette.surface2
-    val hangupColor = palette.callHangup
+    val hangupColor = palette.danger
 
     Box(Modifier.fillMaxSize().background(background)) {
         Column(
@@ -286,24 +291,24 @@ internal fun CallScreen(
             when {
                 ringing -> Column(
                     Modifier.fillMaxWidth()
-                        .padding(start = Space.xl, end = Space.xl, top = Space.md, bottom = if (compact) Space.block else 64.dp),
+                        .padding(start = Space.xl, end = Space.xl, top = Space.lg, bottom = if (compact) Space.xxl else 64.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     if (incoming) {
                         // 只在这条分支出现接听 / 拒接；呼出永远没有「接通」。
-                        Row(horizontalArrangement = Arrangement.spacedBy(96.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(Space.group)) {
                             CallPrimary(
                                 color = hangupColor,
                                 icon = Icons.Outlined.CallEnd,
                                 label = "拒接",
-                                iconTint = palette.callHangupInk,
+                                iconTint = palette.accentInk,
                                 onClick = ::hangUp,
                             )
                             CallPrimary(
-                                color = palette.callAccept,
+                                color = palette.ink,
                                 icon = Icons.Outlined.Call,
                                 label = stringResource(R.string.call_answer),
-                                iconTint = palette.callAcceptInk,
+                                iconTint = palette.accentInk,
                                 onClick = {
                                     if (mic.granted) controller.connectNow()
                                     else {
@@ -318,14 +323,14 @@ internal fun CallScreen(
                             color = hangupColor,
                             icon = Icons.Outlined.CallEnd,
                             label = stringResource(R.string.cancel),
-                            iconTint = palette.callHangupInk,
+                            iconTint = palette.accentInk,
                             onClick = ::hangUp,
                         )
                     }
                 }
                 state.active -> Column(
                     Modifier.fillMaxWidth()
-                        .padding(start = Space.xl, end = Space.xl, top = Space.md, bottom = if (compact) Space.block else 48.dp),
+                        .padding(start = Space.xl, end = Space.xl, top = Space.lg, bottom = if (compact) Space.xxl else 48.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(Space.group)) {
@@ -375,14 +380,14 @@ internal fun CallScreen(
                         color = hangupColor,
                         icon = Icons.Outlined.CallEnd,
                         label = stringResource(R.string.call_hangup),
-                        iconTint = palette.callHangupInk,
+                        iconTint = palette.accentInk,
                         onClick = ::hangUp,
                     )
                 }
                 else -> Row(
                     Modifier.fillMaxWidth()
-                        .padding(start = Space.xl, end = Space.xl, top = Space.md, bottom = if (compact) Space.block else 48.dp),
-                    horizontalArrangement = Arrangement.spacedBy(Space.md),
+                        .padding(start = Space.xl, end = Space.xl, top = Space.lg, bottom = if (compact) Space.xxl else 48.dp),
+                    horizontalArrangement = Arrangement.spacedBy(Space.lg),
                 ) {
                     Button(
                         onClick = onEnd,
@@ -445,6 +450,9 @@ private fun CallHeader(
     LilyTopBar(
         // 名字和状态都在舞台里，顶栏只保留收起和字幕两个动作。
         title = "",
+        // 与通话舞台同色、不画分隔线：顶部不能再像普通二级页那样压一条白栏。
+        background = palette.surface2,
+        divider = false,
         onBack = if (inVoiceMode) onMinimize else null,
         action = if (inVoiceMode) {
             {
@@ -496,7 +504,7 @@ private fun WaitingStage(graph: AppGraph, portrait: dev.lily.app.portrait.Portra
                 style = MaterialTheme.typography.bodySmall,
                 color = if (state.missed) palette.ink2 else palette.danger,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = Space.md),
+                modifier = Modifier.padding(top = Space.lg),
             )
         }
     }
@@ -513,45 +521,30 @@ private fun VoiceStage(
 ) {
     val palette = LocalLilyPalette.current
     val speaking = state.phase == CallState.Phase.SPEAKING
-    // 音量只在绘制阶段读取，并用一个低速低通值，避免麦克风样本让画面抖动。
-    val level = controller.level.collectAsStateWithLifecycle()
-    val smoothed = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            val target = level.value.coerceIn(0f, 1f)
-            smoothed.floatValue += (target - smoothed.floatValue) * 0.18f
-            kotlinx.coroutines.delay(80)
-        }
-    }
+    val spectrum = controller.spectrum.collectAsStateWithLifecycle()
     val interrupt = if (speaking) {
         Modifier.clickable(onClickLabel = "打断语音", role = Role.Button, onClick = controller::interrupt)
     } else {
         Modifier
     }
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        CallTopStatus(
+            state = state,
+            palette = palette,
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = Space.xl),
+        )
         Column(
-            Modifier.padding(horizontal = Space.xl),
+            Modifier.align(Alignment.Center).padding(horizontal = Space.xl),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // 舞台只有一个主角：角色的头像和光环。听 / 想 / 说都靠光环的呼吸与明暗表达。
+            // 舞台只有一个主角：这颗圆。听 / 想 / 说都靠圆内波形与三点呼吸表达。
             Box(
-                Modifier.size(176.dp).then(interrupt),
+                Modifier.size(168.dp).then(interrupt),
                 contentAlignment = Alignment.Center,
             ) {
-                PresenceHalo(
-                    phase = state.phase,
-                    muted = state.muted,
-                    level = smoothed.floatValue,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                PortraitAvatar(
-                    graph = graph,
-                    size = SizeTokens.avatarStage,
-                    modifier = Modifier.clip(CircleShape),
-                    store = portrait,
-                )
+                CallOrb(phase = state.phase, spectrum = spectrum.value)
             }
-            Spacer(Modifier.height(Space.xl))
+            Spacer(Modifier.height(20.dp))
             Text(
                 name,
                 style = TextStyle(fontSize = TypeScale.title.size, lineHeight = TypeScale.title.line),
@@ -590,14 +583,14 @@ private fun VoiceStage(
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.danger,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(top = Space.md).clickable { controller.dismissMessage() },
+                    modifier = Modifier.padding(top = Space.lg).clickable { controller.dismissMessage() },
                 )
             }
         }
     }
 }
 
-/** 名字下面只放事实：连接中转圈，接通后显示时长，其余留空。 */
+/** 名字下面只放事实：连接中转圈，其余写一句角色在做什么。 */
 @Composable
 private fun CallStatusLine(state: CallState, palette: LilyPalette) {
     when {
@@ -605,70 +598,103 @@ private fun CallStatusLine(state: CallState, palette: LilyPalette) {
             modifier = Modifier.size(IconSize.sm),
             color = palette.ink2,
         )
-        state.connected -> {
-            var seconds by remember(state.connectedAt) { mutableStateOf(0L) }
-            LaunchedEffect(state.connectedAt) {
-                while (true) {
-                    seconds = ((System.currentTimeMillis() - state.connectedAt) / 1000).coerceAtLeast(0)
-                    kotlinx.coroutines.delay(1000)
-                }
-            }
-            Text(
-                "%02d:%02d".format(seconds / 60, seconds % 60),
-                style = TextStyle(
-                    fontSize = TypeScale.body.size,
-                    lineHeight = TypeScale.body.line,
-                    fontFeatureSettings = "tnum",
-                ),
-                color = palette.ink2,
+        state.phase == CallState.Phase.THINKING || state.phase == CallState.Phase.TRANSCRIBING -> Text(
+            stringResource(R.string.call_thinking),
+            style = TextStyle(
+                fontSize = TypeScale.caption.size,
+                lineHeight = TypeScale.caption.line,
+            ),
+            color = palette.ink3,
+            textAlign = TextAlign.Center,
+        )
+        else -> Text(
+            phaseDescription(state.phase, muted = false),
+            style = TextStyle(
+                fontSize = TypeScale.caption.size,
+                lineHeight = TypeScale.caption.line,
+            ),
+            color = palette.ink3,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+/** 顶部只有状态小字：通话中 · MM:SS。 */
+@Composable
+private fun CallTopStatus(state: CallState, palette: LilyPalette, modifier: Modifier = Modifier) {
+    var seconds by remember(state.connectedAt) { mutableStateOf(0L) }
+    LaunchedEffect(state.connectedAt) {
+        while (true) {
+            seconds = ((System.currentTimeMillis() - state.connectedAt) / 1000).coerceAtLeast(0)
+            kotlinx.coroutines.delay(1000)
+        }
+    }
+    Text(
+        "通话中 · %02d:%02d".format(seconds / 60, seconds % 60),
+        style = TextStyle(
+            fontSize = TypeScale.caption.size,
+            lineHeight = TypeScale.caption.line,
+            fontFeatureSettings = "tnum",
+        ),
+        color = palette.ink3,
+        textAlign = TextAlign.Center,
+        modifier = modifier,
+    )
+}
+
+/** 通话页中间那颗圆：听是黑底白波形，想是三点呼吸，说是浅灰底黑波形。 */
+@Composable
+private fun CallOrb(phase: CallState.Phase, spectrum: FloatArray, modifier: Modifier = Modifier) {
+    val palette = LocalLilyPalette.current
+    val listening = phase == CallState.Phase.LISTENING
+    val speaking = phase == CallState.Phase.SPEAKING
+    val thinking = phase == CallState.Phase.THINKING || phase == CallState.Phase.TRANSCRIBING
+    Box(
+        modifier
+            .size(168.dp)
+            .clip(CircleShape)
+            .background(if (listening) palette.accent else palette.surface2),
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            listening -> WaveformBars(color = palette.accentInk, spectrum = spectrum)
+            speaking -> WaveformBars(color = palette.ink, spectrum = spectrum)
+            thinking -> PulsingDots(dotSize = 8.dp, gap = 6.dp, color = palette.ink3, description = "在想")
+            else -> SpinningArc(size = IconSize.lg, color = palette.ink2, description = "正在连接")
+        }
+    }
+}
+
+/**
+ * 圆内的七段真实声纹：每根柱子对应一个频段，高度只由当前 PCM 频谱决定。
+ * 安静时保留 6dp 的短柱作为静止形态；不再叠加固定的呼吸波，避免看起来像假跳。
+ */
+@Composable
+private fun WaveformBars(color: Color, spectrum: FloatArray, modifier: Modifier = Modifier) {
+    Row(
+        modifier,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        repeat(7) { i ->
+            val energy = spectrum.getOrElse(i) { 0f }.coerceIn(0f, 1f)
+            val h = (6.dp + 46.dp * energy).coerceAtMost(52.dp)
+            Box(
+                Modifier
+                    .width(3.dp)
+                    .height(h)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(color),
             )
         }
     }
 }
 
-/** 头像外的两圈柔光：听是 2.4s、想是 3.6s、说是 1.15s，静音时收住。 */
-@Composable
-private fun PresenceHalo(
-    phase: CallState.Phase,
-    muted: Boolean,
-    level: Float,
-    modifier: Modifier = Modifier,
-) {
-    val palette = LocalLilyPalette.current
-    val motion = LocalMotionEnabled.current
-    val period = when (phase) {
-        CallState.Phase.SPEAKING -> 1150
-        CallState.Phase.LISTENING -> 2400
-        else -> 3600
-    }
-    val t = rememberBreathingPhase(period, motion)
-    val wave = 0.5f - 0.5f * kotlin.math.cos(t * 2f * Math.PI.toFloat())
-    val breath = 0.62f + 0.18f * wave
-    val boost = if (phase == CallState.Phase.SPEAKING || phase == CallState.Phase.LISTENING) {
-        level * 0.06f
-    } else {
-        0f
-    }
-    val radius = if (muted) 0.66f else (breath + boost).coerceIn(0.6f, 0.88f)
-    Canvas(modifier) {
-        val r = size.minDimension / 2f * radius
-        drawCircle(
-            color = palette.accent.copy(alpha = 0.10f + (radius - 0.62f) * 0.22f),
-            radius = r,
-        )
-        drawCircle(
-            color = palette.accent.copy(alpha = 0.22f + (radius - 0.62f) * 0.35f),
-            radius = r,
-            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5.dp.toPx()),
-        )
-    }
-}
-
 /** 状态由图形承担，但读屏软件仍然需要一句话，所以这里把阶段翻译成语音描述。 */
 private fun phaseDescription(phase: CallState.Phase, muted: Boolean): String = when {
-    phase == CallState.Phase.SPEAKING -> "正在说话"
+    phase == CallState.Phase.SPEAKING -> "正在说"
     phase == CallState.Phase.CONNECTING -> "正在连接"
-    phase == CallState.Phase.THINKING || phase == CallState.Phase.TRANSCRIBING -> "正在回应"
+    phase == CallState.Phase.THINKING || phase == CallState.Phase.TRANSCRIBING -> "在想"
     muted -> "麦克风已静音"
     else -> "正在听你说"
 }
@@ -683,7 +709,7 @@ private fun CallCaptions(state: CallState, name: String) {
     LilyCard(
         modifier = Modifier.fillMaxWidth().padding(horizontal = Space.xl, vertical = Space.sm),
     ) {
-        Column(Modifier.padding(Space.md).semantics { liveRegion = LiveRegionMode.Polite }) {
+        Column(Modifier.padding(Space.lg).semantics { liveRegion = LiveRegionMode.Polite }) {
             Text(if (showReply) name else if (heard != null) "你" else "字幕", style = MaterialTheme.typography.labelMedium)
             Text(
                 (if (showReply) reply else heard) ?: "开始说话后，字幕会显示在这里。",
@@ -707,7 +733,7 @@ private fun CallControl(
     onClick: () -> Unit,
 ) {
     CallButton(
-        diameter = 56.dp,
+        diameter = 64.dp,
         iconSize = IconSize.xl,
         color = color,
         icon = icon,
@@ -727,8 +753,8 @@ private fun CallPrimary(
     onClick: () -> Unit,
 ) {
     CallButton(
-        diameter = 72.dp,
-        iconSize = 30.dp,
+        diameter = 64.dp,
+        iconSize = IconSize.xl,
         color = color,
         icon = icon,
         label = label,
@@ -749,7 +775,6 @@ private fun CallButton(
     onClick: () -> Unit,
     haptic: Boolean = false,
 ) {
-    val palette = LocalLilyPalette.current
     val motion = LocalMotionEnabled.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -759,9 +784,11 @@ private fun CallButton(
         label = "call-press",
     )
     val hapticFeedback = LocalHapticFeedback.current
-    Column(
-        Modifier.widthIn(min = diameter)
-            .clip(RoundedCornerShape(Radius.md))
+    Box(
+        Modifier.size(diameter)
+            .clip(CircleShape)
+            .background(color)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
             .clickable(
                 interactionSource = interaction,
                 indication = LocalIndication.current,
@@ -770,27 +797,10 @@ private fun CallButton(
             ) {
                 if (haptic) hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                 onClick()
-            }
-            .padding(vertical = Space.xs),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(Space.sm),
+            },
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier.size(diameter)
-                .graphicsLayer { scaleX = scale; scaleY = scale }
-                .background(color, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(iconSize))
-        }
-        Text(
-            label,
-            style = TextStyle(fontSize = TypeScale.label.size, lineHeight = TypeScale.label.line),
-            color = palette.ink,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Icon(icon, contentDescription = label, tint = iconTint, modifier = Modifier.size(iconSize))
     }
 }
 
@@ -798,7 +808,7 @@ private fun CallButton(
 private fun BannerText(text: String, action: String, onClick: () -> Unit) {
     LilyInlineNotice(
         text = text,
-        modifier = Modifier.padding(top = Space.md),
+        modifier = Modifier.padding(top = Space.lg),
         actionLabel = action,
         onAction = onClick,
     )
@@ -870,7 +880,7 @@ private fun VisionOverlay(
         }
         Row(
             Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = Space.xl),
-            horizontalArrangement = Arrangement.spacedBy(Space.md),
+            horizontalArrangement = Arrangement.spacedBy(Space.lg),
         ) {
             VisionPill(Icons.Outlined.SwitchCamera, "换镜头", onToggleLens)
             VisionPill(Icons.Outlined.Close, "先不看了", onStop)

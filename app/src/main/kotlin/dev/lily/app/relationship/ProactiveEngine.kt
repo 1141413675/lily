@@ -21,8 +21,8 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
-import java.io.File
 import java.time.ZoneId
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -41,8 +41,9 @@ class ProactiveEngine(
     private val uiVisible: StateFlow<Boolean>,
     /** 昵称为空时用的回退名（当前应用名），避免主动消息里写死旧默认名。 */
     private val appName: String,
-    /** 每次检查的结论落在这里（`<files>/proactive/last-decision.json`），logcat 被系统日志淹没时也能事后看。 */
-    private val decisionFile: File? = null,
+    /** 每次检查的感知快照、阶段与终态；null 表示旧测试装配不写运行记录。 */
+    private val traceStore: ProactiveTraceStore? = null,
+    private val agentId: String = "",
     private val clock: () -> Long = System::currentTimeMillis,
     /** 用户生日（`yyyy-MM-dd`）；空串表示没填，生日当天就不动作。 */
     private val myBirthday: () -> String = { "" },
@@ -69,19 +70,88 @@ class ProactiveEngine(
 ) {
     private val running = AtomicBoolean(false)
 
+    /** 一次检查的可变运行上下文；只有 finish 后才成为不可变记录。 */
+    private inner class RunSession(val source: ProactiveSource, val startedAt: Long) {
+        val runId = UUID.randomUUID().toString()
+        val stages = mutableListOf<ProactiveTraceEvent>()
+        var perception: ProactivePerception? = null
+        var diagnosis: ProactiveDiagnosis? = null
+        var chatAppended = false
+        var notification = ProactiveNotificationStatus.NOT_REQUIRED
+        var finished = false
+
+        init {
+            stage("start", source.name.lowercase())
+            traceStore?.start(snapshot())
+        }
+
+        fun stage(name: String, detail: String = "") {
+            stages += ProactiveTraceEvent(clock(), name, detail.take(300))
+            traceStore?.start(snapshot())
+        }
+
+        fun snapshot(
+            action: ProactiveAction? = null,
+            conclusion: String = "",
+            error: String? = null,
+            text: String? = null,
+        ) = ProactiveRunRecord(
+            runId = runId,
+            agentId = agentId,
+            source = source,
+            startedAt = startedAt,
+            status = if (finished) ProactiveRunRecord.STATUS_FINISHED else ProactiveRunRecord.STATUS_RUNNING,
+            action = action,
+            conclusion = conclusion,
+            trigger = diagnosis?.trigger,
+            blocker = diagnosis?.blocker,
+            opportunityKey = diagnosis?.opportunityKey ?: perception?.lastOpportunityKey,
+            perception = perception,
+            diagnosis = diagnosis,
+            stages = stages.toList(),
+            chatAppended = chatAppended,
+            notificationShown = notification == ProactiveNotificationStatus.SHOWN,
+            notification = notification,
+            error = error,
+            text = text,
+        ).let { record ->
+            if (!finished) record else record.copy(
+                finishedAt = clock(),
+                durationMs = (clock() - startedAt).coerceAtLeast(0),
+            )
+        }
+
+        fun finish(action: ProactiveAction, conclusion: String, error: String? = null, text: String? = null) {
+            if (finished) return
+            finished = true
+            stage("finish", conclusion)
+            val record = snapshot(action, conclusion, error, text)
+            traceStore?.finish(record)
+            log("PROACTIVE_DECISION runId=$runId action=$action conclusion=$conclusion")
+        }
+    }
+
     /** Called by the situational alarm and by the relationship screen's "现在检查一次". */
-    fun check(onDone: () -> Unit = {}) {
+    fun check(source: ProactiveSource = ProactiveSource.ALARM, onDone: () -> Unit = {}) {
         if (!running.compareAndSet(false, true)) {
             onDone()
             return
         }
         scope.launch {
+            val run = RunSession(source, clock())
             try {
-                runOpportunity()
+                runOpportunity(run)
+                if (!run.finished) run.finish(ProactiveAction.SKIPPED, "completed-without-explicit-action")
             } catch (e: CancellationException) {
+                run.finish(ProactiveAction.INCOMPLETE, "cancelled", e.javaClass.simpleName)
                 throw e
             } catch (e: Exception) {
                 log("proactive: skipped (${e.javaClass.simpleName})")
+                run.finish(
+                    ProactiveAction.FAILED,
+                    "exception:${e.javaClass.simpleName}",
+                    e.message?.take(500) ?: e.javaClass.simpleName,
+                )
             } finally {
                 running.set(false)
                 onDone()
@@ -103,12 +173,16 @@ class ProactiveEngine(
             return
         }
         scope.launch {
+            val run = RunSession(ProactiveSource.HOOK_WATCHDOG, clock())
             try {
-                runOnce(hooksOnly = true)
+                runOnce(run, hooksOnly = true)
+                if (!run.finished) run.finish(ProactiveAction.SKIPPED, "completed-without-explicit-action")
             } catch (e: CancellationException) {
+                run.finish(ProactiveAction.INCOMPLETE, "cancelled", e.javaClass.simpleName)
                 throw e
             } catch (e: Exception) {
                 log("hook: skipped (${e.javaClass.simpleName})")
+                run.finish(ProactiveAction.FAILED, "exception:${e.javaClass.simpleName}", e.message?.take(500))
             } finally {
                 running.set(false)
                 onDone()
@@ -121,12 +195,29 @@ class ProactiveEngine(
      *
      * 没有由头就不调用模型；有由头也可能沉默。沉默同样落事件流，方便事后查「她为什么没说话」。
      */
-    private suspend fun runOpportunity() {
+    private suspend fun runOpportunity(run: RunSession) {
         val now = clock()
         val relationship = store.load()
         val current = settings()
         val config = current.relation
         if (!config.proactive) {
+            run.perception = ProactivePerception(
+                now = now,
+                timeZone = zone().id,
+                localDate = Dates.text(now, zone()),
+                busy = session.busy.value,
+                userDrafting = session.userDrafting.value,
+                uiVisible = uiVisible.value,
+                relationshipTier = relationship.tier,
+                interactions = relationship.interactions,
+                lastContactAt = relationship.lastContactAt,
+                previousContactAt = relationship.previousContactAt,
+                lastProactiveAt = relationship.lastProactiveAt,
+                mood = relationship.mood,
+                moodAt = relationship.moodAt,
+            )
+            run.stage("rule", "proactive-disabled")
+            run.finish(ProactiveAction.SKIPPED, "disabled")
             log("proactive: skipped (off)")
             return
         }
@@ -145,9 +236,43 @@ class ProactiveEngine(
         val state = stateStore?.read() ?: ProactiveState()
         val previousSituation = state.situation
 
+        val dueHooks = hooks?.due(now).orEmpty()
+        val recent = recentContext()
+        fun perceive() {
+            run.perception = ProactivePerception(
+                now = now,
+                timeZone = zone().id,
+                localDate = Dates.text(now, zone()),
+                situationPart = situation?.part?.label.orEmpty(),
+                situationDoing = situation?.doing.orEmpty(),
+                awake = situation?.awake,
+                busy = session.busy.value,
+                userDrafting = session.userDrafting.value,
+                uiVisible = uiVisible.value,
+                relationshipTier = relationship.tier,
+                interactions = relationship.interactions,
+                lastContactAt = relationship.lastContactAt,
+                previousContactAt = relationship.previousContactAt,
+                lastProactiveAt = relationship.lastProactiveAt,
+                mood = relationship.mood,
+                moodAt = relationship.moodAt,
+                openTopicCandidates = relationship.openTopics.count { it.followedOn == null },
+                habitCandidates = relationship.habits.count { it.lastDoneOn != Dates.text(now, zone()) },
+                dueHookIds = dueHooks.map { it.id },
+                lastOpportunityKey = state.lastOpportunityKey,
+                retryAt = state.retryAt,
+                silentCountToday = state.silentCount,
+                silentStreak = state.silentStreak,
+                recentExperienceCount = recent.lineSequence().count { it.isNotBlank() },
+            ).let { it.copy(snapshotHash = Integer.toHexString(it.toString().hashCode())) }
+        }
+        perceive()
+
         // 答应过的事优先：钩子该问就问，不让闲聊抢在承诺前面。
-        if (hooks?.due(now).orEmpty().isNotEmpty()) {
+        if (dueHooks.isNotEmpty()) {
             stateStore?.update { it.copy(situation = situation) }
+            run.stage("rule", "hook-due")
+            run.finish(ProactiveAction.SKIPPED, "hook-due")
             log("proactive: skipped (hook-due)")
             return
         }
@@ -159,7 +284,9 @@ class ProactiveEngine(
             myBirthday = Occasions.monthDayOf(myBirthday()),
             since = Occasions.localDateOf(relationship.since),
         )
-        val recent = recentContext()
+        run.perception = run.perception?.copy(
+            occasionKeys = occasions.map { it.kind.name + (if (it.years > 0) ":${it.years}" else "") },
+        )
         fun evaluateOpportunity(): ProactiveOutcome = ProactiveDecision.opportunity(
             now = now,
             relationship = relationship,
@@ -196,14 +323,20 @@ class ProactiveEngine(
         }
         val diagnosis = outcome.diagnosis
         val trigger = outcome.trigger
+        run.diagnosis = diagnosis
+        run.stage("rule", "trigger=${trigger?.reason ?: diagnosis.blocker ?: "none"}")
 
         if (trigger == null) {
             stateStore?.update { it.copy(situation = situation, retryAt = 0) }
-            record(diagnosis, "no-send:${diagnosis.blocker ?: "no-trigger"}")
+            run.finish(
+                ProactiveAction.SKIPPED,
+                "no-send:${diagnosis.blocker ?: "no-trigger"}",
+            )
             return
         }
 
         val key = diagnosis.opportunityKey ?: "opening:$now"
+        run.stage("model", "compose")
         val answer = compose(
             trigger = trigger,
             relationship = relationship,
@@ -215,6 +348,7 @@ class ProactiveEngine(
             conversationSignal = conversationSignal(now, relationship, session.busy.value),
             silentStreak = state.silentStreak,
         )
+        run.stage("model", "answer=${answer.javaClass.simpleName}")
         when (answer) {
             is ProactiveAnswer.Silent -> {
                 consumeSignal(trigger, today)
@@ -222,21 +356,21 @@ class ProactiveEngine(
                     situation, key, now, silent = true,
                     consumeMakeUpMoodAt = if (trigger is ProactiveTrigger.MakeUp) relationship.moodAt else 0L,
                 )
-                ProactiveEvents.silent(experience, trigger, key, answer.reason, now)
-                record(diagnosis, "silent:${answer.reason}")
+                ProactiveEvents.silent(experience, trigger, key, answer.reason, now, run.runId)
+                run.finish(ProactiveAction.SILENT, "silent:${answer.reason}")
             }
 
             is ProactiveAnswer.Wait -> {
                 // 让路也是「这次没开口」：不消耗机会、不推进处境基线，但要计入连续沉默；30 分钟后再看一次。
                 markWait(now)
-                ProactiveEvents.wait(experience, trigger, key, answer.reason, now)
-                record(diagnosis, "wait:${answer.reason}")
+                ProactiveEvents.wait(experience, trigger, key, answer.reason, now, run.runId)
+                run.finish(ProactiveAction.WAIT, "wait:${answer.reason}")
             }
 
             is ProactiveAnswer.Speak -> {
                 if (!settings().relation.proactive) {
                     stateStore?.update { it.copy(situation = situation) }
-                    record(diagnosis, "aborted:disabled")
+                    run.finish(ProactiveAction.SKIPPED, "aborted:disabled")
                     return
                 }
                 val text = answer.text.trim()
@@ -250,28 +384,51 @@ class ProactiveEngine(
                 session.postAssistant(
                     text,
                     MessageSource.PROACTIVE,
-                    experienceMeta = mapOf("trigger" to key),
+                    experienceMeta = mapOf("trigger" to key, "runId" to run.runId),
                 )
-                ProactiveEvents.opening(experience, trigger, key, text, now)
+                run.chatAppended = true
+                run.stage("chat", "appended")
+                ProactiveEvents.opening(experience, trigger, key, text, now, run.runId)
                 markConsidered(
                     situation, key, now, silent = false, spoke = true,
                     consumeMakeUpMoodAt = if (trigger is ProactiveTrigger.MakeUp) relationship.moodAt else 0L,
                 )
-                val notified = !uiVisible.value
-                if (notified) notify(text)
-                record(diagnosis, if (notified) "sent+notified" else "sent", text)
+                val shouldNotify = !uiVisible.value
+                if (shouldNotify) {
+                    run.notification = ProactiveNotificationStatus.PENDING
+                    run.stage("notification", "pending")
+                    try {
+                        notify(text)
+                        run.notification = ProactiveNotificationStatus.SHOWN
+                        run.stage("notification", "shown")
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        run.notification = ProactiveNotificationStatus.FAILED
+                        run.stage("notification", "failed:${e.javaClass.simpleName}")
+                    }
+                }
+                run.finish(
+                    ProactiveAction.SPEAK,
+                    when (run.notification) {
+                        ProactiveNotificationStatus.SHOWN -> "sent+notified"
+                        ProactiveNotificationStatus.FAILED -> "sent;notification-failed"
+                        else -> "sent"
+                    },
+                    text = text,
+                )
             }
 
             is ProactiveAnswer.Failed -> {
                 // 失败不静默吞掉：事件流里带原因，聊天里也留一行可见结果。
-                ProactiveEvents.failed(experience, trigger, key, answer.reason, now)
+                ProactiveEvents.failed(experience, trigger, key, answer.reason, now, run.runId)
                 consumeSignal(trigger, today)
                 markConsidered(
                     situation, key, now, silent = false,
                     consumeMakeUpMoodAt = if (trigger is ProactiveTrigger.MakeUp) relationship.moodAt else 0L,
                 )
                 reportFailure("这次没能主动开口：${answer.reason}。")
-                record(diagnosis, "failed:${answer.reason}")
+                run.finish(ProactiveAction.FAILED, "failed:${answer.reason}", answer.reason)
             }
         }
     }
@@ -360,7 +517,7 @@ class ProactiveEngine(
         return events.joinToString("\n") { "- ${it.summary.take(80)}" }
     }
 
-    private suspend fun runOnce(hooksOnly: Boolean = false) {
+    private suspend fun runOnce(run: RunSession, hooksOnly: Boolean = false) {
         val now = clock()
         val relationship = store.load()
         val current = settings()
@@ -388,36 +545,61 @@ class ProactiveEngine(
             occasions = occasions,
         )
         val diagnosis = outcome.diagnosis
+        run.diagnosis = diagnosis
+        run.perception = ProactivePerception(
+            now = now,
+            timeZone = zone().id,
+            localDate = Dates.text(now, zone()),
+            busy = diagnosis.busy,
+            uiVisible = uiVisible.value,
+            relationshipTier = relationship.tier,
+            interactions = relationship.interactions,
+            lastContactAt = relationship.lastContactAt,
+            previousContactAt = relationship.previousContactAt,
+            lastProactiveAt = relationship.lastProactiveAt,
+            mood = relationship.mood,
+            moodAt = relationship.moodAt,
+            openTopicCandidates = diagnosis.openTopicCandidates,
+            habitCandidates = diagnosis.habitCandidates,
+            dueHookIds = dueHooks.map { it.id },
+        )
         val trigger = outcome.trigger ?: run {
-            record(diagnosis, "no-send:${diagnosis.blocker ?: "no-trigger"}")
             // 到期了却发不出去（免打扰、每天上限、太密了）：别让闹钟一直响。
             // 把它挪到下一个真能说出口的时刻，否则闹钟会在「现在」和「现在」之间空转。
             deferDueHooks(dueHooks, relationship, config, now)
+            run.finish(ProactiveAction.DEFERRED, "no-send:${diagnosis.blocker ?: "no-trigger"}")
             return
         }
         // 角色能引用的证据：这条主动开口里出现的用户原话。
         val evidence = evidenceOf(trigger)
         val answer = compose(trigger, relationship, current, evidence, allowSilence = false)
+        run.stage("model", "answer=${answer.javaClass.simpleName}")
         val text = when (answer) {
             is ProactiveAnswer.Speak -> answer.text
-            is ProactiveAnswer.Silent -> return
-            is ProactiveAnswer.Wait -> return
+            is ProactiveAnswer.Silent -> {
+                run.finish(ProactiveAction.SILENT, "silent:${answer.reason}")
+                return
+            }
+            is ProactiveAnswer.Wait -> {
+                run.finish(ProactiveAction.WAIT, "wait:${answer.reason}")
+                return
+            }
             is ProactiveAnswer.Failed -> {
-                record(diagnosis, "failed:${answer.reason}", null)
                 reportFailure("这次没能主动开口：${answer.reason}。")
                 // 问不出来就记一次：同一件事追着不放会让人烦。
                 (trigger as? ProactiveTrigger.Hook)?.let { hooks?.markAttempted(it.hook.id, now) }
+                run.finish(ProactiveAction.FAILED, "failed:${answer.reason}", answer.reason)
                 return
             }
         }
         // A task may have started while the model was composing; do not cut into it.
         if (session.busy.value) {
-            record(diagnosis, "aborted:busy", text)
             deferDueHooks(dueHooks, relationship, config, now)
+            run.finish(ProactiveAction.DEFERRED, "aborted:busy", text = text)
             return
         }
         if (!settings().relation.proactive) {
-            record(diagnosis, "aborted:disabled")
+            run.finish(ProactiveAction.SKIPPED, "aborted:disabled", text = text)
             return
         }
         store.markProactive(
@@ -434,14 +616,41 @@ class ProactiveEngine(
             } else {
                 MessageSource.PROACTIVE
             },
+            experienceMeta = mapOf(
+                "trigger" to (diagnosis.opportunityKey ?: trigger.reason),
+                "runId" to run.runId,
+            ),
         )
         // 兑现过了：这笔账结了，不用再问第二次。
         (trigger as? ProactiveTrigger.Hook)?.let { hooks?.markDone(it.hook.id) }
         // 和情境机会那条路保持一致：真正开口了就清零连续沉默，并取消等待中的复查。
         stateStore?.update { it.afterSpoke() }
-        val notified = !uiVisible.value
-        if (notified) notify(text)
-        record(diagnosis, if (notified) "sent+notified" else "sent", text)
+        run.chatAppended = true
+        run.stage("chat", "appended")
+        val shouldNotify = !uiVisible.value
+        if (shouldNotify) {
+            run.notification = ProactiveNotificationStatus.PENDING
+            run.stage("notification", "pending")
+            try {
+                notify(text)
+                run.notification = ProactiveNotificationStatus.SHOWN
+                run.stage("notification", "shown")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                run.notification = ProactiveNotificationStatus.FAILED
+                run.stage("notification", "failed:${e.javaClass.simpleName}")
+            }
+        }
+        run.finish(
+            ProactiveAction.SPEAK,
+            when (run.notification) {
+                ProactiveNotificationStatus.SHOWN -> "sent+notified"
+                ProactiveNotificationStatus.FAILED -> "sent;notification-failed"
+                else -> "sent"
+            },
+            text = text,
+        )
     }
 
     /**
@@ -463,57 +672,6 @@ class ProactiveEngine(
         val at = maxOf(next, now + HookStore.RETRY_DELAY_MS)
         dueHooks.forEach { registry.defer(it.id, at) }
     }
-
-    /** 一行固定前缀的日志 + 同内容落盘；两条通道都失败也不影响主动开口本身。 */
-    private fun record(diagnosis: ProactiveDiagnosis, conclusion: String, text: String? = null) {
-        val json = buildString {
-            append('{')
-            append("\"now\":").append(diagnosis.now)
-            append(",\"localTime\":\"").append(diagnosis.localTime).append('"')
-            append(",\"proactiveEnabled\":").append(diagnosis.proactiveEnabled)
-            append(",\"busy\":").append(diagnosis.busy)
-            append(",\"quietHours\":").append(diagnosis.quietHours)
-            append(",\"quietStart\":\"").append(diagnosis.quietStart).append('"')
-            append(",\"quietEnd\":\"").append(diagnosis.quietEnd).append('"')
-            append(",\"dailyCapReached\":").append(diagnosis.dailyCapReached)
-            append(",\"proactiveCount\":").append(diagnosis.proactiveCount)
-            append(",\"maxPerDay\":").append(diagnosis.maxPerDay)
-            append(",\"gapBlocked\":").append(diagnosis.gapBlocked)
-            append(",\"gapRemainingMs\":").append(diagnosis.gapRemainingMs)
-            append(",\"minGapHours\":").append(diagnosis.minGapHours)
-            append(",\"lastProactiveAt\":").append(diagnosis.lastProactiveAt)
-            append(",\"lastContactAt\":").append(diagnosis.lastContactAt)
-            append(",\"hoursSinceContact\":").append(diagnosis.hoursSinceContact ?: "null")
-            append(",\"absenceHours\":").append(diagnosis.absenceHours)
-            append(",\"absenceEligible\":").append(diagnosis.absenceEligible)
-            append(",\"pendingGreetingReady\":").append(diagnosis.pendingGreetingReady)
-            append(",\"openTopicCandidates\":").append(diagnosis.openTopicCandidates)
-            append(",\"habitCandidates\":").append(diagnosis.habitCandidates)
-            append(",\"hookCandidates\":").append(diagnosis.hookCandidates)
-            append(",\"situationPart\":\"").append(diagnosis.situationPart.escape()).append('"')
-            append(",\"situationDoing\":\"").append(diagnosis.situationDoing.escape()).append('"')
-            append(",\"awake\":").append(diagnosis.awake?.toString() ?: "null")
-            append(",\"opportunityKey\":").append(diagnosis.opportunityKey?.let { "\"${it.escape()}\"" } ?: "null")
-            append(",\"alreadyConsidered\":").append(diagnosis.alreadyConsidered)
-            append(",\"activeConversation\":").append(diagnosis.activeConversation)
-            append(",\"userTyping\":").append(diagnosis.userTyping)
-            append(",\"silentToday\":").append(diagnosis.silentCountToday)
-            append(",\"blocker\":").append(diagnosis.blocker?.let { "\"$it\"" } ?: "null")
-            append(",\"trigger\":").append(diagnosis.trigger?.let { "\"${it.escape()}\"" } ?: "null")
-            append(",\"conclusion\":\"").append(conclusion).append('"')
-            if (text != null) append(",\"text\":\"").append(text.escape()).append('"')
-            append('}')
-        }
-        log("PROACTIVE_DECISION $json")
-        val file = decisionFile ?: return
-        runCatching {
-            file.parentFile?.mkdirs()
-            file.writeText(json)
-        }
-    }
-
-    private fun String.escape(): String =
-        replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "")
 
     /**
      * 这条主动开口里能引用的证据：用户当时说过的原话。

@@ -10,6 +10,9 @@ import dev.lily.api.StopSignal
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -39,6 +42,13 @@ class RegenerateTest {
         override suspend fun runPhoneTask(goal: String, skillName: String?, listener: AgentListener, stop: StopSignal): AgentEvent.PhoneTaskFinished =
             throw UnsupportedOperationException()
 
+        override suspend fun retryTurn(
+            turnKey: String,
+            userMessage: String,
+            listener: AgentListener,
+            stop: StopSignal,
+        ) = handle(userMessage, listener, stop)
+
         override suspend fun forgetTurn(userMessage: String) {
             forgotten += userMessage
         }
@@ -54,6 +64,8 @@ class RegenerateTest {
             trace = AgentListener { },
         )
         session.submit("今天累不累")
+        advanceTimeBy(2_000)
+        advanceUntilIdle()
         assertEquals(1, session.items.value.count { it is ChatItem.Assistant })
 
         agent.reply = "第二版"
@@ -79,7 +91,10 @@ class RegenerateTest {
             trace = AgentListener { },
         )
         session.submit("你在吗")
+        advanceTimeBy(2_000)
+        advanceUntilIdle()
         session.regenerate()
+        advanceUntilIdle()
 
         assertEquals(1, session.items.value.count { it is ChatItem.User })
     }
@@ -125,6 +140,8 @@ class RegenerateTest {
             trace = AgentListener { },
         )
         session.submit("一句")
+        advanceTimeBy(2_000)
+        runCurrent()
         assertTrue(session.busy.value)
 
         // 回合没结束就不能重摇：否则旧回复被删、新回合又起不来，这段对话就永久没了。
@@ -145,6 +162,8 @@ class RegenerateTest {
             trace = AgentListener { },
         )
         session.submit("一句")
+        advanceTimeBy(2_000)
+        advanceUntilIdle()
         session.postAssistant("我自己想接着说", MessageSource.PROACTIVE)
 
         assertTrue(session.regenerate())

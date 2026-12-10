@@ -29,6 +29,17 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
 
     val current: AppSettings get() = _settings.value
 
+    /**
+     * 导入 / 恢复后重新读盘。
+     *
+     * 偏好文件是通过 SharedPreferences API 写回去的，但内存里的 [AppSettings]
+     * 还是旧值；不重读的话，聊天会继续用旧的模型配置。
+     */
+    @Synchronized
+    fun reload() {
+        _settings.value = load().settings
+    }
+
     /** 升级前主角色的设定；第一次建角色的档案时用，之后不再读。 */
     val legacyProfile: AgentProfile get() = loaded.profile
 
@@ -348,14 +359,10 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
             lifestyle = plain.getString(PERSONA_LIFESTYLE, null).orEmpty(),
             background = plain.getString(PERSONA_BACKGROUND, null).orEmpty(),
         )
-        // 首次升级：把旧的自称/语气/长度/距离感合成一段人设文字，用户不会丢任何设定。
-        // 用户主动清空过（键存在且为空）就尊重空值，不再自动回填。
-        val migrated = if (plain.contains(PERSONA_BIO)) {
-            plain.getString(PERSONA_BIO, null).orEmpty()
-        } else {
-            base.legacyBio()
-        }
-        return base.copy(bio = migrated)
+        // 简介只是额外补充：自称/语气/长度/距离感由结构化字段单独读回并始终注入，
+        // 不再把四个控件拼成一段默认人设，否则会和它们重复。旧版自动拼出的那段读档时清掉。
+        val bio = plain.getString(PERSONA_BIO, null).orEmpty()
+        return base.copy(bio = bio).withoutGeneratedLegacyBio()
     }
 
     private fun life() = dev.lily.app.life.LifeSettings(

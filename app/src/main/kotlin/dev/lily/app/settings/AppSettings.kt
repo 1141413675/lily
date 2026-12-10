@@ -608,6 +608,7 @@ data class SettingsForm(
         val apiKey: String get() = value.apiKey
         val voiceApiKey: String get() = value.voiceApiKey
         val chatModel: String get() = value.chatModel
+        val effectiveChatModel: String get() = value.effectiveChatModel
         val operatorModel: String get() = value.operatorModel
         val imageModel: String get() = value.imageModel
         val ttsVendor: VoiceVendor get() = value.ttsVendor
@@ -670,10 +671,14 @@ data class SettingsForm(
          */
         fun switchVendor(next: ModelVendor): UnifiedForm {
             if (next == vendor) return this
+            // 当前厂商目录里能确认归属的模型，不能因为下一家“不认识就放行”
+            // 而被当成自定义模型带过去；真正无法识别的手填名仍保留。
+            fun carryModel(model: String): Boolean =
+                next.ownsModel(model) && !vendor.ownsKnownCatalogModel(model)
             return copy(
                 vendor = next,
-                chatModel = chatModel.takeIf { next.ownsModel(it) } ?: next.defaultModel,
-                operatorModel = operatorModel.takeIf { next.ownsModel(it) } ?: next.defaultModel,
+                chatModel = chatModel.takeIf(::carryModel) ?: next.defaultModel,
+                operatorModel = operatorModel.takeIf(::carryModel) ?: next.defaultModel,
                 // 不自动补任何生图模型：不属于新家的旧值清空，等用户自己选。
                 imageModel = imageModel.takeIf { next.ownsImageModel(it) }.orEmpty(),
             )
@@ -883,6 +888,91 @@ data class SettingsForm(
         return copy(operator = ModelForm.of(profiles[vendor] ?: ModelVendor.preset(vendor)), operatorVendors = profiles)
     }
 
+    /**
+     * 保存一体化面板时，同步聊天表单的厂商预设。
+     *
+     * 运行时本就以整包厂商为准；这里同步表单是为了让温度上限、接口协议和
+     * 保存校验也按新厂商工作。只在厂商变化时切换，编辑模型名或 Key 不会
+     * 把用户在自定义区暂存的其他厂商配置覆盖掉。
+     */
+    fun withUnified(next: UnifiedForm): SettingsForm {
+        if (next.vendor == unified.vendor) {
+            // 自定义厂商没有内置模型清单；首次编辑时可从聊天档案恢复手填模型。
+            val withChatModel = if (next.vendor == ModelVendor.CUSTOM &&
+                next.chatModel.isBlank() && chat.model.isNotBlank()
+            ) {
+                next.copy(chatModel = chat.model, operatorModel = chat.model)
+            } else {
+                next
+            }
+            // 模型名在统一面板里手填，同步回聊天档案，下次切走再切回才能恢复。
+            // 操作模型若一直跟随聊天模型，也一起更新。
+            val operatorFollows = next.vendor == ModelVendor.CUSTOM &&
+                unified.operatorModel == unified.chatModel
+            val synced = if (operatorFollows) withChatModel.copy(operatorModel = withChatModel.chatModel) else withChatModel
+            return copy(
+                unified = synced,
+                chat = if (next.vendor == ModelVendor.CUSTOM) {
+                    chat.copy(model = synced.chatModel)
+                } else {
+                    chat
+                },
+            )
+        }
+        // 旧厂商的一体化 Key 也要进档案，否则切走再切回会丢；
+        // 新厂商只能用它自己存过的 Key，不能把上一家的密钥误发出去。
+        val oldProfile = (if (chat.vendor == unified.vendor) {
+            chat.copy(temperature = chat.temperature)
+        } else {
+            ModelForm.of(ModelVendor.preset(unified.vendor))
+        }).copy(
+            vendor = unified.vendor,
+            baseUrl = if (unified.vendor == ModelVendor.CUSTOM) chat.baseUrl else unified.vendor.baseUrl,
+            protocol = if (unified.vendor == ModelVendor.CUSTOM) chat.protocol else unified.vendor.protocol,
+            model = unified.effectiveChatModel,
+            apiKey = unified.apiKey,
+        ).draft()
+        val profiles = chatVendors + (unified.vendor to oldProfile)
+        val target = if (next.vendor == ModelVendor.CUSTOM && chat.vendor == ModelVendor.CUSTOM) {
+            // 自定义地址、协议与手填模型一直留在聊天表单里，优先使用未保存的当前输入。
+            chat
+        } else {
+            profiles[next.vendor]?.let { ModelForm.of(it) }
+                ?: ModelForm.of(ModelVendor.preset(next.vendor))
+        }
+        val restored = if (next.vendor == ModelVendor.CUSTOM) {
+            next.copy(
+                apiKey = target.apiKey,
+                chatModel = target.model,
+                operatorModel = target.model,
+            )
+        } else {
+            next.copy(apiKey = target.apiKey)
+        }
+        return copy(
+            unified = restored,
+            // 切到自定义时恢复它自己的地址、协议与模型；其他厂商只保留同一份温度。
+            chat = if (next.vendor == ModelVendor.CUSTOM) {
+                target.copy(temperature = chat.temperature)
+            } else {
+                chat.copy(temperature = chat.temperature)
+            },
+            chatVendors = profiles + (next.vendor to target.draft()),
+        )
+    }
+
+    /** 聊天表单只承载温度、自定义地址等输入；整包生效时连接信息以统一厂商为准。 */
+    private fun alignChatToUnified(next: UnifiedForm, source: ModelForm): ModelForm {
+        val vendor = next.vendor
+        return source.copy(
+            // 自定义厂商的地址与协议由用户填写，不能被空预设覆盖。
+            baseUrl = if (vendor == ModelVendor.CUSTOM) source.baseUrl else vendor.baseUrl,
+            protocol = if (vendor == ModelVendor.CUSTOM) source.protocol else vendor.protocol,
+            model = next.effectiveChatModel,
+            vendor = vendor,
+        )
+    }
+
     /** 某厂商在表单里的可用模型：内置兜底 + 接口拉到的那份。 */
     fun modelChoices(vendor: ModelVendor, fetched: List<String> = emptyList()): List<String> =
         (vendor.models + fetched).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
@@ -892,14 +982,40 @@ data class SettingsForm(
         val steps = maxSteps.trim().toIntOrNull()?.takeIf { it in AppSettings.MAX_STEPS_RANGE } ?: return null
         val embedding = memoryEmbedding.normalized()
         if (embedding.enabled && !embedding.configured) return null
-        val chatSettings = chat.toSettings() ?: return null
+        // 整包已启用时，温度按整包协议校验；但自定义聊天连接仍属于用户原来的
+        // 配置，不能因为一次统一保存就被runtime覆盖掉。
+        val unifiedConfigured = unified.toSettings().let { provider ->
+            provider.enabled && (provider.vendor != ModelVendor.CUSTOM || chat.toSettings()?.configured == true)
+        }
+        val unifiedActive = provisioning == ProvisioningMode.UNIFIED && unifiedConfigured
+        val effectiveChat = if (unifiedActive) alignChatToUnified(unified, chat) else chat
+        val validatedChat = effectiveChat.toSettings() ?: return null
+        val chatSettings = if (unifiedActive) {
+            ModelSettings(
+                baseUrl = chat.baseUrl.trim(),
+                model = chat.model.trim(),
+                apiKey = chat.apiKey.trim(),
+                temperature = validatedChat.temperature,
+                vendor = chat.vendor,
+                protocol = chat.protocol,
+            )
+        } else {
+            validatedChat
+        }
         val operatorSettings = operator.toSettings() ?: return null
         // 只覆盖本页真的编辑过的字段；其余全部沿用 [base]，不逐项重抄。
         return base.copy(
             chat = chatSettings,
             operator = operatorSettings,
-            // 当前生效的那套也进档案：下次从别的厂商切回来时，Key 和模型都还在。
-            chatVendors = chatVendors + (chatSettings.vendor to chatSettings),
+            // 自定义模式下，当前聊天配置进档案；整包模式下聊天连接只是旧档案，
+            // 不能用它覆盖 withUnified 刚保存的整包厂商 Key。
+            chatVendors = if (provisioning == ProvisioningMode.UNIFIED) {
+                // 一体化下档案由 withUnified 在切换时维护；即使新厂商还没填 Key，
+                // 也不能用当前残留的空聊天 Key 覆盖旧厂商已暂存的凭证。
+                chatVendors
+            } else {
+                chatVendors + (chatSettings.vendor to chatSettings)
+            },
             operatorVendors = operatorVendors + (operatorSettings.vendor to operatorSettings),
             asr = asr.toSettings(),
             tts = tts.toSettings(),
@@ -935,9 +1051,12 @@ data class SettingsForm(
             modelRequest = s.modelRequest,
         )
 
-        /** 温度上限随协议变：Anthropic 只收 0–1，OpenAI 兼容接口按 0–2 校验。 */
+        /** 温度范围随协议变：Anthropic 只收 0–1，OpenAI 兼容接口按 0–2 校验。 */
+        fun temperatureRange(protocol: ApiProtocol = ApiProtocol.OPENAI): ClosedFloatingPointRange<Double> =
+            0.0..protocol.maxTemperature
+
         fun parseTemperature(text: String, protocol: ApiProtocol = ApiProtocol.OPENAI): Double? =
-            text.trim().toDoubleOrNull()?.takeIf { it in 0.0..protocol.maxTemperature }
+            text.trim().toDoubleOrNull()?.takeIf { it in temperatureRange(protocol) }
     }
 }
 

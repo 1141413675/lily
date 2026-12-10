@@ -28,6 +28,12 @@ class McpSettingsStore(private val plain: SharedPreferences, private val secret:
 
     val current: McpSelection get() = _selection.value
 
+    /** 导入 / 恢复后重新读盘；密钥文件没恢复时这里会得到空 key，聊天不受影响。 */
+    @Synchronized
+    fun reload() {
+        _selection.value = load()
+    }
+
     @Synchronized
     fun save(selection: McpSelection): Boolean {
         val plainSaved = runCatching {

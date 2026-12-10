@@ -244,6 +244,111 @@ class ChatTurnTest {
     }
 
     @Test
+    fun aBrokenStreamStillRemembersTheUserLine() = runTest {
+        val h = Harness()
+        h.chat.brokenStream()
+
+        h.agent.handle("在吗", h.events, h.stop)
+        assertEquals(1, h.events.of<AgentEvent.Failed>().size)
+
+        // 用户不点重试、直接接着聊：上一句仍在上下文里，模型不会像没看见一样跳过。
+        h.chat.reply("嗯")
+        h.agent.handle("再说", h.events, h.stop)
+        assertTrue(h.chat.requests.last().messages.any { it.role == ChatRole.USER && it.text == "在吗" })
+    }
+
+    /** 主动开口不在模型回合里发生：也要写进上下文，下一轮她得看见自己刚说了什么。 */
+    @Test
+    fun openingRecordedOutsideATurnIsVisibleNextTurn() = runTest {
+        val h = Harness()
+        h.history.noteAssistant("我先说一句。")
+        h.chat.reply("嗯，我在。")
+
+        h.agent.handle("在吗", h.events, h.stop)
+
+        val messages = h.chat.requests.single().messages
+        assertTrue(
+            messages.any { it.role == ChatRole.ASSISTANT && it.text == "我先说一句。" },
+            "下一轮模型没看见主动开口：${messages.map { it.role to it.text }}",
+        )
+    }
+
+    @Test
+    fun retryDoesNotScheduleTheSameReminderTwice() = runTest {
+        val h = Harness()
+        val call = ToolCall("c1", AgentTools.REMINDER_SET, """{"text":"喝水","at":"2099-11-03T18:30"}""")
+        h.chat.tools(call).reply("好")
+        h.agent.handle("提醒我喝水", h.events, h.stop)
+        assertEquals(1, h.reminders.scheduled.size)
+
+        h.agent.forgetTurn("提醒我喝水")
+        h.chat.tools(ToolCall("c2", AgentTools.REMINDER_SET, """{"text":"喝水","at":"2099-11-03T18:30"}""")).reply("好")
+        h.agent.handleRetry("提醒我喝水", h.events, h.stop)
+        assertEquals(1, h.reminders.scheduled.size)
+    }
+
+    @Test
+    fun retryDoesNotRegisterTheSameFollowUpTwice() = runTest {
+        var registered = 0
+        val h = Harness(noteFollowUp = {
+            registered += 1
+            "记下了。"
+        })
+        val args = """{"topic":"搬家","quote":"下周搬家","at":"2099-12-01T09:00"}"""
+        h.chat.tools(ToolCall("c1", AgentTools.NOTE_FOLLOWUP, args)).reply("好")
+        h.agent.handle("记着问我搬家", h.events, h.stop)
+        assertEquals(1, registered)
+
+        h.agent.forgetTurn("记着问我搬家")
+        h.chat.tools(ToolCall("c2", AgentTools.NOTE_FOLLOWUP, args)).reply("好")
+        h.agent.handleRetry("记着问我搬家", h.events, h.stop)
+        assertEquals(1, registered)
+    }
+
+    @Test
+    fun retryDoesNotLikeOrCommentTwice() = runTest {
+        var likes = 0
+        var comments = 0
+        val h = Harness(
+            feedRead = { "动态" },
+            feedLike = { likes += 1; "已经赞了这条动态。" },
+            feedComment = { _, _ -> comments += 1; "评论已经发出去了。" },
+            feedReply = { _, _, _ -> "回复已经发出去了。" },
+        )
+        h.chat.tools(
+            ToolCall("c1", AgentTools.FEED_LIKE, """{"post_id":"p1"}"""),
+            ToolCall("c2", AgentTools.FEED_COMMENT, """{"post_id":"p1","text":"好看"}"""),
+        ).reply("好")
+        h.agent.handle("看看动态", h.events, h.stop)
+        assertEquals(1, likes)
+        assertEquals(1, comments)
+
+        h.agent.forgetTurn("看看动态")
+        h.chat.tools(
+            ToolCall("c3", AgentTools.FEED_LIKE, """{"post_id":"p1"}"""),
+            ToolCall("c4", AgentTools.FEED_COMMENT, """{"post_id":"p1","text":"真好看"}"""),
+        ).reply("好")
+        h.agent.handleRetry("看看动态", h.events, h.stop)
+        assertEquals(1, likes)
+        assertEquals(1, comments)
+    }
+
+    @Test
+    fun retryDoesNotWriteTheSameMemoryNoteTwice() = runTest {
+        val h = Harness()
+        val args = """{"title":"家","observations":[{"category":"地址","content":"北京"}]}"""
+        h.chat.tools(ToolCall("c1", AgentTools.MEMORY_WRITE, args)).reply("记住了")
+        h.agent.handle("记一下我家", h.events, h.stop)
+        assertEquals(1, h.events.of<AgentEvent.MemoryUpdated>().size)
+
+        h.agent.forgetTurn("记一下我家")
+        h.chat.tools(ToolCall("c2", AgentTools.MEMORY_WRITE, args)).reply("记住了")
+        h.agent.handleRetry("记一下我家", h.events, h.stop)
+        // 第二次直接复用上次结果，不再重复更新、也不再多出一条 MemoryUpdated。
+        assertEquals(1, h.events.of<AgentEvent.MemoryUpdated>().size)
+    }
+
+    @Test
     fun retryDoesNotRepeatAlreadyDoneSideEffects() = runTest {
         var sends = 0
         val h = Harness(sendImage = { _, _ ->

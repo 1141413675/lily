@@ -74,31 +74,17 @@ fun SafetyScreen(graph: AppGraph, onBack: () -> Unit) {
     val palette = LocalLilyPalette.current
     BackHandler(onBack = onBack)
     Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = Space.xl, end = Space.page, top = Space.xl),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack, modifier = Modifier.size(SizeTokens.touchTarget)) {
-                Icon(
-                    Icons.AutoMirrored.Outlined.ArrowBack,
-                    contentDescription = stringResource(R.string.back),
-                    tint = palette.ink2,
-                    modifier = Modifier.size(IconSize.lg),
+        LilyTopBar(
+            title = stringResource(R.string.safety_title),
+            onBack = onBack,
+            action = {
+                LilyTextButton(
+                    text = stringResource(R.string.safety_clear),
+                    onClick = { confirmClear = true },
+                    enabled = state.entries.isNotEmpty(),
                 )
-            }
-            Text(
-                stringResource(R.string.safety_title),
-                Modifier.weight(1f),
-                style = MaterialTheme.typography.titleLarge,
-            )
-            TextButton(
-                enabled = state.entries.isNotEmpty(),
-                onClick = { confirmClear = true },
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            ) {
-                Text(stringResource(R.string.safety_clear))
-            }
-        }
+            },
+        )
         if (state.loading) {
             // §8：动效词汇表里只有六种，「不知道要多久的忙」用转圈弧，
             // 线性进度条是另造的动效。
@@ -197,13 +183,13 @@ private fun SafetyRow(entry: SafetyEntry) {
         Column(Modifier.padding(Space.lg), verticalArrangement = Arrangement.spacedBy(Space.sm)) {
             Surface(
                 shape = RoundedCornerShape(Radius.sm),
-                color = if (awaitingConfirmation) palette.accentSoft else palette.errorContainer,
+                color = if (awaitingConfirmation) palette.accentSoft else palette.dangerSoft,
             ) {
                 Text(
                     stageLabel(entry.stage),
                     modifier = Modifier.padding(horizontal = Space.sm, vertical = Space.xs),
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (awaitingConfirmation) palette.accentOnSoft else palette.onErrorContainer,
+                    color = if (awaitingConfirmation) palette.accentOnSoft else palette.onDangerSoft,
                 )
             }
             Text(entry.instruction, style = MaterialTheme.typography.bodyLarge, color = palette.ink)

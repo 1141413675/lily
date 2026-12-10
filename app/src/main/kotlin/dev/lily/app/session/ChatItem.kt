@@ -23,14 +23,24 @@ sealed class ChatItem {
         val failed: Boolean = false,
         /** 发出后改过正文；只在界面上留一个「已编辑」的记号。 */
         val edited: Boolean = false,
+        /** 所属的连续输入批次；旧消息为 null，按单条回合处理。 */
+        val turnId: String? = null,
     ) : ChatItem()
 
     /** 用户从表情库发来的表情：无底色、不套文字气泡，[file] 为本地图片路径。 */
     data class UserSticker(
         override val id: Long,
         val file: String,
+        /** 素材 id 与中文名/标签：重启后还能把这一条还原成模型看得懂的一句话。 */
+        val stickerId: String? = null,
+        val name: String? = null,
+        val tags: List<String> = emptyList(),
+        /** 这一条没触发成功（模型没配好等）：气泡下方给重试。 */
+        val failed: Boolean = false,
         /** 角色给这条表情贴的反应。 */
         val reaction: String? = null,
+        val turnId: String? = null,
+        val quote: Quote? = null,
     ) : ChatItem()
 
     /** 用户从相册或相机发来的照片：按最长边 190dp、最高 240dp 等比裁切显示，点开可看大图。 */
@@ -39,6 +49,12 @@ sealed class ChatItem {
         val file: String,
         /** 角色给这张照片贴的反应。 */
         val reaction: String? = null,
+        val turnId: String? = null,
+        /** 视觉模型对这张图的描述；为空表示还在识别或识别失败。 */
+        val description: String? = null,
+        val quote: Quote? = null,
+        /** 模型回合失败时与同批消息一起显示重试；图片识别失败本身不算发送失败。 */
+        val failed: Boolean = false,
     ) : ChatItem()
 
     /** 转发到聊天里的动态：保留原作者、正文与图片，按帖子卡片展示，不退化成一句文字。 */
@@ -61,6 +77,8 @@ sealed class ChatItem {
         val from: String? = null,
         /** 这句是角色回话、主动开口，还是追一件没聊完的事；旧数据按回话算。 */
         val source: MessageSource = MessageSource.REPLY,
+        /** 还在逐字输出、没有收到完整回复：落盘后若进程被杀，重启时按「没说完」处理。 */
+        val streaming: Boolean = false,
     ) : ChatItem()
 
     /** 角色分享的生活/景区图：左对齐，与用户照片同一套尺寸与看图流程。 */
@@ -90,6 +108,14 @@ sealed class ChatItem {
         val durationMs: Int,
         val transcript: String,
         val reaction: String? = null,
+        val turnId: String? = null,
+        /** 转写尚未完成；此时 transcript 为空，批次会等待该状态。 */
+        val transcribing: Boolean = false,
+        /** 识别失败原因；非空时该段不送入模型，可单独重试。 */
+        val transcriptionError: String? = null,
+        val quote: Quote? = null,
+        /** 除转写失败外，模型回合失败也会显示重试；重试时重新使用已识别文本。 */
+        val failed: Boolean = false,
     ) : ChatItem()
 
     /**
@@ -110,8 +136,8 @@ sealed class ChatItem {
     data class Progress(override val id: Long, val text: String, val ok: Boolean? = null) : ChatItem()
 
     /**
-     * 旧版聊天流里的通话条目：不再新增，时间线直接跳过（见 [dev.lily.app.ui.chatTimeline]）。
-     * 保留类型只为读得懂进程里可能还留着的旧条目；通话记录统一在通话记录页。
+     * 微信式通话事件：聊天页只保留一条居中的通话记录，不展示逐句通话正文。
+     * 完整逐句明细仍在通话记录页。
      */
     data class CallRecord(
         override val id: Long,
@@ -120,6 +146,7 @@ sealed class ChatItem {
         val endedAt: Long,
         val outcome: CallOutcome,
         val reason: String? = null,
+        val incoming: Boolean = false,
     ) : ChatItem() {
         val durationMs: Long
             get() = if (outcome == CallOutcome.CONNECTED && connectedAt > 0) (endedAt - connectedAt).coerceAtLeast(0) else 0
@@ -180,6 +207,35 @@ internal fun ChatItem.quoteText(): String = when (this) {
 }
 
 private fun voiceQuote(durationMs: Int): String = "语音 ${maxOf(1, durationMs / 1000)}″"
+
+/**
+ * 用户发来的表情转成模型能接住的一句话。
+ *
+ * 不是「用户贴了个表情」，而是「用户说了这句话」：名字是她的本意，标签是情绪 / 场景，
+ * 角色据此决定安慰、被夸、撒娇还是接梗。旧记录没有名字时退回一句中性说明。
+ */
+internal fun ChatItem.UserSticker.promptText(): String = stickerPrompt(name, tags)
+
+/** 仅用户输入行有批次 id；助手回复、进度和错误行不参与批次重建。 */
+internal fun ChatItem.turnIdOfUser(): String? = when (this) {
+    is ChatItem.User -> turnId
+    is ChatItem.UserVoice -> turnId
+    is ChatItem.UserSticker -> turnId
+    is ChatItem.UserImage -> turnId
+    else -> null
+}
+
+/** 表情的名字与标签 → 模型能接住的一句话；没有名字时用中性说明。 */
+internal fun stickerPrompt(name: String?, tags: List<String>): String {
+    val label = name?.trim().orEmpty()
+    if (label.isEmpty()) return "（我发了一个表情包。按我说了一句话来理解，接着聊。）"
+    val scene = tags.filter { it.isNotBlank() && it != label }
+    return buildString {
+        append("（我发了一个表情包「").append(label).append("」")
+        if (scene.isNotEmpty()) append("。它的情绪/场景：").append(scene.joinToString("、"))
+        append("。按我说了一句话来理解，接着聊，不要只当成无意义的附和。）")
+    }
+}
 
 /** Human-readable (Chinese) text for agent events, used by the chat list and the status overlay. */
 object StepText {

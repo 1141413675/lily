@@ -32,6 +32,11 @@ class SavedPostsStore(private val file: File) {
 
     fun isSaved(id: String): Boolean = _items.value.any { it.id == id }
 
+    /** 导入 / 恢复后重新读收藏。 */
+    fun reload() {
+        _items.value = load()
+    }
+
     /** 默认角色被彻底删除后清空内存收藏；文件由调用方删除。 */
     fun reset() {
         _items.value = emptyList()

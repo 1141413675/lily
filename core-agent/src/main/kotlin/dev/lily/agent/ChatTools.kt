@@ -105,6 +105,17 @@ internal class ChatTools(
      */
     private val usedCompanionTools = HashSet<String>()
 
+    /** 本轮 send_image 的真实执行结果，供最终回复做事实校验。 */
+    @Volatile
+    var imageReceipt: String? = effects?.previous(AgentTools.SEND_IMAGE)
+        private set
+
+    val imageSent: Boolean get() = imageReceipt?.let { result ->
+        result.contains("\"status\":\"sent\"") ||
+            result == IMAGE_SENT ||
+            result.contains("已经发出去了")
+    } == true
+
     /**
      * 这一轮记下几件事了。
      *
@@ -277,6 +288,12 @@ internal class ChatTools(
         }
         if (observations.isEmpty() && relations.isEmpty()) throw ToolArgumentException("observations 不能为空")
 
+        // 同一回合重试时不再重复写：按「这一个工具 + 这次要记的内容」缓存结果。
+        val writeKey = "memory_write:" + title + "|" +
+            observations.joinToString(";") { "${it.category}=${it.content}" } + "|" +
+            relations.joinToString(";") { "${it.type}>${it.target}" }
+        effects?.previous(writeKey)?.let { return it }
+
         val existing = memory.read(JsonText.string(args, "permalink") ?: title)
         val permalink = JsonText.string(args, "permalink") ?: existing?.permalink ?: title
         val mergedObs = ((existing?.observations ?: emptyList()) + observations).distinctBy { it.category to it.content }
@@ -299,7 +316,7 @@ internal class ChatTools(
             put("permalink", stored.permalink)
             put("created", existing == null)
             put("observations", mergedObs.size)
-        }.toString()
+        }.toString().also { effects?.record(writeKey, it) }
     }
 
     private fun objects(args: JsonObject, key: String): List<JsonObject> = when (val e = args[key]) {
@@ -342,12 +359,15 @@ internal class ChatTools(
         val atMillis = ReminderTimes.parseAtMillis(raw)
             ?: throw ToolArgumentException("at 不是合法的 ISO-8601 本地时间，应为 2026-11-03T08:00 这样的形式")
         if (atMillis <= clock()) throw ToolArgumentException("提醒时间 $raw 已经过去，请向用户确认一个将来的时间")
+        // 重试同一句时不再二次排提醒。
+        val key = "reminder_set:${text.trim()}|${raw.trim()}"
+        effects?.previous(key)?.let { return it }
         reminders.schedule(text, atMillis)
         return buildJsonObject {
             put("ok", true)
             put("text", text)
             put("at", raw)
-        }.toString()
+        }.toString().also { effects?.record(key, it) }
     }
 
     private suspend fun external(call: ToolCall, taskId: String, emit: (AgentEvent) -> Unit): String {
@@ -377,7 +397,10 @@ internal class ChatTools(
         if (!usedCompanionTools.add(AgentTools.SEND_IMAGE)) {
             return "这一轮已经发过一张了，不用再发。"
         }
-        effects?.previous(AgentTools.SEND_IMAGE)?.let { return it }
+        effects?.previous(AgentTools.SEND_IMAGE)?.let { previous ->
+            imageReceipt = previous
+            return previous
+        }
         val description = JsonText.string(args, "description").orEmpty()
         val selfie = when (val raw = JsonText.string(args, "selfie")?.trim()?.lowercase()) {
             "true" -> true
@@ -385,8 +408,9 @@ internal class ChatTools(
             else -> null
         }
         val result = send(description.trim(), selfie)
-        // 与 ChatImages.generateAndPost 的成功出口一致；失败的结果不记，重试时还能再试。
-        if (result == IMAGE_SENT) effects?.record(AgentTools.SEND_IMAGE, result)
+        imageReceipt = result
+        // 成功和失败都写回回合状态：重试时模型必须看到上次到底发没发，不能靠猜。
+        effects?.record(AgentTools.SEND_IMAGE, result)
         return result
     }
 
@@ -423,7 +447,12 @@ internal class ChatTools(
     private suspend fun likeFeed(args: JsonObject, like: suspend (String) -> String): String {
         val postId = required(args, "post_id").trim()
         if (postId.isEmpty()) throw ToolArgumentException("post_id 不能为空")
-        return buildJsonObject { put("result", like(postId)) }.toString()
+        // 一条动态赞一次；重试不再重复执行。
+        val key = "feed_like:$postId"
+        effects?.previous(key)?.let { return it }
+        val result = buildJsonObject { put("result", like(postId)) }.toString()
+        if (result.contains("已经赞") || result.contains("赞过")) effects?.record(key, result)
+        return result
     }
 
     private suspend fun commentFeed(
@@ -434,7 +463,12 @@ internal class ChatTools(
         if (postId.isEmpty()) throw ToolArgumentException("post_id 不能为空")
         val text = required(args, "text").trim()
         if (text.isEmpty()) throw ToolArgumentException("text 不能为空")
-        return buildJsonObject { put("result", comment(postId, text)) }.toString()
+        // 同一回合对同一条动态只评论一次：重试换了措辞也不该再发一条。
+        val key = "feed_comment:$postId"
+        effects?.previous(key)?.let { return it }
+        val result = buildJsonObject { put("result", comment(postId, text)) }.toString()
+        if (result.contains("已经发出去了")) effects?.record(key, result)
+        return result
     }
 
     private suspend fun replyFeed(
@@ -447,7 +481,12 @@ internal class ChatTools(
         if (commentId.isEmpty()) throw ToolArgumentException("comment_id 不能为空")
         val text = required(args, "text").trim()
         if (text.isEmpty()) throw ToolArgumentException("text 不能为空")
-        return buildJsonObject { put("result", reply(postId, commentId, text)) }.toString()
+        // 同一回合对同一条评论只回复一次。
+        val key = "feed_reply:$postId:$commentId"
+        effects?.previous(key)?.let { return it }
+        val result = buildJsonObject { put("result", reply(postId, commentId, text)) }.toString()
+        if (result.contains("已经发出去了")) effects?.record(key, result)
+        return result
     }
 
     /**
@@ -464,7 +503,6 @@ internal class ChatTools(
         if (notedFollowUps >= MAX_FOLLOWUPS_PER_TURN) {
             return "这一轮已经记过 $MAX_FOLLOWUPS_PER_TURN 件了，不用再记。"
         }
-        notedFollowUps += 1
         val topic = required(args, "topic").trim()
         if (topic.isEmpty()) throw ToolArgumentException("topic 不能为空")
         val quote = JsonText.string(args, "quote").orEmpty().trim()
@@ -477,7 +515,13 @@ internal class ChatTools(
             throw ToolArgumentException("那个时间已经过去了，想让我什么时候问？")
         }
         val forRole = JsonText.string(args, "for")?.trim()?.takeIf { it.isNotEmpty() }
-        return note(FollowUpNote(topic, quote, currentUser, dueAt, forRole))
+        // 重试同一件：登记簿里的 id 带时间戳，重跑必然生成新 hook，所以先按内容查上一次的结果。
+        val key = "note_followup:$topic|$quote|${dueAt ?: 0}|${forRole.orEmpty()}"
+        effects?.previous(key)?.let { return it }
+        notedFollowUps += 1
+        val result = note(FollowUpNote(topic, quote, currentUser, dueAt, forRole))
+        if (!result.startsWith("没记下")) effects?.record(key, result)
+        return result
     }
 
     companion object {

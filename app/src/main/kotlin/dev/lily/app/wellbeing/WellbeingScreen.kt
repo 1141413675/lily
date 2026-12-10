@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.lily.app.AppGraph
 import dev.lily.app.ui.ConfirmDangerDialog
 import dev.lily.app.ui.LilySwitch
 import dev.lily.app.ui.LocalLilyPalette
@@ -39,6 +40,7 @@ import dev.lily.app.ui.SettingsRow
 import dev.lily.app.ui.SettingsSubpage
 import dev.lily.app.ui.SizeTokens
 import dev.lily.app.ui.Space
+import dev.lily.app.ui.SubpageEnter
 import dev.lily.app.ui.pressClick
 
 /**
@@ -48,7 +50,7 @@ import dev.lily.app.ui.pressClick
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun WellbeingScreen(onBack: () -> Unit) {
+internal fun WellbeingScreen(graph: AppGraph, onBack: () -> Unit) {
     val context = LocalContext.current
     val store = WellbeingRuntime.store
     if (store == null) {
@@ -63,6 +65,12 @@ internal fun WellbeingScreen(onBack: () -> Unit) {
     val palette = LocalLilyPalette.current
     var message by remember { mutableStateOf<String?>(null) }
     var confirmWipe by remember { mutableStateOf(false) }
+    var importPage by remember { mutableStateOf(false) }
+
+    if (importPage) {
+        SubpageEnter { DataImportScreen(graph = graph, onBack = { importPage = false }) }
+        return
+    }
 
     val totalMinutes = (state.day.totalMs / 60_000L).toInt()
     val sessionMinutes = (state.sessionMs / 60_000L).toInt()
@@ -153,6 +161,11 @@ internal fun WellbeingScreen(onBack: () -> Unit) {
 
         SettingsGroup("数据") {
             SettingsRow(
+                title = "导入 / 恢复数据",
+                description = "从导出的 JSON 或原始 tar/tar.gz 备份恢复聊天、记忆、角色和图片语音。",
+                onClick = { importPage = true },
+            )
+            SettingsRow(
                 title = "导出交互数据",
                 description = "聊天记录、记忆、动态、资料和用量打成一份 JSON，用系统分享保存。",
                 onClick = {
@@ -236,7 +249,7 @@ private fun LimitChip(minutes: Int, selected: Boolean, onClick: () -> Unit) {
 internal fun MinorModeLock(onExit: () -> Unit) {
     val palette = LocalLilyPalette.current
     Column(
-        Modifier.fillMaxSize().background(palette.surfaceLow).padding(Space.page),
+        Modifier.fillMaxSize().background(palette.surface2).padding(Space.page),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -252,7 +265,7 @@ internal fun MinorModeLock(onExit: () -> Unit) {
             style = MaterialTheme.typography.bodyMedium,
             color = palette.ink2,
         )
-        Spacer(Modifier.height(Space.block))
+        Spacer(Modifier.height(Space.xxl))
         Text(
             "退出",
             style = MaterialTheme.typography.bodyLarge,

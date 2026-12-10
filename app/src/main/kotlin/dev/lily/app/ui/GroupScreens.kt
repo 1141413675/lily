@@ -137,7 +137,7 @@ private fun GroupIndexPage(
         if (groups.isEmpty()) {
             LilyEmptyState(
                 "还没有群。建一个，把角色拉进来一起聊。",
-                Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = Space.block),
+                Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = Space.xxl),
                 icon = Icons.Outlined.Group,
             )
         } else {
@@ -181,8 +181,8 @@ private fun GroupRow(graph: AppGraph, group: GroupChat, onClick: () -> Unit) {
                     if (group.autoNamed) append(" · 默认群名")
                 },
                 color = palette.ink2,
-                fontSize = TypeScale.bodySmall.size,
-                lineHeight = TypeScale.bodySmall.line,
+                fontSize = TypeScale.caption.size,
+                lineHeight = TypeScale.caption.line,
             )
         }
         if (unread > 0) {
@@ -201,20 +201,7 @@ private fun GroupRow(graph: AppGraph, group: GroupChat, onClick: () -> Unit) {
 /** 两三个头像错开摞在一起，一眼看出这是个群而不是一个人。 */
 @Composable
 private fun GroupAvatars(graph: AppGraph, memberIds: List<String>, size: Dp) {
-    val palette = LocalLilyPalette.current
-    Box(Modifier.size(size)) {
-        memberIds.take(2).reversed().forEachIndexed { index, id ->
-            val store = graph.conversation(id)?.portrait
-            val inner = if (memberIds.size > 1) size * 0.68f else size
-            Box(Modifier.offset(x = if (memberIds.size > 1) size * 0.32f * index else 0.dp)) {
-                if (store != null) {
-                    PortraitAvatar(graph, inner, Modifier.clip(CircleShape), store = store)
-                } else {
-                    Box(Modifier.size(inner).clip(CircleShape).background(palette.surface2))
-                }
-            }
-        }
-    }
+    StackedAvatars(graph, memberIds, size = size)
 }
 
 @Composable
@@ -239,7 +226,7 @@ private fun NewGroupPage(graph: AppGraph, onBack: () -> Unit, onCreated: (String
                 color = palette.ink2,
                 fontSize = TypeScale.body.size,
                 lineHeight = TypeScale.body.line,
-                modifier = Modifier.padding(vertical = Space.block),
+                modifier = Modifier.padding(vertical = Space.xxl),
             )
             return@SettingsSubpage
         }
@@ -250,7 +237,7 @@ private fun NewGroupPage(graph: AppGraph, onBack: () -> Unit, onCreated: (String
                     .pressClickable(pressedScale = 0.98f, onClick = {
                         chosen = if (selected) chosen - id else chosen + id
                     })
-                    .padding(vertical = Space.md),
+                    .padding(vertical = Space.lg),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 graph.conversation(id)?.portrait?.let { store ->
@@ -307,6 +294,7 @@ private fun GroupRoomPage(graph: AppGraph, groupId: String, onBack: () -> Unit, 
     var forwarding by remember { mutableStateOf<ChatItem?>(null) }
     // 群里也用同一个表情库、同一个面板；面板本身不在群聊里另写一套。
     val stickers by graph.stickers.stickers.collectAsStateWithLifecycle()
+    val stickerGroups by graph.stickers.groups.collectAsStateWithLifecycle()
     var showStickers by rememberSaveable(groupId) { mutableStateOf(false) }
     var libraryOpen by rememberSaveable(groupId) { mutableStateOf(false) }
     val context = LocalContext.current
@@ -341,6 +329,7 @@ private fun GroupRoomPage(graph: AppGraph, groupId: String, onBack: () -> Unit, 
     if (libraryOpen) {
         StickerLibraryScreen(
             store = graph.stickers,
+            groups = stickerGroups,
             stickers = stickers,
             onBack = { libraryOpen = false },
             onImport = { importer.launch("image/*") },
@@ -400,6 +389,7 @@ private fun GroupRoomPage(graph: AppGraph, groupId: String, onBack: () -> Unit, 
                             draft = user.text
                         },
                         onRetry = { user -> room.retry(user.id) },
+                        onRetryRow = { rowId -> room.retry(rowId) },
                         onForward = { forwarding = it },
                         onDelete = { id -> room.removeItem(id) },
                     )
@@ -515,7 +505,8 @@ private fun GroupRoomPage(graph: AppGraph, groupId: String, onBack: () -> Unit, 
                 )
             }
             Spacer(Modifier.width(Space.xs))
-            val canSend = draft.isNotBlank() && (editing != null || !busy)
+            // 回复期间也能继续发；GroupRoom 会把新消息合并或排入下一批。
+            val canSend = draft.isNotBlank()
             Box(
                 Modifier.clip(CircleShape).background(if (canSend) palette.accent else palette.surface2)
                     .pressClickable(enabled = canSend, pressedScale = 0.94f, onClick = {
@@ -540,11 +531,12 @@ private fun GroupRoomPage(graph: AppGraph, groupId: String, onBack: () -> Unit, 
         }
         if (showStickers) {
             StickerTray(
+                groups = stickerGroups,
                 stickers = stickers,
                 onSend = { sticker ->
                     editing = null
+                    room.sendSticker(sticker.file, replyTo)
                     replyTo = null
-                    room.sendSticker(sticker.file)
                     graph.stickers.bumpUse(sticker.id)
                 },
                 onAdd = { importer.launch("image/*") },
@@ -557,9 +549,9 @@ private fun GroupRoomPage(graph: AppGraph, groupId: String, onBack: () -> Unit, 
                 graph = graph,
                 excludeId = "",
                 onDismiss = { forwarding = null },
-                onPick = { target ->
+                onPick = { targets ->
                     forwarding = null
-                    forwardItem(pending, target)
+                    targets.forEach { target -> forwardItem(pending, target) }
                 },
             )
         }
@@ -577,12 +569,13 @@ private fun GroupMessageItem(
     onRecall: (Long) -> Unit,
     onEdit: (ChatItem.User) -> Unit,
     onRetry: (ChatItem.User) -> Unit,
+    onRetryRow: (Long) -> Unit,
     onForward: (ChatItem) -> Unit,
     onDelete: (Long) -> Unit,
 ) {
     when (item) {
         is ChatItem.User -> GroupUserMessage(item, onReply, onRecall, onEdit, onRetry, onForward, onDelete)
-        is ChatItem.UserSticker -> GroupUserStickerMessage(item, onReply, onForward, onDelete)
+        is ChatItem.UserSticker -> GroupUserStickerMessage(item, onReply, onRetryRow, onForward, onDelete)
         is ChatItem.Assistant -> GroupAgentMessage(graph, item, onReply, onReact, onForward, onDelete)
         is ChatItem.AssistantSticker -> GroupAgentStickerMessage(graph, item, onReply, onReact, onForward, onDelete)
         else -> Unit
@@ -628,7 +621,7 @@ private fun GroupUserMessage(
             } else {
                 Box(
                     mod.clip(RoundedCornerShape(Radius.bubble)).background(palette.bubbleUser)
-                        .padding(horizontal = Space.xl, vertical = Space.md),
+                        .padding(horizontal = Space.xl, vertical = Space.lg),
                 ) {
                     Column {
                         item.quote?.let { QuoteBlock(it, "群友", palette.bubbleUserInk.copy(alpha = 0.12f)) }
@@ -661,10 +654,13 @@ private fun GroupUserMessage(
 private fun GroupUserStickerMessage(
     item: ChatItem.UserSticker,
     onReply: (ChatItem.Quote) -> Unit,
+    onRetryRow: (Long) -> Unit,
     onForward: (ChatItem) -> Unit,
     onDelete: (Long) -> Unit,
 ) {
+    val palette = LocalLilyPalette.current
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+        item.quote?.let { QuoteBlock(it, "群友", palette.bubbleUserInk.copy(alpha = 0.12f)) }
         MessageActions(
             mine = true,
             itemId = item.id,
@@ -674,6 +670,7 @@ private fun GroupUserStickerMessage(
             onDelete = { onDelete(item.id) },
         ) { mod -> StickerImage(item.file, mod) }
         item.reaction?.let { ReactionPill(it, Alignment.End) }
+        if (item.failed) FailedRow(onRetry = { onRetryRow(item.id) })
     }
 }
 
@@ -810,7 +807,7 @@ private fun GroupInfoPage(graph: AppGraph, groupId: String, onBack: () -> Unit, 
                     nameDraft = group.name.orEmpty()
                     renaming = true
                 },
-            ) { Text("改", color = palette.accent, fontSize = TypeScale.bodySmall.size, lineHeight = TypeScale.bodySmall.line) }
+            ) { Text("改", color = palette.accent, fontSize = TypeScale.caption.size, lineHeight = TypeScale.caption.line) }
         }
         SettingsGroup("成员（${group.memberIds.size}）") {
             group.memberIds.forEach { id ->
@@ -826,17 +823,17 @@ private fun GroupInfoPage(graph: AppGraph, groupId: String, onBack: () -> Unit, 
                 ) {
                     if (isAdmin) {
                         TextButton(onClick = { graph.groupChats.setAdmin(groupId, id, false) }) {
-                            Text("取消管理员", color = palette.ink2, fontSize = TypeScale.bodySmall.size, lineHeight = TypeScale.bodySmall.line)
+                            Text("取消管理员", color = palette.ink2, fontSize = TypeScale.caption.size, lineHeight = TypeScale.caption.line)
                         }
                     } else {
                         TextButton(onClick = { graph.groupChats.setAdmin(groupId, id, true) }) {
-                            Text("设为管理员", color = palette.accent, fontSize = TypeScale.bodySmall.size, lineHeight = TypeScale.bodySmall.line)
+                            Text("设为管理员", color = palette.accent, fontSize = TypeScale.caption.size, lineHeight = TypeScale.caption.line)
                         }
                     }
                     if (group.memberIds.size > GroupChat.MIN_MEMBERS) {
                         // 移人不可逆：先确认，再移。
                         TextButton(onClick = { removing = id }) {
-                            Text("移出", color = palette.danger, fontSize = TypeScale.bodySmall.size, lineHeight = TypeScale.bodySmall.line)
+                            Text("移出", color = palette.danger, fontSize = TypeScale.caption.size, lineHeight = TypeScale.caption.line)
                         }
                     }
                 }
@@ -846,8 +843,8 @@ private fun GroupInfoPage(graph: AppGraph, groupId: String, onBack: () -> Unit, 
             Text(
                 it,
                 color = palette.ink2,
-                fontSize = TypeScale.bodySmall.size,
-                lineHeight = TypeScale.bodySmall.line,
+                fontSize = TypeScale.caption.size,
+                lineHeight = TypeScale.caption.line,
                 modifier = Modifier.padding(vertical = Space.sm),
             )
         }
@@ -859,7 +856,7 @@ private fun GroupInfoPage(graph: AppGraph, groupId: String, onBack: () -> Unit, 
             modifier = Modifier.fillMaxWidth()
                 .heightIn(min = SizeTokens.touchTarget)
                 .pressClick(pressedScale = 0.98f) { dissolving = true }
-                .padding(vertical = Space.block),
+                .padding(vertical = Space.xxl),
         )
     }
 

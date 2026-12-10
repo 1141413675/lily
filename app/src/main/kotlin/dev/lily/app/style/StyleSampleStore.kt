@@ -32,6 +32,9 @@ class StyleSampleStore(private val file: File) {
     /** 用户手动钉住的示例——永远优先用这些。 */
     private val _pinned = MutableStateFlow<List<StyleSample>>(emptyList())
 
+    /** 短句频次：候选池按句去重，但「这句话说过多少次」单独记，用来长出口头禅。 */
+    private val _phraseCounts = mutableMapOf<String, Int>()
+
     val candidates: StateFlow<List<StyleSample>> = _candidates.asStateFlow()
     val pinned: StateFlow<List<StyleSample>> = _pinned.asStateFlow()
 
@@ -48,6 +51,39 @@ class StyleSampleStore(private val file: File) {
     }
 
     /**
+     * 从她自己说过的话里长出「口头禅」：反复出现的短句。
+     *
+     * 至少重复 2 次才叫口头禅，按出现次数降序，最多 [limit] 个。
+     * 频次在 [collect] 里按句累计（候选池去重不影响计数）。
+     */
+    fun catchphrases(limit: Int = 3): List<String> =
+        _phraseCounts.entries
+            .filter { it.value >= 2 }
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+            .take(limit)
+            .map { it.key }
+
+    /** 记一笔「说过这句话」，供口头禅统计；只记像口头禅的短句。 */
+    private fun notePhrase(reply: String) {
+        val r = reply.trim()
+        if (r.length !in CATCHPHRASE_MIN..CATCHPHRASE_MAX) return
+        if (r.any { it == '？' || it == '?' || it == '\n' }) return
+        if (r.startsWith("[")) return
+        if (r.contains("[[react") || r.contains("[[effect")) return
+        if (CATCHPHRASE_REJECT.any { r.contains(it, ignoreCase = true) }) return
+        _phraseCounts[r] = (_phraseCounts[r] ?: 0) + 1
+        // 控制规模：只留出现最多的前 MAX_CANDIDATES 个短句，避免无限膨胀。
+        if (_phraseCounts.size > MAX_CANDIDATES) {
+            val kept = _phraseCounts.entries
+                .sortedByDescending { it.value }
+                .take(MAX_CANDIDATES)
+                .associateTo(LinkedHashMap()) { it.key to it.value }
+            _phraseCounts.clear()
+            _phraseCounts.putAll(kept)
+        }
+    }
+
+    /**
      * 收一条新的回复进候选池。
      *
      * 只收「像样」的：太短没信息，太长是长篇大论，
@@ -55,9 +91,11 @@ class StyleSampleStore(private val file: File) {
      */
     fun collect(user: String, reply: String): Boolean {
         val sample = StyleSample(user.trim(), reply.trim())
+        // 先记频次，再决定进不进候选池：重复说出口头禅，池子里只留一条。
+        notePhrase(sample.reply)
         if (!sample.isUsable()) return false
         val list = _candidates.value
-        if (list.any { it.reply == sample.reply }) return false
+        if (list.any { it.reply == sample.reply }) return save()
         _candidates.value = (list + sample).takeLast(MAX_CANDIDATES)
         return save()
     }
@@ -92,6 +130,8 @@ class StyleSampleStore(private val file: File) {
             val data = json.decodeFromString<Stored>(file.readText())
             _candidates.value = data.candidates.map { StyleSample(it.user, it.reply) }
             _pinned.value = data.pinned.map { StyleSample(it.user, it.reply) }
+            _phraseCounts.clear()
+            _phraseCounts.putAll(data.phraseCounts)
         }
     }
 
@@ -100,6 +140,7 @@ class StyleSampleStore(private val file: File) {
             val data = Stored(
                 candidates = _candidates.value.map { StoredSample(it.user, it.reply) },
                 pinned = _pinned.value.map { StoredSample(it.user, it.reply) },
+                phraseCounts = _phraseCounts.toMap(),
             )
             json.encodeToString(data)
         }.getOrNull()
@@ -115,6 +156,7 @@ class StyleSampleStore(private val file: File) {
     private data class Stored(
         val candidates: List<StoredSample> = emptyList(),
         val pinned: List<StoredSample> = emptyList(),
+        val phraseCounts: Map<String, Int> = emptyMap(),
     )
 
     @Serializable
@@ -122,5 +164,8 @@ class StyleSampleStore(private val file: File) {
 
     private companion object {
         const val MAX_CANDIDATES = 200
+        const val CATCHPHRASE_MIN = 4
+        const val CATCHPHRASE_MAX = 12
+        val CATCHPHRASE_REJECT = listOf("未找到", "TODO", "（工具", "工具执行")
     }
 }

@@ -93,6 +93,90 @@ class PersonaTest {
     }
 
     @Test
+    fun bioIsSupplementAndDoesNotDisableTheFourControls() {
+        val p = PersonaSettings(
+            nickname = "阿岚",
+            selfRef = SelfRef.NAME,
+            tone = Tone.PLAYFUL,
+            length = Length.LONG,
+            expression = Expression.INTIMATE,
+            bio = "她喜欢雨天，养了一只叫团子的猫。",
+        )
+        val prompt = PersonaPrompt.section(p, fallbackName = "阿岚")
+        assertTrue(prompt.contains("- 你怎么自称：阿岚。"))
+        assertTrue(prompt.contains(Tone.PLAYFUL.rule))
+        assertTrue(prompt.contains(Length.LONG.rule))
+        assertTrue(prompt.contains(Expression.INTIMATE.rule))
+        assertTrue(prompt.contains("她喜欢雨天"))
+        // 简介只作补充，不再宣称「与默认描述冲突时以此为准」。
+        assertFalse(prompt.contains("与默认描述冲突时以此为准"))
+        assertTrue(prompt.contains("用户补充的人设"))
+    }
+
+    @Test
+    fun neutralToneSuppressesCloseAndIntimateDistanceInThePersonaSection() {
+        val intimate = PersonaSettings(expression = Expression.INTIMATE)
+        val neutral = PersonaPrompt.section(intimate, neutralTone = true)
+        assertTrue(neutral.contains("表达尺度中性"))
+        assertTrue(neutral.contains("不使用亲昵称呼、撒娇或依赖表达"))
+        assertFalse(neutral.contains(Expression.INTIMATE.rule))
+        assertFalse(neutral.contains("更近的语气和称呼"))
+        // rewrite 也要把中性档带进人格段，而不是只在关系段声明优先级。
+        assertTrue(PersonaPrompt.rewrite(Prompts.DEFAULT_PERSONA, intimate, neutralTone = true).contains("表达尺度中性"))
+        // 默认关闭时，用户选的亲近尺度仍然生效。
+        assertTrue(PersonaPrompt.section(intimate).contains(Expression.INTIMATE.rule))
+    }
+
+    @Test
+    fun conflictingToneAndDistanceKeepOnlyTheCodedWinner() {
+        val prompt = PersonaPrompt.section(PersonaSettings(tone = Tone.RESTRAINED, expression = Expression.INTIMATE))
+        assertTrue(prompt.contains(Tone.RESTRAINED.rule))
+        assertTrue(prompt.contains(Expression.RESERVED.rule))
+        assertFalse(prompt.contains(Expression.INTIMATE.rule))
+        // 不并列「不撒娇」与「更近的称呼」两条相反指令。
+        assertFalse(prompt.contains("更近的语气和称呼"))
+    }
+
+    @Test
+    fun shortRepliesStillAllowExplicitTutorialsAndLists() {
+        val prompt = PersonaPrompt.section(PersonaSettings(length = Length.SHORT))
+        assertTrue(prompt.contains("步骤、清单或教程"))
+        assertFalse(prompt.contains("除非用户追问，不展开"))
+    }
+
+    @Test
+    fun profileTextKeepsEverythingTheEditorAllows() {
+        val text = "记".repeat(PersonaSettings.MAX_PROFILE_TEXT)
+        val prompt = PersonaPrompt.section(PersonaSettings(personality = text))
+        assertTrue(prompt.contains("性格设定：$text"))
+        assertEquals(PersonaSettings.MAX_PROFILE_TEXT, text.length)
+    }
+
+    @Test
+    fun profileFactsDoNotDoubleTheSentencePeriod() {
+        val prompt = PersonaPrompt.section(PersonaSettings(hometown = "杭州。", personality = "爱观察."))
+        assertTrue(prompt.contains("家乡：杭州。\n"))
+        assertFalse(prompt.contains("。。"))
+        assertFalse(prompt.contains("。.\n"))
+    }
+
+    @Test
+    fun generatedLegacyBioIsDroppedWhileUserBioIsKept() {
+        // 旧版把四个控件拼成 bio；长度文案虽然后来改过，旧句子也要认出来。
+        val legacyText = "你自称「我」。\n" +
+            "语气温和：先接住情绪，再给结论；不用夸张的感叹。\n" +
+            "回复默认 1–2 句，先给结论；除非用户追问，不展开。\n" +
+            "表达尺度亲近：可以自然地用昵称和口语，先接住情绪，再说事。"
+        val legacy = PersonaSettings(bio = legacyText)
+        assertTrue(legacy.isGeneratedLegacyBio())
+        assertEquals("", legacy.withoutGeneratedLegacyBio().bio)
+
+        val mine = PersonaSettings(bio = "她喜欢雨天，养了一只叫团子的猫。")
+        assertFalse(mine.isGeneratedLegacyBio())
+        assertEquals(mine, mine.withoutGeneratedLegacyBio())
+    }
+
+    @Test
     fun voiceListIsGroupedByGenderAndKeepsLegacyDefault() {
         assertTrue(Voices.forGender(Gender.FEMALE).all { it.gender == Gender.FEMALE })
         assertTrue(Voices.forGender(Gender.MALE).all { it.gender == Gender.MALE })
@@ -162,6 +246,22 @@ class PersonaTest {
         }
         assertFalse(prompt.contains(Tone.GENTLE.rule))
         assertFalse(PersonaPrompt.section(PersonaSettings()).contains("你的角色档案"))
+    }
+
+    @Test
+    fun imageRequestMustUseTheToolAndNeverBeReplacedByASticker() {
+        val on = PersonaPrompt.rewrite(Prompts.DEFAULT_PERSONA, PersonaSettings(), canSendImage = true)
+        // 用户明确要图时，必须真的调用工具；只说话/emoji/表情包都不算。
+        assertTrue(on.contains("这一轮必须实际调用 send_image"))
+        assertTrue(on.contains("不算发图，不能代替"))
+        // 表情只能在图之后补，不能先发表情再补图。
+        assertTrue(on.contains("先发图"))
+        assertTrue(on.contains("不要先发表情再补图"))
+        assertTrue(on.contains("不要拿表情包或旧图顶替"))
+
+        // 没有发图能力时也不能拿表情顶替，而是如实说发不了。
+        val off = PersonaPrompt.rewrite(Prompts.DEFAULT_PERSONA, PersonaSettings(), canSendImage = false)
+        assertTrue(off.contains("不要用表情包或贴表情代替图片"))
     }
 
     @Test
