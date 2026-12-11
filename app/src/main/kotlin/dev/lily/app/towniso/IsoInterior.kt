@@ -308,6 +308,7 @@ internal fun IsoInteriorScreen(
     playerWalk: LpcSheet,
     girlIdle: LpcSheet,
     companion: Boolean,
+    companionName: String = "她",
     onExit: () -> Unit,
 ) {
     val frame = remember { Bitmap.createBitmap(CW, CH, Bitmap.Config.ARGB_8888) }
@@ -437,7 +438,7 @@ internal fun IsoInteriorScreen(
             )
             if (companion) {
                 Text(
-                    "小林：${place.herLine}",
+                    "$companionName：${place.herLine}",
                     color = Color(0xFFE8E0D2),
                     fontSize = 13.sp
                 )

@@ -26,7 +26,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -114,6 +117,29 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
 
     // 小镇状态存档：下次进来还在原地，不每次都从镇口重生。
     val store = remember { ctx.getSharedPreferences("town-state", android.content.Context.MODE_PRIVATE) }
+    // 同住的人：小镇里那位是谁，就记在谁的聊天里。
+    // 优先用手上选定的角色；没有就取第一个不是默认角色的活跃角色。
+    val companion = remember {
+        val dir = (ctx.applicationContext as? dev.lily.app.LilyApp)?.graph?.agentDirectory
+        val all = dir?.profiles?.value.orEmpty()
+        val saved = store.getString("companion", null)
+        val picked = all.firstOrNull { it.id == saved }
+            ?: all.firstOrNull {
+                it.id != dev.lily.app.persona.AgentDirectory.PRIMARY_ID && it.deletedAt == null
+            }
+            ?: all.firstOrNull()
+        if (picked != null && picked.id != saved) {
+            store.edit().putString("companion", picked.id).apply()
+        }
+        picked
+    }
+    val companionName = companion?.persona?.nickname?.takeIf { it.isNotBlank() } ?: "她"
+    // 小镇里的对话也要进聊天记录：同一个人，换个地方开口
+    val session = remember(companion) {
+        val graph = (ctx.applicationContext as? dev.lily.app.LilyApp)?.graph
+        companion?.let { graph?.conversation(it.id)?.session }
+    }
+    var lastPosted by remember { mutableStateOf("") }
     var hour by remember { mutableIntStateOf(store.getInt("hour", LocalTime.now().hour)) }
     // 手动「换时段」之后暂停跟真实时钟 60 秒，避免刚切完又被拽回去。
     var hourHoldUntil by remember { mutableLongStateOf(0L) }
@@ -130,6 +156,12 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
     val brain = remember { NpcBrain() }
     val diary = remember { Diary() }
     var lastTalkAt by remember { mutableFloatStateOf(0f) }
+    // 最近说过的话：同一个地点连着说同一句，会很像复读机
+    val recentSaid = remember { ArrayDeque<String>() }
+    var typing by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf("") }
+    // 你在镇里说了一句之后，等她这一轮回话（值是她说话前的最后一条 id）
+    var replyAfter by remember { mutableLongStateOf(0L) }
     var bubbleAt by remember { mutableFloatStateOf(0f) }
 
     // 可走图：房子、池塘、喷泉、摊子、长椅、花坛都进网格，点哪儿都得绕
@@ -159,6 +191,22 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
     LaunchedEffect(log.size) {
         if (log.size > 0) logScroll.animateScrollTo(logScroll.maxValue)
     }
+    // 镇里说的话走同一个会话：她回的那句捞回来，挂在头上、也进下面的记录
+    LaunchedEffect(session) {
+        val live = session ?: return@LaunchedEffect
+        live.items.collect { rows ->
+            val mark = replyAfter
+            if (mark == 0L) return@collect
+            val hit = rows.filterIsInstance<dev.lily.app.session.ChatItem.Assistant>()
+                .lastOrNull { it.id > mark && !it.streaming && it.text.isNotBlank() }
+            if (hit != null) {
+                replyAfter = 0L
+                bubble = hit.text
+                bubbleAt = (System.nanoTime() / 1_000_000_000.0).toFloat()
+                gFacing = faceOf(pi - gi, pj - gj)
+            }
+        }
+    }
     var sayIdx by remember { mutableIntStateOf(-1) }
     var showGrid by remember { mutableStateOf(false) }
     // 长椅座位：坐标与 IsoTownScene 里 bench(i, j) 的调用一一对应
@@ -171,6 +219,20 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
         )
     }
     var pSitting by remember { mutableStateOf(false) }
+
+    // 她说一句：屏幕上冒气泡，同时写进聊天记录。
+    // 同一句不重复写（她在喷泉边会反复说水声）。
+    fun speak(text: String) {
+        val line = text.trim()
+        if (line.isEmpty()) return
+        bubble = line
+        recentSaid.addLast(line)
+        while (recentSaid.size > 6) recentSaid.removeFirst()
+        if (line != lastPosted) {
+            lastPosted = line
+            session?.postAssistant(line, dev.lily.app.MessageSource.PROACTIVE, mapOf("where" to "town"))
+        }
+    }
     var seatTarget by remember { mutableStateOf<Pair<Float, Float>?>(null) }
 
     // 读档可能把人塞进房子/长椅里，先落到最近的空位，否则寻路永远返回空、她一动不动
@@ -258,8 +320,13 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                 if (bothIdle && bubble == null) {
                     val near = hypot(gi - pi, gj - pj) < 6.0f
                     val nowMs = (now / 1_000_000_000.0).toFloat()
-                    if (near && nowMs - lastTalkAt > 24f) {
-                        bubble = smallTalk(slotFor(hour), diary, nearPlayer = true)
+                    if (near && nowMs - lastTalkAt > 75f) {
+                        speak(
+                            smallTalk(
+                                slotFor(hour), diary, nearPlayer = true,
+                                recent = recentSaid.toList(),
+                            )
+                        )
                         lastTalkAt = nowMs
                         bubbleAt = nowMs
                         gFacing = faceOf(pi - gi, pj - gj)
@@ -322,6 +389,7 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
             playerWalk = playerWalk,
             girlIdle = girlIdle,
             companion = insideWithHer,
+            companionName = companionName,
             onExit = {
                 inside = null
                 pendingDoor = null
@@ -403,7 +471,7 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                             if (hypot(wx - sx(gi, gj), vy - gy) < 22f) {
                                 brain.manual = 6f
                                 sayIdx = (sayIdx + 1) % lines.size
-                                bubble = lines[sayIdx]
+                                speak(lines[sayIdx])
                             } else {
                                 val di = (wx / MH + (vy - OY) / MV) / 2f
                                 val dj = ((vy - OY) / MV - wx / MH) / 2f
@@ -511,7 +579,7 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("小林 · $gAct", color = Color(0xFFF7F0DF), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text("$companionName · $gAct", color = Color(0xFFF7F0DF), fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         MiniChip("换时段") {
                             hour = (hour + 4) % 24
@@ -553,6 +621,7 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                             .weight(1f)
                             .background(Color(0xFF211E28), RoundedCornerShape(6.dp))
                             .border(1.dp, Color(0xFF3A3440), RoundedCornerShape(6.dp))
+                            .clickable { typing = true }
                             .padding(horizontal = 10.dp, vertical = 9.dp)
                     )
                     MiniChip("叫她过来") {
@@ -573,11 +642,62 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                     }
                     MiniChip("说话") {
                         sayIdx = (sayIdx + 1) % lines.size
-                        bubble = lines[sayIdx]
+                        speak(lines[sayIdx])
                     }
                     MiniChip("退出", onClick = onExit)
                 }
             }
+        }
+
+        if (typing) {
+            AlertDialog(
+                onDismissRequest = { typing = false },
+                title = { Text("跟$companionName 说一句", fontSize = 15.sp) },
+                text = {
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        singleLine = true,
+                        placeholder = { Text("她在听。") },
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val line = draft.trim()
+                            draft = ""
+                            typing = false
+                            if (line.isNotEmpty()) {
+                                log.add(line to true)
+                                val live = session
+                                if (live != null) {
+                                    val mark = live.items.value.lastOrNull()?.id ?: 0L
+                                    when (val sent = live.submit(line)) {
+                                        is dev.lily.app.session.AgentSession.Submit.Started -> {
+                                            replyAfter = mark
+                                        }
+                                        dev.lily.app.session.AgentSession.Submit.NotConfigured -> {
+                                            replyAfter = 0L
+                                            log.add("（她的模型还没连上，这句话先留在这儿。）" to false)
+                                        }
+                                        dev.lily.app.session.AgentSession.Submit.Busy -> {
+                                            replyAfter = 0L
+                                            log.add("（她正说着别的，过一会儿再讲。）" to false)
+                                        }
+                                        else -> replyAfter = 0L
+                                    }
+                                } else {
+                                    replyAfter = 0L
+                                    log.add("（她这会儿不在，回头再说。）" to false)
+                                }
+                            }
+                        }
+                    ) { Text("说给她") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { typing = false }) { Text("算了") }
+                },
+            )
         }
     }
 }

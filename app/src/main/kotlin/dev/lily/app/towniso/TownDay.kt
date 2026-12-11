@@ -69,16 +69,53 @@ internal class Diary(private val keep: Int = 12) {
 }
 
 /** 到点之后她可能说的一句。只用她自己的经历 + 眼前的事实。 */
-internal fun smallTalk(slot: DaySlot, diary: Diary, nearPlayer: Boolean): String {
+internal fun smallTalk(
+    slot: DaySlot,
+    diary: Diary,
+    nearPlayer: Boolean,
+    recent: List<String> = emptyList(),
+): String {
     val did = diary.latest()
-    return when {
-        slot.poi == "路口" && did != null -> "刚在路口买了早饭，你要不要也来一口。"
-        slot.poi == "喷泉边" -> "水声一直响，坐着就不想动。"
-        slot.poi == "公园草坪" -> "草坪上今天有风，躺下会很舒服。"
-        slot.poi == "商店街" && did != null -> "商店街那家换了新橱窗，我看了好一会儿。"
-        slot.poi == "池塘边" -> "塘里的锦鲤今天特别活跃，你看见没。"
-        slot.poi == "广场东头" -> "东头有人弹琴，弹得一般，但气氛挺好。"
-        nearPlayer && did != null -> "刚才${did.substringAfter("，")}。"
-        else -> "你今天来得早，我还没吃完早饭。"
+    val pool = when (slot.poi) {
+        "路口" -> listOf(
+            "刚在路口买了早饭，你要不要也来一口。",
+            "路口这家豆浆是现磨的，比家里冲的香。",
+            "路过路口闻见油条味，站那儿犹豫了半天。",
+        )
+        "喷泉边" -> listOf(
+            "水声一直响，坐着就不想动。",
+            "喷泉这边的风是凉的，晒不到太阳。",
+            "刚有只鸽子落到池沿上，抖了两下翅膀又飞了。",
+        )
+        "公园草坪" -> listOf(
+            "草坪上今天有风，躺下会很舒服。",
+            "草坪那边有人在放风筝，线拉得老高。",
+            "坐久了草叶印在手上，一道一道的。",
+        )
+        "商店街" -> listOf(
+            "商店街那家换了新橱窗，我看了好一会儿。",
+            "街口那家店在打折，我在门口站了一会儿没进去。",
+            "刚才有辆自行车从商店街上骑过去，铃一直响。",
+        )
+        "池塘边" -> listOf(
+            "塘里的锦鲤今天特别活跃，你看见没。",
+            "池塘边上有股水腥味，闻久了居然习惯。",
+            "刚有片叶子掉进塘里，转了两圈才沉。",
+        )
+        "广场东头" -> listOf(
+            "东头有人弹琴，弹得一般，但气氛挺好。",
+            "广场东头那块地最平，小孩都爱在那儿跑。",
+            "刚才有人在东头唱歌，唱到一半自己笑了。",
+        )
+        else -> emptyList()
     }
+    if (did != null && pool.isNotEmpty()) {
+        pool.firstOrNull { it !in recent }?.let { return it }
+    }
+    if (nearPlayer && did != null) {
+        val said = "刚才${did.substringAfter("，")}。"
+        if (said !in recent) return said
+    }
+    for (fallback in pool) if (fallback !in recent) return fallback
+    return "你今天来得早，我还没吃完早饭。"
 }
