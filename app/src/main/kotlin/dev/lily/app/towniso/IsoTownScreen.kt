@@ -143,6 +143,9 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
     var hour by remember { mutableIntStateOf(store.getInt("hour", LocalTime.now().hour)) }
     // 手动「换时段」之后暂停跟真实时钟 60 秒，避免刚切完又被拽回去。
     var hourHoldUntil by remember { mutableLongStateOf(0L) }
+    // 天气：按日期+时段算出来，雨会连着下几个钟头；手动切换只管 60 秒
+    var skyHoldUntil by remember { mutableLongStateOf(0L) }
+    var sky by remember { mutableStateOf(skyAt(hour, java.time.LocalDate.now().toEpochDay())) }
     var tick by remember { mutableIntStateOf(0) }
     var pi by remember { mutableFloatStateOf(store.getFloat("pi", 8f)) }
     var pj by remember { mutableFloatStateOf(store.getFloat("pj", 11f)) }
@@ -249,6 +252,9 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
             kotlinx.coroutines.delay(20_000)
             if (System.currentTimeMillis() > hourHoldUntil) {
                 hour = LocalTime.now().hour
+                if (System.currentTimeMillis() > skyHoldUntil) {
+                    sky = skyAt(hour, java.time.LocalDate.now().toEpochDay())
+                }
             }
         }
     }
@@ -323,8 +329,8 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                     if (near && nowMs - lastTalkAt > 75f) {
                         speak(
                             smallTalk(
-                                slotFor(hour), diary, nearPlayer = true,
-                                recent = recentSaid.toList(),
+                                slotFor(hour, sky), diary, nearPlayer = true,
+                                recent = recentSaid.toList(), sky = sky,
                             )
                         )
                         lastTalkAt = nowMs
@@ -363,7 +369,7 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                         brain.wait -= dt
                         if (brain.wait <= 0f) {
                             // 有日程就按日程走，日程空着才用效用打分随便逛
-                            val slot = slotFor(hour)
+                            val slot = slotFor(hour, sky)
                             val poi = poiByName(slot.poi)
                             val spot = nav.nearestFree(poi.i, poi.j)
                             val path = nav.path(gi, gj, spot.first, spot.second)
@@ -498,14 +504,15 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                     val pen = Pen(canvas)
                     drawTown(
                         pen, hour, showGrid,
-                        listOf(
+                        actors = listOf(
                             Actor(gi + gj + 0.5f, sx(gi, gj), sy(gi, gj)) { c, dim ->
                                 actor(c, paint, rect, girlIdle, girlWalk, gi, gj, tick, gMoving, gFacing, dim)
                             },
                             Actor(pi + pj + 0.5f, sx(pi, pj), sy(pi, pj)) { c, dim ->
                                 actor(c, paint, rect, playerIdle, playerWalk, pi, pj, tick, moving, facing, dim, if (pSitting) playerSit else null)
                             }
-                        )
+                        ),
+                        sky = sky,
                     )
                     // 调试：开着网格就把座位热区也标出来，方便对着点
                     if (showGrid) {
@@ -584,6 +591,20 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                         MiniChip("换时段") {
                             hour = (hour + 4) % 24
                             hourHoldUntil = System.currentTimeMillis() + 60_000
+                        }
+                        MiniChip(
+                            when (sky) {
+                                Sky.CLEAR -> "晴天"
+                                Sky.CLOUDY -> "阴天"
+                                Sky.RAIN -> "下雨"
+                            }
+                        ) {
+                            sky = when (sky) {
+                                Sky.CLEAR -> Sky.CLOUDY
+                                Sky.CLOUDY -> Sky.RAIN
+                                Sky.RAIN -> Sky.CLEAR
+                            }
+                            skyHoldUntil = System.currentTimeMillis() + 60_000
                         }
                         MiniChip("网格") { showGrid = !showGrid }
                     }

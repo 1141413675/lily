@@ -28,8 +28,38 @@ internal val DAY_PLAN = listOf(
 
 private val HOME_SLOT = DaySlot(23, 5, "在镇口等你", "镇口")
 
-internal fun slotFor(hour: Int): DaySlot =
-    DAY_PLAN.firstOrNull { hour in it.from..it.to } ?: HOME_SLOT
+/** 小镇的天：晴、阴、雨。一天里连着下几个钟头才停，不会一小时一变。 */
+internal enum class Sky { CLEAR, CLOUDY, RAIN }
+
+/** 同一天同一时段天气固定：按 3 小时一段取哈希，段内不变，落雨也成片。 */
+internal fun skyAt(hour: Int, day: Long): Sky {
+    var h = ((day * 0x9E3779B1L) xor (hour / 3).toLong() * 0x85EBCA77L).toInt()
+    h = h xor (h ushr 13)
+    h *= 0x7FEB352D
+    h = h xor (h ushr 16)
+    val r = (h and 0x7FFFFFFF) % 100
+    return when {
+        r < 20 -> Sky.RAIN
+        r < 42 -> Sky.CLOUDY
+        else -> Sky.CLEAR
+    }
+}
+
+/** 下雨时她不去晒太阳，改到有屋檐的地方躲着。 */
+private val RAIN_PLAN = listOf(
+    DaySlot(6, 10, "在面包店屋檐下躲雨", "路口"),
+    DaySlot(11, 15, "在商店街的廊下避雨", "商店街"),
+    DaySlot(16, 22, "在杂货铺门口等雨停", "路口"),
+)
+
+internal fun slotFor(hour: Int, sky: Sky = Sky.CLEAR): DaySlot {
+    if (hour in 6..22) {
+        if (sky == Sky.RAIN) {
+            RAIN_PLAN.firstOrNull { hour in it.from..it.to }?.let { return it }
+        }
+    }
+    return DAY_PLAN.firstOrNull { hour in it.from..it.to } ?: HOME_SLOT
+}
 
 internal fun poiByName(name: String): Poi =
     POIS.firstOrNull { it.name == name } ?: POIS[0]
@@ -74,8 +104,17 @@ internal fun smallTalk(
     diary: Diary,
     nearPlayer: Boolean,
     recent: List<String> = emptyList(),
+    sky: Sky = Sky.CLEAR,
 ): String {
     val did = diary.latest()
+    if (sky == Sky.RAIN) {
+        val rain = listOf(
+            "雨下得比早上大了，屋檐下正好躲一会儿。",
+            "伞没带，等雨小一点再走。",
+            "地上全湿了，走路当心滑。",
+        )
+        rain.firstOrNull { it !in recent }?.let { return it }
+    }
     val pool = when (slot.poi) {
         "路口" -> listOf(
             "刚在路口买了早饭，你要不要也来一口。",

@@ -84,7 +84,8 @@ internal fun drawTown(
     pen: Pen,
     hour: Int,
     showGrid: Boolean,
-    actors: List<Actor> = emptyList()
+    actors: List<Actor> = emptyList(),
+    sky: Sky = Sky.CLEAR,
 ) {
     // 远景：三层平色带 + 一条远树线，靠换色分层，不用渐变
     pen.clear(0xFFC9D6C4.toInt())
@@ -144,6 +145,40 @@ internal fun drawTown(
     actors.forEachIndexed { idx, a -> if (idx in occluded) a.draw(pen.c, true) }
 
     light(pen, hour)
+    weather(pen, sky, hour)
+}
+
+/**
+ * 天光与雨。
+ *
+ * 阴天只压一层极淡的灰，雨天再压一层，并且落雨：雨点按帧号错位往下走，
+ * 位置由 (k, 相位) 算出来，不用随机数——否则每帧都在抖，像素会脏。
+ */
+private fun weather(pen: Pen, sky: Sky, hour: Int) {
+    when (sky) {
+        Sky.CLEAR -> Unit
+        Sky.CLOUDY -> pen.multiply(0xFFC3C8CE.toInt())
+        Sky.RAIN -> pen.multiply(0xFF8D96A4.toInt())
+    }
+    if (sky != Sky.RAIN) return
+    val phase = ((System.nanoTime() / 60_000_000L) % 40L).toInt()   // 16 帧一循环
+    var k = 0
+    while (k < 260) {
+        val seed = k * 2654435761L
+        // 雨要盖住可视角：相机最多能横移 ±500，所以 World 里铺 -700..700 这一条
+        val x0 = -700f + ((seed ushr 7) and 0xFFF).toFloat() / 4096f * 1400f
+        val y0 = ((seed ushr 17) and 0x3FF).toFloat() / 1024f * CH.toFloat()
+        var y = (y0 + phase * 13f) % CH.toFloat()
+        // 斜着落：右下方向，跟影子的方向一致
+        val x = x0 + y * 0.18f
+        var tail = 0
+        while (tail < 3) {
+            val yy = y - tail.toFloat()
+            if (yy in 0f..CH.toFloat()) pen.dot(0xFFC9D4E2.toInt(), x - tail.toFloat() * 0.18f, yy)
+            tail++
+        }
+        k++
+    }
 }
 
 // ---------------------------------------------------------------- 见切
