@@ -12,6 +12,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -125,6 +128,9 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
     var gMoving by remember { mutableStateOf(false) }
     var gAct by remember { mutableStateOf("在镇口发呆") }
     val brain = remember { NpcBrain() }
+    val diary = remember { Diary() }
+    var lastTalkAt by remember { mutableFloatStateOf(0f) }
+    var bubbleAt by remember { mutableFloatStateOf(0f) }
 
     // 可走图：房子、池塘、喷泉、摊子、长椅、花坛都进网格，点哪儿都得绕
     val nav = remember { buildNav() }
@@ -133,6 +139,20 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
     var gPath by remember { mutableStateOf<List<Pair<Float, Float>>>(emptyList()) }
     var gWp by remember { mutableIntStateOf(0) }
     var bubble by remember { mutableStateOf<String?>(null) }
+    val log = remember {
+        mutableStateListOf<Pair<String, Boolean>>(
+            "你今天来得早，我还没吃完早饭。" to false,
+            "那正好，一起。" to true,
+        )
+    }
+    val logScroll = rememberScrollState()
+    // 她每开口一次就进聊天记录，并自动滚到最新一句
+    LaunchedEffect(bubble) {
+        bubble?.takeIf { it.isNotBlank() }?.let { log.add(it to false) }
+    }
+    LaunchedEffect(log.size) {
+        if (log.size > 0) logScroll.animateScrollTo(logScroll.maxValue)
+    }
     var sayIdx by remember { mutableIntStateOf(-1) }
     var showGrid by remember { mutableStateOf(false) }
     // 长椅座位：坐标与 IsoTownScene 里 bench(i, j) 的调用一一对应
@@ -146,6 +166,14 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
     }
     var pSitting by remember { mutableStateOf(false) }
     var seatTarget by remember { mutableStateOf<Pair<Float, Float>?>(null) }
+
+    // 读档可能把人塞进房子/长椅里，先落到最近的空位，否则寻路永远返回空、她一动不动
+    LaunchedEffect(Unit) {
+        val pp = nav.nearestFree(pi, pj)
+        if (hypot(pp.first - pi, pp.second - pj) > 0.05f) { pi = pp.first; pj = pp.second }
+        val gp = nav.nearestFree(gi, gj)
+        if (hypot(gp.first - gi, gp.second - gj) > 0.05f) { gi = gp.first; gj = gp.second }
+    }
 
     // 时间跟着现实走：晚上进来就是夜景，不用手动切。
     LaunchedEffect(Unit) {
@@ -204,6 +232,24 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                     moving = false
                 }
 
+                // 主动搭话：走到你身边才开口，说的都是她自己今天做过的事
+                val bothIdle = gWp >= gPath.size && pWp >= pPath.size
+                if (bothIdle && bubble == null) {
+                    val near = hypot(gi - pi, gj - pj) < 6.0f
+                    val nowMs = (now / 1_000_000_000.0).toFloat()
+                    if (near && nowMs - lastTalkAt > 24f) {
+                        bubble = smallTalk(slotFor(hour), diary, nearPlayer = true)
+                        lastTalkAt = nowMs
+                        bubbleAt = nowMs
+                        gFacing = faceOf(pi - gi, pj - gj)
+                        brain.manual = 5f
+                    }
+                }
+                // 气泡自己收，别一直挂在她头上
+                if (bubble != null && now / 1_000_000_000.0f - bubbleAt > 7f) {
+                    bubble = null
+                }
+
                 // 她：同一套寻路，叫她过来才动
                 if (gWp < gPath.size) {
                     val wx = gPath[gWp].first
@@ -228,13 +274,16 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                     } else {
                         brain.wait -= dt
                         if (brain.wait <= 0f) {
-                            val poi = brain.pick(gi, gj, hour)
+                            // 有日程就按日程走，日程空着才用效用打分随便逛
+                            val slot = slotFor(hour)
+                            val poi = poiByName(slot.poi)
                             val spot = nav.nearestFree(poi.i, poi.j)
                             val path = nav.path(gi, gj, spot.first, spot.second)
                             if (path.isNotEmpty()) {
                                 gPath = path
                                 gWp = 0
-                                gAct = poi.name
+                                gAct = slot.act
+                                diary.note(hour, slot.act)
                             }
                             brain.rest()
                         }
@@ -413,9 +462,14 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                         .padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    Bubble("你今天来得早，我还没吃完早饭。", mine = false)
-                    Bubble("那正好，一起。", mine = true)
-                    Bubble(bubble ?: "她把手插进口袋，往面包店那边偏了偏头。", mine = false)
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(logScroll),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        log.forEach { (text, mine) -> Bubble(text, mine = mine) }
+                    }
                 }
 
                 Row(
@@ -436,9 +490,18 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                     MiniChip("叫她过来") {
                         // 站在同一条景深线上并排，不然等距画面里会“重叠成一个人”
                         brain.manual = 6f
-                        val spot = nav.nearestFree(pi + 1.0f, pj - 1.0f)
-                        gPath = nav.path(gi, gj, spot.first, spot.second)
-                        gWp = 0
+                        val cands = listOf(
+                            1.0f to -1.0f, -1.0f to 1.0f, 1.4f to 0f,
+                            0f to -1.4f, 1.6f to -0.6f, 0.6f to -1.6f
+                        )
+                        for ((dx, dz) in cands) {
+                            val spot = nav.nearestFree(
+                                (pi + dx).coerceIn(0.5f, MAP_I - 0.5f),
+                                (pj + dz).coerceIn(6.3f, MAP_J - 0.5f)
+                            )
+                            val cand = nav.path(gi, gj, spot.first, spot.second)
+                            if (cand.isNotEmpty()) { gPath = cand; gWp = 0; break }
+                        }
                     }
                     MiniChip("说话") {
                         sayIdx = (sayIdx + 1) % lines.size
