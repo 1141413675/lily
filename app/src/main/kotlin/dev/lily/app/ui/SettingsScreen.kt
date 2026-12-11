@@ -51,6 +51,7 @@ import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -222,6 +223,15 @@ fun SettingsScreen(
     val store = graph.settings
     val stored by store.settings.collectAsStateWithLifecycle()
     val moneyState by MoneyStore.state.collectAsStateWithLifecycle()
+    // 小镇里同住的那位：谁在小镇里生活，她说的话就记在谁的设定名下
+    val townPrefs = remember { context.getSharedPreferences("town-state", android.content.Context.MODE_PRIVATE) }
+    val agents by graph.agentDirectory.profiles.collectAsStateWithLifecycle()
+    val living = agents.firstOrNull { it.id == townPrefs.getString("companion", null) }
+        ?: agents.firstOrNull {
+            it.id != dev.lily.app.persona.AgentDirectory.PRIMARY_ID && it.deletedAt == null
+        }
+        ?: agents.firstOrNull()
+    var pickingLiving by remember { mutableStateOf(false) }
 
     if (onBack != null) {
         BackHandler(onBack = onBack)
@@ -257,7 +267,44 @@ fun SettingsScreen(
                             )
                         },
                     )
+                    LilyRow(
+                        "同住的人",
+                        value = living?.persona?.nickname?.takeIf { it.isNotBlank() } ?: "还没选",
+                        onClick = { pickingLiving = true },
+                    )
                 }
+            }
+            if (pickingLiving) {
+                val choices = agents.filter { it.deletedAt == null }
+                AlertDialog(
+                    onDismissRequest = { pickingLiving = false },
+                    title = { Text("谁跟你住在这个小镇里") },
+                    text = {
+                        Column {
+                            choices.forEach { who ->
+                                val name = who.persona.nickname.takeIf { it.isNotBlank() } ?: "没有名字的人"
+                                Text(
+                                    name + if (who.id == living?.id) "　现在是她" else "",
+                                    color = if (who.id == living?.id) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            townPrefs.edit().putString("companion", who.id).apply()
+                                            pickingLiving = false
+                                        }
+                                        .padding(vertical = 12.dp),
+                                )
+                            }
+                            if (choices.isEmpty()) {
+                                Text("还没有别的角色，先去「我的人设」里建一个。")
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { pickingLiving = false }) { Text("关掉") }
+                    },
+                )
             }
             LilySection("聊天与外观") {
                 LilyList {
