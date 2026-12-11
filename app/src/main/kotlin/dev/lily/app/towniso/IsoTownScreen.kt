@@ -134,6 +134,12 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
 
     // 可走图：房子、池塘、喷泉、摊子、长椅、花坛都进网格，点哪儿都得绕
     val nav = remember { buildNav() }
+    var inside by remember { mutableStateOf<Place?>(null) }
+    var insideWithHer by remember { mutableStateOf(false) }
+    // 点了门之后先走过去，走到才推门，不能凭空瞬移进店
+    var pendingDoor by remember { mutableStateOf<Place?>(null) }
+    // 站到门口再推门：给她两三秒走过来，别一个人在店里干站着
+    var doorDwell by remember { mutableFloatStateOf(0f) }
     var pPath by remember { mutableStateOf<List<Pair<Float, Float>>>(emptyList()) }
     var pWp by remember { mutableIntStateOf(0) }
     var gPath by remember { mutableStateOf<List<Pair<Float, Float>>>(emptyList()) }
@@ -213,6 +219,7 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                         pi = wx; pj = wy; pWp++
                         if (pWp >= pPath.size) {
                             moving = false
+                            if (pendingDoor != null) doorDwell = 0f
                             seatTarget?.let { (si, sj) ->
                                 // 坐进长椅：位置对齐椅面中心，朝向镇里
                                 pi = si + 0.8f
@@ -230,6 +237,20 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                     }
                 } else {
                     moving = false
+                }
+
+                // 站在门口等一会儿再推门，她正好走过来
+                pendingDoor?.let { d ->
+                    if (pWp >= pPath.size) {
+                        doorDwell += dt
+                        // 她走过来就一起进；最多在门口等 6 秒
+                        val sheIsHere = hypot(gi - pi, gj - pj) < 12f
+                        if (sheIsHere || doorDwell > 6f) {
+                            insideWithHer = hypot(gi - pi, gj - pj) < 12f
+                            inside = d
+                            pendingDoor = null
+                        }
+                    }
                 }
 
                 // 主动搭话：走到你身边才开口，说的都是她自己今天做过的事
@@ -293,6 +314,28 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
         }
     }
 
+    inside?.let { place ->
+        IsoInteriorScreen(
+            place = place,
+            hour = hour,
+            playerIdle = playerIdle,
+            playerWalk = playerWalk,
+            girlIdle = girlIdle,
+            companion = insideWithHer,
+            onExit = {
+                inside = null
+                pendingDoor = null
+                // 出门站在门口的台阶上，不从屋子中间冒出来
+                val spot = nav.nearestFree(place.standI, place.standJ)
+                pi = spot.first
+                pj = spot.second
+                pSitting = false
+                bubble = null
+            }
+        )
+        return
+    }
+
     BoxWithConstraints(
         Modifier.fillMaxSize().background(Color(0xFF171720)).systemBarsPadding()
     ) {
@@ -314,7 +357,32 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                             val vy = pt.y / heightPx * CH
                             val cam = camXOf(pi, pj)
                             val wx = vx - CW / 2f + cam
-                            // 先看有没有点在长椅上：坐下是这里唯一的「家具交互」
+                            // 门是最要紧的热区：点到门就走过去推门
+                            val door = PLACES.firstOrNull { p ->
+                                hypot(sx(p.doorI, p.doorJ) - wx, sy(p.doorI, p.doorJ, 1.0f) - vy) < 42f
+                            }
+                            if (door != null) {
+                                val spot = nav.nearestFree(door.standI, door.standJ)
+                                pPath = nav.path(pi, pj, spot.first, spot.second)
+                                pWp = 0
+                                pendingDoor = door
+                                // 她要是在这条街上看着，就一起走到门口，别让她一个人留在原地
+                                if (hypot(gi - pi, gj - pj) < 20f) {
+                                    val herSpot = nav.nearestFree(door.standI - 1.2f, door.standJ + 0.6f)
+                                    val herPath = nav.path(gi, gj, herSpot.first, herSpot.second)
+                                    if (herPath.isNotEmpty()) {
+                                        gPath = herPath
+                                        gWp = 0
+                                        brain.manual = 10f
+                                    }
+                                }
+                                pSitting = false
+                                seatTarget = null
+                                bubble = null
+                                return@detectTapGestures
+                            }
+                            pendingDoor = null
+                            // 再看有没有点在长椅上：坐下是这里唯一的「家具交互」
                             val seat = seats.firstOrNull { (si, sj) ->
                                 hypot(sx(si + 0.8f, sj + 0.25f) - wx, sy(si + 0.8f, sj + 0.25f) - vy) < 45f
                             }
@@ -551,7 +619,7 @@ private fun MiniChip(label: String, onClick: () -> Unit) {
 private fun Float.format1(): String = String.format(java.util.Locale.US, "%.1f", this)
 
 /** 屏幕坐标里的朝向：dx 是等距横向 (di-dj)，dy 是纵向 (di+dj) */
-private fun faceOf(dx: Float, dy: Float): Facing = when {
+internal fun faceOf(dx: Float, dy: Float): Facing = when {
     kotlin.math.abs(dx) >= kotlin.math.abs(dy) -> if (dx >= 0f) Facing.RIGHT else Facing.LEFT
     dy >= 0f -> Facing.DOWN
     else -> Facing.UP
@@ -564,7 +632,7 @@ private fun camXOf(pi: Float, pj: Float): Float {
 }
 
 /** LPC 帧按脚底锚点画进低分辨率画布，2:1 下采样，关过滤保持像素 */
-private fun actor(
+internal fun actor(
     c: Canvas,
     paint: Paint,
     rect: Rect,
