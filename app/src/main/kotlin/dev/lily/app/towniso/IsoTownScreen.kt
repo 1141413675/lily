@@ -146,6 +146,8 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
     // 天气：按日期+时段算出来，雨会连着下几个钟头；手动切换只管 60 秒
     var skyHoldUntil by remember { mutableLongStateOf(0L) }
     var sky by remember { mutableStateOf(skyAt(hour, java.time.LocalDate.now().toEpochDay())) }
+    // 口袋里买到/拿到的东西，跨进程存下来
+    var bagState by remember { mutableStateOf(store.getString("bag", "") ?: "") }
     var tick by remember { mutableIntStateOf(0) }
     var pi by remember { mutableFloatStateOf(store.getFloat("pi", 8f)) }
     var pj by remember { mutableFloatStateOf(store.getFloat("pj", 11f)) }
@@ -462,6 +464,11 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
             money = store.getInt("money", 150),
             onSpend = { c ->
                 store.edit().putInt("money", store.getInt("money", 150) - c).apply()
+            },
+            bag = bagState,
+            onBag = { b ->
+                bagState = b
+                store.edit().putString("bag", b).apply()
             },
             playerIdle = playerIdle,
             playerWalk = playerWalk,

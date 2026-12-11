@@ -300,6 +300,30 @@ internal fun interiorNav(place: Place): NavGrid {
  * 室内画布：整间屋子一次画完，人只在屋里走。
  * 出门只有一个动作——走到门口那块地毯上，或者点左下角的「出门」。
  */
+/** 口袋里的东西按名字记：面包|面包|盐和电池 */
+private fun bagList(s: String): List<String> = s.split("|").filter { it.isNotBlank() }
+
+private fun bagAdd(s: String, item: String): String = (bagList(s) + item).joinToString("|")
+
+private fun bagTake(s: String): Pair<String?, String> {
+    val l = bagList(s)
+    if (l.isEmpty()) return null to s
+    return l.first() to l.drop(1).joinToString("|")
+}
+
+/** 口袋里有什么，按件数显示 */
+internal fun bagText(s: String): String {
+    val l = bagList(s)
+    if (l.isEmpty()) return "空的"
+    return l.groupingBy { it }.eachCount().entries.joinToString(" · ") { (k, n) -> "$k×$n" }
+}
+
+private fun giveLine(item: String): String = when {
+    item.contains("面包") -> "那我就不客气了，正好有点饿。"
+    item.contains("盐") -> "盐我收着，晚上给你煮面。"
+    else -> "你留着用吧，我这儿不缺。"
+}
+
 @Composable
 internal fun IsoInteriorScreen(
     place: Place,
@@ -311,6 +335,8 @@ internal fun IsoInteriorScreen(
     companionName: String = "她",
     money: Int = 0,
     onSpend: (Int) -> Unit = {},
+    bag: String = "",
+    onBag: (String) -> Unit = {},
     onExit: () -> Unit,
     onSleep: () -> Unit = {},
 ) {
@@ -332,11 +358,13 @@ internal fun IsoInteriorScreen(
     var pending by remember { mutableStateOf("") }
     var result by remember { mutableStateOf<String?>(null) }
     var short by remember { mutableStateOf(false) }
+    var given by remember { mutableStateOf<String?>(null) }
 
     /** 柜台/货架上的东西要花钱：付得起就扣钱，付不起就明说 */
-    fun take(cost: Int, got: String, tooMuch: String) {
+    fun take(cost: Int, item: String, got: String, tooMuch: String) {
         if (money >= cost) {
             onSpend(cost)
+            onBag(bagAdd(bag, item))
             short = false
             result = "$got（-$cost 元，钱包还剩 ${money - cost} 元）"
         } else {
@@ -370,6 +398,7 @@ internal fun IsoInteriorScreen(
                                     pending = ""
                                     take(
                                         8,
+                                        "面包",
                                         "你拿了一份刚出炉的面包，纸袋还烫手。",
                                         "你摸了摸口袋，只有 $money 元，差 8 元的面包钱。"
                                     )
@@ -378,6 +407,7 @@ internal fun IsoInteriorScreen(
                                     pending = ""
                                     take(
                                         15,
+                                        "盐和电池",
                                         "你在货架上拿了一包盐和一节电池。",
                                         "盐和电池加起来 15 元，你身上只有 $money 元。"
                                     )
@@ -500,6 +530,11 @@ internal fun IsoInteriorScreen(
                 fontSize = 12.sp
             )
             Text(
+                "口袋：${bagText(bag)}",
+                color = Color(0xFF9C93A6),
+                fontSize = 12.sp
+            )
+            Text(
                 when (place.kind) {
                     PlaceKind.HOME -> "点床或者下面的按钮，都能睡一觉。"
                     PlaceKind.BAKERY -> "点柜台，或者按下面那颗按钮。"
@@ -513,7 +548,9 @@ internal fun IsoInteriorScreen(
             }
             if (companion) {
                 val night = place.kind == PlaceKind.HOME && (hour >= 23 || hour <= 5)
-                val line = if (night && result == null) {
+                val line = if (given != null) {
+                    given!!
+                } else if (night && result == null) {
                     "你回来啦，灯我一直给你留着。"
                 } else if (short) {
                     "钱不够就先别买了，家里还有面，我给你下。"
@@ -561,6 +598,26 @@ internal fun IsoInteriorScreen(
                         }
                         .padding(horizontal = 14.dp, vertical = 8.dp)
                 )
+                if (bagList(bag).isNotEmpty()) {
+                    Text(
+                        "给她一件",
+                        color = Color(0xFF211E28),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .background(Color(0xFFE2D2B6), RoundedCornerShape(6.dp))
+                            .clickable {
+                                val (item, rest) = bagTake(bag)
+                                if (item != null) {
+                                    onBag(rest)
+                                    given = giveLine(item)
+                                    result = "你把${item}递给她。"
+                                    short = false
+                                }
+                            }
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
+                }
                 Text(
                     "出门",
                     color = Color(0xFF211E28),
