@@ -100,6 +100,12 @@ private val lines = listOf(
     "广场的灯亮了，去看看？"
 )
 
+/** 走过来站你边上的六个位置：同一条景深线并排，别在等距画面里叠成一个人 */
+private val APPROACH = listOf(
+    1.0f to -1.0f, -1.0f to 1.0f, 1.4f to 0f,
+    0f to -1.4f, 1.6f to -0.6f, 0.6f to -1.6f,
+)
+
 @Composable
 internal fun IsoTownScreen(onExit: () -> Unit = {}) {
     val ctx = LocalContext.current
@@ -117,29 +123,45 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
 
     // 小镇状态存档：下次进来还在原地，不每次都从镇口重生。
     val store = remember { ctx.getSharedPreferences("town-state", android.content.Context.MODE_PRIVATE) }
-    // 同住的人：小镇里那位是谁，就记在谁的聊天里。
-    // 优先用手上选定的角色；没有就取第一个不是默认角色的活跃角色。
-    val companion = remember {
+    // 邀请谁进这个世界：被邀请的人才会出现在镇上，其他的留在外面
+    val invited = remember {
         val dir = (ctx.applicationContext as? dev.lily.app.LilyApp)?.graph?.agentDirectory
-        val all = dir?.profiles?.value.orEmpty()
-        val saved = store.getString("companion", null)
-        val picked = all.firstOrNull { it.id == saved }
-            ?: all.firstOrNull {
-                it.id != dev.lily.app.persona.AgentDirectory.PRIMARY_ID && it.deletedAt == null
-            }
-            ?: all.firstOrNull()
-        if (picked != null && picked.id != saved) {
-            store.edit().putString("companion", picked.id).apply()
+        val all = dir?.profiles?.value.orEmpty().filter { it.deletedAt == null && !it.blocked }
+        val saved = store.getString("invited", null)
+        if (saved == null) {
+            val first = all.firstOrNull { it.id != dev.lily.app.persona.AgentDirectory.PRIMARY_ID }
+                ?: all.firstOrNull()
+            store.edit().putString("invited", first?.id.orEmpty()).apply()
+            all.filter { it.id == first?.id }
+        } else {
+            val ids = saved.split(",").filter { it.isNotBlank() }.toSet()
+            all.filter { it.id in ids }
         }
-        picked
     }
-    val companionName = companion?.persona?.nickname?.takeIf { it.isNotBlank() } ?: "她"
-    // 小镇里的对话也要进聊天记录：同一个人，换个地方开口
-    val session = remember(companion) {
+    // 邀请进来的每个人，都带着自己的一套位置、日程与日记
+    val npcs = remember(invited) {
+        invited.mapIndexed { idx, p ->
+            val key = "npc-${p.id}"
+            TownNpc(
+                id = p.id,
+                name = p.persona.nickname.takeIf { it.isNotBlank() } ?: "她",
+                si = store.getFloat("$key-i", 10.2f + idx * 2.6f),
+                sj = store.getFloat("$key-j", 11.4f + idx * 1.1f),
+                shift = idx * 2,
+            ).also { n ->
+                store.getString("$key-diary", null)?.split("\n")?.let { n.diary.restore(it) }
+                n.act = store.getString("$key-act", "在镇口站着") ?: "在镇口站着"
+            }
+        }
+    }
+    // 每个人一个会话：他说的话记在他自己名下
+    val sessions = remember(invited) {
         val graph = (ctx.applicationContext as? dev.lily.app.LilyApp)?.graph
-        companion?.let { graph?.conversation(it.id)?.session }
+        invited.associate { it.id to graph?.conversation(it.id)?.session }
     }
-    var lastPosted by remember { mutableStateOf("") }
+    // 路人不打 AI 的主，只负责让镇子像有人住
+    val villagers = remember { buildVillagers() }
+    var insideNpc by remember { mutableStateOf<String?>(null) }
     var hour by remember { mutableIntStateOf(store.getInt("hour", LocalTime.now().hour)) }
     // 手动「换时段」之后暂停跟真实时钟 60 秒，避免刚切完又被拽回去。
     var hourHoldUntil by remember { mutableLongStateOf(0L) }
@@ -153,30 +175,12 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
     var pj by remember { mutableFloatStateOf(store.getFloat("pj", 11f)) }
     var moving by remember { mutableStateOf(false) }
     var facing by remember { mutableStateOf(Facing.RIGHT) }
-    var gi by remember { mutableFloatStateOf(store.getFloat("gi", 10.2f)) }
-    var gj by remember { mutableFloatStateOf(store.getFloat("gj", 11.4f)) }
-    var gFacing by remember { mutableStateOf(Facing.RIGHT) }
-    var gMoving by remember { mutableStateOf(false) }
-    var gAct by remember { mutableStateOf("在镇口发呆") }
-    val brain = remember { NpcBrain() }
-    // 她今天的日记按天存着，退出重进还接得上
-    val diaryKey = remember { "diary-" + java.time.LocalDate.now() }
-    val diary = remember {
-        Diary().also { d ->
-            store.getString(diaryKey, null)?.split("\n")?.let { d.restore(it) }
-        }
-    }
-    var lastTalkAt by remember { mutableFloatStateOf(0f) }
-    // 她也会主动来找你：别人在旁边忙，她会绕过来站一会儿
-    var lastApproachAt by remember { mutableFloatStateOf(0f) }
-    // 最近说过的话：同一个地点连着说同一句，会很像复读机
-    val recentSaid = remember { ArrayDeque<String>() }
     var typing by remember { mutableStateOf(false) }
     var readingDay by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
     // 你在镇里说了一句之后，等她这一轮回话（值是她说话前的最后一条 id）
     var replyAfter by remember { mutableLongStateOf(0L) }
-    var bubbleAt by remember { mutableFloatStateOf(0f) }
+    var replyTo by remember { mutableStateOf<String?>(null) }
 
     // 可走图：房子、池塘、喷泉、摊子、长椅、花坛都进网格，点哪儿都得绕
     val nav = remember { buildNav() }
@@ -188,9 +192,6 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
     var doorDwell by remember { mutableFloatStateOf(0f) }
     var pPath by remember { mutableStateOf<List<Pair<Float, Float>>>(emptyList()) }
     var pWp by remember { mutableIntStateOf(0) }
-    var gPath by remember { mutableStateOf<List<Pair<Float, Float>>>(emptyList()) }
-    var gWp by remember { mutableIntStateOf(0) }
-    var bubble by remember { mutableStateOf<String?>(null) }
     val log = remember {
         mutableStateListOf<Pair<String, Boolean>>(
             "你今天来得早，我还没吃完早饭。" to false,
@@ -198,12 +199,20 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
         )
     }
     val logScroll = rememberScrollState()
-    LaunchedEffect(diary.count()) {
-        store.edit().putString(diaryKey, diary.lines().joinToString("\n")).apply()
-    }
-    // 她每开口一次就进聊天记录，并自动滚到最新一句
-    LaunchedEffect(bubble) {
-        bubble?.takeIf { it.isNotBlank() }?.let { log.add(it to false) }
+    // 每个人的位置和今天的日记，每 3 秒落一次盘
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(3_000)
+            val e = store.edit()
+            for (n in npcs) {
+                val key = "npc-${n.id}"
+                e.putFloat("$key-i", n.i)
+                    .putFloat("$key-j", n.j)
+                    .putString("$key-act", n.act)
+                    .putString("$key-diary", n.diary.lines().joinToString("\n"))
+            }
+            e.apply()
+        }
     }
     LaunchedEffect(log.size) {
         if (log.size > 0) {
@@ -211,19 +220,21 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
             logScroll.animateScrollTo(logScroll.maxValue)
         }
     }
-    // 镇里说的话走同一个会话：她回的那句捞回来，挂在头上、也进下面的记录
-    LaunchedEffect(session) {
-        val live = session ?: return@LaunchedEffect
-        live.items.collect { rows ->
-            val mark = replyAfter
-            if (mark == 0L) return@collect
-            val hit = rows.filterIsInstance<dev.lily.app.session.ChatItem.Assistant>()
-                .lastOrNull { it.id > mark && !it.streaming && it.text.isNotBlank() }
+    // 你问了一句之后，他回的那条捞回来挂在头上
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(800)
+            if (replyAfter == 0L) continue
+            val n = npcs.firstOrNull { it.id == replyTo } ?: continue
+            val live = sessions[n.id] ?: continue
+            val hit = live.items.value
+                .filterIsInstance<dev.lily.app.session.ChatItem.Assistant>()
+                .lastOrNull { it.id > replyAfter && !it.streaming && it.text.isNotBlank() }
             if (hit != null) {
+                n.bubble = hit.text
+                n.bubbleAt = (System.nanoTime() / 1_000_000_000.0).toFloat()
+                n.facing = faceOf(pi - n.i, pj - n.j)
                 replyAfter = 0L
-                bubble = hit.text
-                bubbleAt = (System.nanoTime() / 1_000_000_000.0).toFloat()
-                gFacing = faceOf(pi - gi, pj - gj)
             }
         }
     }
@@ -240,18 +251,101 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
     }
     var pSitting by remember { mutableStateOf(false) }
 
-    // 她说一句：屏幕上冒气泡，同时写进聊天记录。
-    // 同一句不重复写（她在喷泉边会反复说水声）。
-    fun speak(text: String) {
+    // 镇上有人开口：气泡挂在他头上，同一句不重复写进记录
+    fun speak(n: TownNpc, text: String) {
         val line = text.trim()
         if (line.isEmpty()) return
-        bubble = line
-        recentSaid.addLast(line)
-        while (recentSaid.size > 6) recentSaid.removeFirst()
-        if (line != lastPosted) {
-            lastPosted = line
-            session?.postAssistant(line, dev.lily.app.MessageSource.PROACTIVE, mapOf("where" to "town"))
+        n.bubble = line
+        n.bubbleAt = (System.nanoTime() / 1_000_000_000.0).toFloat()
+        n.recentSaid.addLast(line)
+        while (n.recentSaid.size > 6) n.recentSaid.removeFirst()
+        if (line != n.lastPosted) {
+            n.lastPosted = line
+            sessions[n.id]?.postAssistant(line, dev.lily.app.MessageSource.PROACTIVE, mapOf("where" to "town"))
+            log.add("${n.name}：$line" to false)
         }
+    }
+
+    /** 现在离你最近的人：说话、跟着进屋、叫他过来，都先找他 */
+    fun nearestNpc(): TownNpc? = npcs.minByOrNull { hypot(it.i - pi, it.j - pj) }
+
+    /** 一个人往前走一步；停下来的时候按日程挑下一个去处 */
+    fun stepNpc(n: TownNpc, dt: Float, nowSec: Float, hour: Int, sky: Sky, px: Float, pz: Float, isNearest: Boolean) {
+        val step = 2.4f * dt
+        if (n.wp < n.path.size) {
+            val (wi, wj) = n.path[n.wp]
+            val di = wi - n.i
+            val dj = wj - n.j
+            val d = hypot(di, dj)
+            if (d <= step || d < 0.05f) {
+                n.i = wi
+                n.j = wj
+                n.wp++
+                if (n.wp >= n.path.size) n.moving = false
+            } else {
+                n.i += di / d * step
+                n.j += dj / d * step
+                n.moving = true
+                n.facing = faceOf(di - dj, di + dj)
+            }
+            return
+        }
+        n.moving = false
+        val apart = hypot(n.i - px, n.j - pz)
+        // 走到你旁边了就站住，别一到就转身赶下一场
+        if (n.act == "朝你走过来" && apart < 6f) {
+            n.act = "在你旁边站着"
+            n.manual = 20f
+            n.diary.note(hour, "走到你旁边站了一会儿")
+        }
+        // 离得最近的那个人才会开口，免得三个人同时说话
+        if (isNearest && apart < 6f && hour in 7..22 && nowSec - n.lastTalkAt > 75f) {
+            speak(
+                n,
+                smallTalk(
+                    slotFor((hour - n.shift + 24) % 24, sky), n.diary, nearPlayer = true,
+                    recent = n.recentSaid.toList(), sky = sky,
+                )
+            )
+            n.lastTalkAt = nowSec
+            n.facing = faceOf(px - n.i, pz - n.j)
+            n.manual = 5f
+            return
+        }
+        if (n.manual > 0f) {
+            n.manual -= dt
+            return
+        }
+        n.wait -= dt
+        if (n.wait > 0f) return
+        // 你走远了，他会自己过来（雨天、深夜不来）
+        if (isNearest && apart > 9f && sky != Sky.RAIN && hour in 7..21 && nowSec - n.lastApproachAt > 55f) {
+            for ((dx, dz) in APPROACH) {
+                val spot = nav.nearestFree(
+                    (px + dx).coerceIn(0.5f, MAP_I - 0.5f),
+                    (pz + dz).coerceIn(6.3f, MAP_J - 0.5f)
+                )
+                val p = nav.path(n.i, n.j, spot.first, spot.second)
+                if (p.isNotEmpty()) {
+                    n.path = p
+                    n.wp = 0
+                    n.act = "朝你走过来"
+                    n.lastApproachAt = nowSec
+                    return
+                }
+            }
+        }
+        val slot = slotFor((hour - n.shift + 24) % 24, sky)
+        val poi = poiByName(slot.poi)
+        val spot = nav.nearestFree(poi.i, poi.j)
+        val p = nav.path(n.i, n.j, spot.first, spot.second)
+        if (p.isNotEmpty()) {
+            n.path = p
+            n.wp = 0
+            n.act = slot.act
+            n.diary.note(hour, slot.act)
+        }
+        n.wait = 6f
     }
     var seatTarget by remember { mutableStateOf<Pair<Float, Float>?>(null) }
 
@@ -259,24 +353,25 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
     LaunchedEffect(Unit) {
         val pp = nav.nearestFree(pi, pj)
         if (hypot(pp.first - pi, pp.second - pj) > 0.05f) { pi = pp.first; pj = pp.second }
-        val gp = nav.nearestFree(gi, gj)
-        if (hypot(gp.first - gi, gp.second - gj) > 0.05f) { gi = gp.first; gj = gp.second }
+        for (n in npcs) {
+            val np = nav.nearestFree(n.i, n.j)
+            if (hypot(np.first - n.i, np.second - n.j) > 0.05f) { n.i = np.first; n.j = np.second }
+        }
 
-        // 你不在的时候她也过了：把这段时间按日程补进日记，回来能看见
+        // 你不在的时候大家也过了：按日程把这段时间补进各自的日记
         val lastSeen = store.getLong("lastSeen", 0L)
         if (lastSeen > 0L && System.currentTimeMillis() - lastSeen > 2 * 3600_000L) {
-            val added = catchUpDiary(diary, lastSeen, System.currentTimeMillis())
-            if (added >= 2) {
-                // 她先开口：不只是在镇里说一句，也真的发进你们的聊天里
-                val lastAct = diary.lines().lastOrNull()?.substringAfter("，")
-                val line = if (lastAct.isNullOrBlank()) {
-                    "你不在的这会儿，我自己过了一天。"
-                } else {
-                    "你不在的这会儿，我自己过了一天。$lastAct。"
+            for (n in npcs) {
+                val added = catchUpDiary(n.diary, lastSeen, System.currentTimeMillis())
+                if (added >= 1) {
+                    val lastAct = n.diary.lines().lastOrNull()?.substringAfter("，")
+                    val line = if (lastAct.isNullOrBlank()) {
+                        "你不在的这会儿，我自己过了一天。"
+                    } else {
+                        "你不在的这会儿，我自己过了一天。$lastAct。"
+                    }
+                    speak(n, line)
                 }
-                bubble = line
-                if (log.lastOrNull()?.first != line) log.add(line to false)
-                speak(line)
             }
         }
     }
@@ -293,12 +388,12 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
             }
         }
     }
-    // 每 3 秒把位置写盘；退出时再写一次。
-    LaunchedEffect(pi, pj, gi, gj, hour) {
+    // 每 3 秒把玩家和每个人的位置写盘；lastSeen 用来算离线期间过了多久
+    LaunchedEffect(Unit) {
         while (true) {
             kotlinx.coroutines.delay(3_000)
             store.edit().putFloat("pi", pi).putFloat("pj", pj)
-                .putFloat("gi", gi).putFloat("gj", gj).putInt("hour", hour)
+                .putInt("hour", hour)
                 .putLong("lastSeen", System.currentTimeMillis())
                 .apply()
         }
@@ -344,115 +439,42 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                     moving = false
                 }
 
-                // 站在门口等一会儿再推门，她正好走过来
+                // 站在门口等一会儿再推门，附近的人正好走过来一起进
                 pendingDoor?.let { d ->
                     if (pWp >= pPath.size) {
                         doorDwell += dt
-                        // 她走过来就一起进；最多在门口等 6 秒
-                        // 深夜她已经回家了，推门进去她就在屋里
+                        val near = nearestNpc()
+                        val apart = near?.let { hypot(it.i - pi, it.j - pj) } ?: 999f
+                        // 深夜已经回家的人，推门进去他就在屋里
                         val asleep = hour !in 6..22
-                        val sheIsHere = hypot(gi - pi, gj - pj) < 12f || asleep
-                        if (sheIsHere || doorDwell > 6f) {
-                            insideWithHer = sheIsHere
+                        val withYou = apart < 12f || asleep
+                        if (withYou || doorDwell > 6f) {
+                            insideWithHer = withYou
+                            insideNpc = if (withYou) near?.id ?: npcs.firstOrNull()?.id else null
                             inside = d
                             pendingDoor = null
                         }
                     }
                 }
 
-                // 主动搭话：走到你身边才开口，说的都是她自己今天做过的事
-                val bothIdle = gWp >= gPath.size && pWp >= pPath.size
-                if (bothIdle && bubble == null) {
-                    val nowSec = (now / 1_000_000_000.0).toFloat()
-                    val apart = hypot(gi - pi, gj - pj)
-                    // 你走远了，她自己走过来找你（雨天、深夜、正被你叫住时不来）
-                    if (bubble == null && apart > 9f && sky != Sky.RAIN &&
-                        hour in 7..21 && nowSec - lastApproachAt > 55f
-                    ) {
-                        val cands = listOf(
-                            1.2f to -1.2f, -1.2f to 1.2f, 1.6f to 0f,
-                            0f to -1.6f, 1.8f to -0.4f, 0.4f to -1.8f,
-                        )
-                        for ((dx, dz) in cands) {
-                            val spot = nav.nearestFree(
-                                (pi + dx).coerceIn(0.5f, MAP_I - 0.5f),
-                                (pj + dz).coerceIn(6.3f, MAP_J - 0.5f)
-                            )
-                            val path = nav.path(gi, gj, spot.first, spot.second)
-                            if (path.isNotEmpty()) {
-                                gPath = path
-                                gWp = 0
-                                gAct = "朝你走过来"
-                                lastApproachAt = nowSec
-                                break
-                            }
-                        }
-                    }
-                    val near = hypot(gi - pi, gj - pj) < 6.0f
-                    // 走到你身边就停一会儿，别一到就转身赶下一场
-                    if (near && gAct == "朝你走过来") {
-                        gAct = "在你旁边站着"
-                        brain.manual = 25f
-                        diary.note(hour, "走到你旁边站了一会儿")
-                    }
-                    val nowMs = (now / 1_000_000_000.0).toFloat()
-                    if (near && hour in 7..22 && nowMs - lastTalkAt > 75f) {
-                        speak(
-                            smallTalk(
-                                slotFor(hour, sky), diary, nearPlayer = true,
-                                recent = recentSaid.toList(), sky = sky,
-                            )
-                        )
-                        lastTalkAt = nowMs
-                        bubbleAt = nowMs
-                        gFacing = faceOf(pi - gi, pj - gj)
-                        brain.manual = 5f
+                // 镇上每个人走自己的一步；谁离你最近谁负责搭话
+                val nowSec = (now / 1_000_000_000.0).toFloat()
+                val nearest = nearestNpc()
+                for (n in npcs) {
+                    stepNpc(n, dt, nowSec, hour, sky, pi, pj, n === nearest)
+                }
+                // 路人各走各的，走到旁边偶尔说一句
+                for (v in villagers) {
+                    stepVillager(v, dt, nav)
+                    if (hypot(v.i - pi, v.j - pj) < 2.2f && nowSec - v.lastBarkAt > 120f && v.line == null) {
+                        v.line = v.barks[(nowSec.toInt() + v.name.length) % v.barks.size]
+                        v.lineAt = nowSec
+                        v.lastBarkAt = nowSec
                     }
                 }
-                // 气泡自己收，别一直挂在她头上
-                if (bubble != null && now / 1_000_000_000.0f - bubbleAt > 7f) {
-                    bubble = null
-                }
-
-                // 她：同一套寻路，叫她过来才动
-                if (gWp < gPath.size) {
-                    val wx = gPath[gWp].first
-                    val wy = gPath[gWp].second
-                    val di = wx - gi
-                    val dj = wy - gj
-                    val dist = hypot(di, dj)
-                    if (dist <= step || dist < 0.05f) {
-                        gi = wx; gj = wy; gWp++
-                        if (gWp >= gPath.size) gMoving = false
-                    } else {
-                        gi += di / dist * step
-                        gj += dj / dist * step
-                        gMoving = true
-                        gFacing = faceOf(di - dj, di + dj)
-                    }
-                } else {
-                    gMoving = false
-                    // 到了就站一会儿，然后自己挑下一个去处
-                    if (brain.manual > 0f) {
-                        brain.manual -= dt
-                    } else {
-                        brain.wait -= dt
-                        if (brain.wait <= 0f) {
-                            // 有日程就按日程走，日程空着才用效用打分随便逛
-                            val slot = slotFor(hour, sky)
-                            val poi = poiByName(slot.poi)
-                            val spot = nav.nearestFree(poi.i, poi.j)
-                            val path = nav.path(gi, gj, spot.first, spot.second)
-                            if (path.isNotEmpty()) {
-                                gPath = path
-                                gWp = 0
-                                gAct = slot.act
-                                diary.note(hour, slot.act)
-                            }
-                            brain.rest()
-                        }
-                    }
-                }
+                // 气泡自己收，别一直挂在他们头上
+                for (n in npcs) if (n.bubble != null && nowSec - n.bubbleAt > 7f) n.bubble = null
+                for (v in villagers) if (v.line != null && nowSec - v.lineAt > 5f) v.line = null
             }
         }
     }
@@ -474,7 +496,7 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
             playerWalk = playerWalk,
             girlIdle = girlIdle,
             companion = insideWithHer,
-            companionName = companionName,
+            companionName = npcs.firstOrNull { it.id == insideNpc }?.name ?: "她",
             onSleep = {
                 // 睡到第二天早上七点：屋子关掉，人站在家门口
                 inside = null
@@ -488,7 +510,7 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                 pi = spot.first
                 pj = spot.second
                 pSitting = false
-                diary.note(7, "你睡了一觉，她一早就在门口等你")
+                npcs.forEach { it.diary.note(7, "你睡了一觉，他一早就在门口等你") }
                 // 钱不是凭空来的：她替邻居守了半宿店，工钱塞你口袋
                 val m = store.getInt("money", 150) + 20
                 store.edit().putInt("money", m).apply()
@@ -502,7 +524,6 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                 pi = spot.first
                 pj = spot.second
                 pSitting = false
-                bubble = null
             }
         )
         return
@@ -538,19 +559,20 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                                 pPath = nav.path(pi, pj, spot.first, spot.second)
                                 pWp = 0
                                 pendingDoor = door
-                                // 她要是在这条街上看着，就一起走到门口，别让她一个人留在原地
-                                if (hypot(gi - pi, gj - pj) < 20f) {
-                                    val herSpot = nav.nearestFree(door.standI - 1.2f, door.standJ + 0.6f)
-                                    val herPath = nav.path(gi, gj, herSpot.first, herSpot.second)
-                                    if (herPath.isNotEmpty()) {
-                                        gPath = herPath
-                                        gWp = 0
-                                        brain.manual = 10f
+                                // 附近的人一起走到门口，别让他们留在原地
+                                for (n in npcs) {
+                                    if (hypot(n.i - pi, n.j - pj) < 20f) {
+                                        val spot2 = nav.nearestFree(door.standI - 1.2f, door.standJ + 0.6f)
+                                        val p2 = nav.path(n.i, n.j, spot2.first, spot2.second)
+                                        if (p2.isNotEmpty()) {
+                                            n.path = p2
+                                            n.wp = 0
+                                            n.manual = 10f
+                                        }
                                     }
                                 }
                                 pSitting = false
                                 seatTarget = null
-                                bubble = null
                                 return@detectTapGestures
                             }
                             pendingDoor = null
@@ -566,16 +588,18 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                                 pWp = 0
                                 seatTarget = seat
                                 pSitting = false
-                                bubble = "坐下来歇会儿。"
                                 return@detectTapGestures
                             }
                             pSitting = false
                             seatTarget = null
-                            val gy = sy(gi, gj, 0.9f)
-                            if (hypot(wx - sx(gi, gj), vy - gy) < 22f) {
-                                brain.manual = 6f
+                            val hitNpc = npcs.firstOrNull {
+                                hypot(sx(it.i, it.j) - wx, sy(it.i, it.j, 0.9f) - vy) < 22f
+                            }
+                            if (hitNpc != null) {
+                                hitNpc.manual = 6f
+                                hitNpc.facing = faceOf(pi - hitNpc.i, pj - hitNpc.j)
                                 sayIdx = (sayIdx + 1) % lines.size
-                                speak(lines[sayIdx])
+                                speak(hitNpc, lines[sayIdx])
                             } else {
                                 val di = (wx / MH + (vy - OY) / MV) / 2f
                                 val dj = ((vy - OY) / MV - wx / MH) / 2f
@@ -590,7 +614,7 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                                     "from=(${pi.format1()},${pj.format1()}) goal=(${goal.first.format1()},${goal.second.format1()}) " +
                                         "pts=${pPath.size} " + pPath.joinToString(" ") { "(${it.first.format1()},${it.second.format1()})" }
                                 )
-                                bubble = null
+                                npcs.forEach { it.bubble = null }
                             }
                         }
                     }
@@ -602,14 +626,27 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                     val pen = Pen(canvas)
                     drawTown(
                         pen, hour, showGrid,
-                        actors = listOf(
-                            Actor(gi + gj + 0.5f, sx(gi, gj), sy(gi, gj)) { c, dim ->
-                                actor(c, paint, rect, girlIdle, girlWalk, gi, gj, tick, gMoving, gFacing, dim)
-                            },
-                            Actor(pi + pj + 0.5f, sx(pi, pj), sy(pi, pj)) { c, dim ->
-                                actor(c, paint, rect, playerIdle, playerWalk, pi, pj, tick, moving, facing, dim, if (pSitting) playerSit else null)
+                        actors = buildList {
+                            for (n in npcs) {
+                                add(
+                                    Actor(n.i + n.j + 0.5f, sx(n.i, n.j), sy(n.i, n.j)) { c, dim ->
+                                        actor(c, paint, rect, girlIdle, girlWalk, n.i, n.j, tick, n.moving, n.facing, dim)
+                                    }
+                                )
                             }
-                        ),
+                            for (v in villagers) {
+                                add(
+                                    Actor(v.i + v.j + 0.5f, sx(v.i, v.j), sy(v.i, v.j)) { c, dim ->
+                                        actor(c, paint, rect, girlIdle, girlWalk, v.i, v.j, tick, v.moving, v.facing, dim)
+                                    }
+                                )
+                            }
+                            add(
+                                Actor(pi + pj + 0.5f, sx(pi, pj), sy(pi, pj)) { c, dim ->
+                                    actor(c, paint, rect, playerIdle, playerWalk, pi, pj, tick, moving, facing, dim, if (pSitting) playerSit else null)
+                                }
+                            )
+                        },
                         sky = sky,
                         homeLit = hour !in 6..22,
                     )
@@ -644,10 +681,12 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                     )
                 }
 
-                bubble?.let { b ->
+                // 谁说的话就挂在谁头上：几个人同时在场也不会串
+                for (n in npcs) {
+                    val b = n.bubble ?: continue
                     val cam = camXOf(pi, pj)
-                    val bxPx = (sx(gi, gj) - cam + CW / 2f) * dpPerPx * dens
-                    val byPx = sy(gi, gj, 1.9f) * dpPerPx * dens
+                    val bxPx = (sx(n.i, n.j) - cam + CW / 2f) * dpPerPx * dens
+                    val byPx = sy(n.i, n.j, 1.9f) * dpPerPx * dens
                     Text(
                         text = b,
                         fontSize = 12.sp,
@@ -657,6 +696,21 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                             .background(Color(0xFFF7F0DF), RoundedCornerShape(4.dp))
                             .border(1.dp, Color(0xFF2B2129), RoundedCornerShape(4.dp))
                             .padding(horizontal = 8.dp, vertical = 5.dp)
+                    )
+                }
+                for (v in villagers) {
+                    val b = v.line ?: continue
+                    val cam = camXOf(pi, pj)
+                    val bxPx = (sx(v.i, v.j) - cam + CW / 2f) * dpPerPx * dens
+                    val byPx = sy(v.i, v.j, 1.8f) * dpPerPx * dens
+                    Text(
+                        text = b,
+                        fontSize = 11.sp,
+                        color = Color(0xFF5B4A38),
+                        modifier = Modifier
+                            .offset { IntOffset(bxPx.roundToInt() - 190, byPx.roundToInt() - 64) }
+                            .background(Color(0xFFEFE3CB), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 7.dp, vertical = 4.dp)
                     )
                 }
 
@@ -686,7 +740,12 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "$companionName · $gAct",
+                        if (npcs.isEmpty()) "镇上只有你"
+                        else if (npcs.size == 1) "${npcs[0].name} ${npcs[0].act}"
+                        else {
+                            val who = nearestNpc()
+                            "镇上 ${npcs.size} 人 · ${who?.name} ${who?.act}"
+                        },
                         color = Color(0xFFF7F0DF),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
@@ -754,25 +813,28 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                             .clickable { typing = true }
                             .padding(horizontal = 10.dp, vertical = 9.dp)
                     )
-                    MiniChip("叫她过来") {
-                        // 站在同一条景深线上并排，不然等距画面里会“重叠成一个人”
-                        brain.manual = 6f
-                        val cands = listOf(
-                            1.0f to -1.0f, -1.0f to 1.0f, 1.4f to 0f,
-                            0f to -1.4f, 1.6f to -0.6f, 0.6f to -1.6f
-                        )
-                        for ((dx, dz) in cands) {
+                    MiniChip(if (npcs.size > 1) "叫最近的过来" else "叫过来") {
+                        val n = nearestNpc() ?: return@MiniChip
+                        n.manual = 6f
+                        for ((dx, dz) in APPROACH) {
                             val spot = nav.nearestFree(
                                 (pi + dx).coerceIn(0.5f, MAP_I - 0.5f),
                                 (pj + dz).coerceIn(6.3f, MAP_J - 0.5f)
                             )
-                            val cand = nav.path(gi, gj, spot.first, spot.second)
-                            if (cand.isNotEmpty()) { gPath = cand; gWp = 0; break }
+                            val cand = nav.path(n.i, n.j, spot.first, spot.second)
+                            if (cand.isNotEmpty()) {
+                                n.path = cand
+                                n.wp = 0
+                                n.act = "朝你走过来"
+                                break
+                            }
                         }
                     }
                     MiniChip("说话") {
+                        val n = nearestNpc() ?: return@MiniChip
                         sayIdx = (sayIdx + 1) % lines.size
-                        speak(lines[sayIdx])
+                        n.facing = faceOf(pi - n.i, pj - n.j)
+                        speak(n, lines[sayIdx])
                     }
                     MiniChip("退出", onClick = onExit)
                 }
@@ -782,16 +844,20 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
         if (readingDay) {
             AlertDialog(
                 onDismissRequest = { readingDay = false },
-                title = { Text("$companionName 今天", fontSize = 15.sp) },
+                title = { Text("镇上今天", fontSize = 15.sp) },
                 text = {
-                    val rows = diary.lines()
                     Column(Modifier.verticalScroll(rememberScrollState())) {
-                        if (rows.isEmpty()) {
-                            Text("还没出门呢。", fontSize = 13.sp)
-                        } else {
-                            rows.forEach { line ->
-                                Text(line, fontSize = 13.sp, modifier = Modifier.padding(vertical = 4.dp))
-                            }
+                        if (npcs.isEmpty()) Text("镇上只有你，没别人在。", fontSize = 13.sp)
+                        for (n in npcs) {
+                            Text(
+                                "${n.name}　${n.act}",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+                            )
+                            val rows = n.diary.lines()
+                            if (rows.isEmpty()) Text("还没出门呢。", fontSize = 12.sp)
+                            else rows.forEach { line -> Text(line, fontSize = 12.sp, modifier = Modifier.padding(vertical = 2.dp)) }
                         }
                     }
                 },
@@ -803,13 +869,16 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
         if (typing) {
             AlertDialog(
                 onDismissRequest = { typing = false },
-                title = { Text("跟$companionName 说一句", fontSize = 15.sp) },
+                title = {
+                    val who = npcs.firstOrNull { it.id == replyTo }?.name ?: nearestNpc()?.name ?: "他"
+                    Text("跟$who 说一句", fontSize = 15.sp)
+                },
                 text = {
                     OutlinedTextField(
                         value = draft,
                         onValueChange = { draft = it },
                         singleLine = true,
-                        placeholder = { Text("她在听。") },
+                        placeholder = { Text("他在听。") },
                     )
                 },
                 confirmButton = {
@@ -820,30 +889,33 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                             typing = false
                             if (line.isNotEmpty()) {
                                 log.add(line to true)
-                                val live = session
+                                val who = nearestNpc()
+                                val live = who?.let { sessions[it.id] }
+                                replyTo = who?.id
                                 if (live != null) {
                                     val mark = live.items.value.lastOrNull()?.id ?: 0L
                                     when (val sent = live.submit(line)) {
                                         is dev.lily.app.session.AgentSession.Submit.Started -> {
                                             replyAfter = mark
+                                            who?.facing = faceOf(pi - who.i, pj - who.j)
                                         }
                                         dev.lily.app.session.AgentSession.Submit.NotConfigured -> {
                                             replyAfter = 0L
-                                            log.add("（她的模型还没连上，这句话先留在这儿。）" to false)
+                                            log.add("（他的模型还没连上，这句话先留在这儿。）" to false)
                                         }
                                         dev.lily.app.session.AgentSession.Submit.Busy -> {
                                             replyAfter = 0L
-                                            log.add("（她正说着别的，过一会儿再讲。）" to false)
+                                            log.add("（他正说着别的，过一会儿再讲。）" to false)
                                         }
                                         else -> replyAfter = 0L
                                     }
                                 } else {
                                     replyAfter = 0L
-                                    log.add("（她这会儿不在，回头再说。）" to false)
+                                    log.add("（这会儿镇上没别人。）" to false)
                                 }
                             }
                         }
-                    ) { Text("说给她") }
+                    ) { Text("说给他") }
                 },
                 dismissButton = {
                     TextButton(onClick = { typing = false }) { Text("算了") }

@@ -223,14 +223,20 @@ fun SettingsScreen(
     val store = graph.settings
     val stored by store.settings.collectAsStateWithLifecycle()
     val moneyState by MoneyStore.state.collectAsStateWithLifecycle()
-    // 小镇里同住的那位：谁在小镇里生活，她说的话就记在谁的设定名下
+    // 邀请进小镇的人：邀请谁，谁才会出现在那个世界里，可以不止一个
     val townPrefs = remember { context.getSharedPreferences("town-state", android.content.Context.MODE_PRIVATE) }
     val agents by graph.agentDirectory.profiles.collectAsStateWithLifecycle()
-    val living = agents.firstOrNull { it.id == townPrefs.getString("companion", null) }
-        ?: agents.firstOrNull {
-            it.id != dev.lily.app.persona.AgentDirectory.PRIMARY_ID && it.deletedAt == null
-        }
-        ?: agents.firstOrNull()
+    var invitedIds by remember {
+        mutableStateOf(
+            townPrefs.getString("invited", null)
+                ?.split(",")?.filter { it.isNotBlank() }?.toSet()
+                .orEmpty()
+        )
+    }
+    fun leave(ids: Set<String>) {
+        invitedIds = ids
+        townPrefs.edit().putString("invited", ids.joinToString(",")).apply()
+    }
     var pickingLiving by remember { mutableStateOf(false) }
 
     if (onBack != null) {
@@ -268,8 +274,11 @@ fun SettingsScreen(
                         },
                     )
                     LilyRow(
-                        "同住的人",
-                        value = living?.persona?.nickname?.takeIf { it.isNotBlank() } ?: "还没选",
+                        "邀请谁进小镇",
+                        value = agents.filter { it.id in invitedIds }
+                            .mapNotNull { it.persona.nickname.takeIf { n -> n.isNotBlank() } }
+                            .joinToString("、")
+                            .ifBlank { "还没请人" },
                         onClick = { pickingLiving = true },
                     )
                 }
@@ -278,24 +287,31 @@ fun SettingsScreen(
                 val choices = agents.filter { it.deletedAt == null }
                 AlertDialog(
                     onDismissRequest = { pickingLiving = false },
-                    title = { Text("谁跟你住在这个小镇里") },
+                    title = { Text("邀请谁进小镇") },
                     text = {
                         Column {
                             choices.forEach { who ->
                                 val name = who.persona.nickname.takeIf { it.isNotBlank() } ?: "没有名字的人"
+                                val inSide = who.id in invitedIds
                                 Text(
-                                    name + if (who.id == living?.id) "　现在是她" else "",
-                                    color = if (who.id == living?.id) MaterialTheme.colorScheme.primary
+                                    (if (inSide) "✓ " else "　") + name,
+                                    color = if (inSide) MaterialTheme.colorScheme.primary
                                     else MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable {
-                                            townPrefs.edit().putString("companion", who.id).apply()
-                                            pickingLiving = false
+                                            leave(
+                                                if (inSide) invitedIds - who.id else invitedIds + who.id
+                                            )
                                         }
                                         .padding(vertical = 12.dp),
                                 )
                             }
+                            Text(
+                                "被邀请的人会住在镇上，各自过日子；没邀请的留在外面。",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(top = 8.dp),
+                            )
                             if (choices.isEmpty()) {
                                 Text("还没有别的角色，先去「我的人设」里建一个。")
                             }
