@@ -97,13 +97,12 @@ internal class Diary(private val keep: Int = 12) {
     }
 
     private fun clock(hour: Int): String = when (hour) {
-        in 5..10 -> "早上${if (hour > 6) hour - 5 else ""}点"
-        in 11..12 -> "上午十一点"
-        13 -> "下午一点"
+        in 5..8 -> "早上${hour}点"
+        in 9..11 -> "上午${hour}点"
+        in 12..13 -> "中午${hour}点"
         in 14..17 -> "下午${hour - 12}点"
-        in 18..20 -> "晚上${hour - 12}点"
-        in 21..23 -> "晚上${hour - 12}点"
-        else -> "深夜"
+        in 18..21 -> "晚上${hour - 12}点"
+        else -> "夜里${hour}点"
     }
 }
 

@@ -310,6 +310,7 @@ internal fun IsoInteriorScreen(
     companion: Boolean,
     companionName: String = "她",
     onExit: () -> Unit,
+    onSleep: () -> Unit = {},
 ) {
     val frame = remember { Bitmap.createBitmap(CW, CH, Bitmap.Config.ARGB_8888) }
     val canvas = remember { Canvas(frame) }
@@ -325,6 +326,9 @@ internal fun IsoInteriorScreen(
     var facing by remember { mutableStateOf(Facing.DOWN) }
     var tick by remember { mutableIntStateOf(0) }
     var leaving by remember { mutableStateOf(false) }
+    // 点家具先走过去，走到才动手
+    var pending by remember { mutableStateOf("") }
+    var result by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         var last = 0L
@@ -345,6 +349,17 @@ internal fun IsoInteriorScreen(
                             moving = false
                             // 走到门口就出门，不用再点按钮
                             if (leaving) onExit()
+                            when (pending) {
+                                "bed" -> { pending = ""; onSleep() }
+                                "counter" -> {
+                                    pending = ""
+                                    result = "你拿了一份刚出炉的面包，纸袋还烫手。"
+                                }
+                                "shelf" -> {
+                                    pending = ""
+                                    result = "你在货架上拿了一包盐和一节电池。"
+                                }
+                            }
                         }
                     } else {
                         pi += di / dist * step
@@ -379,6 +394,31 @@ internal fun IsoInteriorScreen(
                             leaving = true
                             val spot = nav.nearestFree(4.0f, 1.35f)
                             path = nav.path(pi, pj, spot.first, spot.second)
+                            wp = 0
+                            return@detectTapGestures
+                        }
+                        // 家具热区：按画面位置判，不按地板坐标——
+                        // 柜台、床都有一米多高，点到的往往是它们的"顶面"，反算成地板点会跑偏。
+                        fun onScreen(i: Float, j: Float, z: Float, r: Float): Boolean {
+                            val qx = (sx(i, j) - sx(RI / 2f, RJ / 2f)) * ZOOM + CW / 2f
+                            val qy = (sy(i, j, z) - sy(RI / 2f, RJ / 2f, 1.2f)) * ZOOM + CH / 2f
+                            return hypot(vx - qx, vy - qy) < r
+                        }
+                        val spot = when (place.kind) {
+                            PlaceKind.HOME -> if (onScreen(1.6f, 1.75f, 0.7f, 58f)) "bed" else ""
+                            PlaceKind.BAKERY -> if (onScreen(5.9f, 2.75f, 1.5f, 60f)) "counter" else ""
+                            PlaceKind.GROCERY -> if (onScreen(0.9f, 1.9f, 1.9f, 56f)) "shelf" else ""
+                        }
+                        if (spot.isNotEmpty()) {
+                            val stand = when (spot) {
+                                "bed" -> nav.nearestFree(3.05f, 1.9f)
+                                "counter" -> nav.nearestFree(5.9f, 3.5f)
+                                else -> nav.nearestFree(1.9f, 2.1f)
+                            }
+                            leaving = false
+                            pending = spot
+                            result = null
+                            path = nav.path(pi, pj, stand.first, stand.second)
                             wp = 0
                             return@detectTapGestures
                         }
@@ -436,14 +476,63 @@ internal fun IsoInteriorScreen(
                 color = Color(0xFFCFC6B6),
                 fontSize = 12.sp
             )
+            Text(
+                when (place.kind) {
+                    PlaceKind.HOME -> "点床或者下面的按钮，都能睡一觉。"
+                    PlaceKind.BAKERY -> "点柜台，或者按下面那颗按钮。"
+                    PlaceKind.GROCERY -> "点左边货架，或者按下面那颗按钮。"
+                },
+                color = Color(0xFF8C8496),
+                fontSize = 12.sp
+            )
+            result?.let { done ->
+                Text(done, color = Color(0xFFE9C977), fontSize = 13.sp)
+            }
             if (companion) {
+                val line = if (result != null) {
+                    when (place.kind) {
+                        PlaceKind.BAKERY -> "趁热吃，凉了就硬了。"
+                        PlaceKind.GROCERY -> "这两样家里正好用完了。"
+                        else -> place.herLine
+                    }
+                } else place.herLine
                 Text(
-                    "$companionName：${place.herLine}",
+                    "$companionName：$line",
                     color = Color(0xFFE8E0D2),
                     fontSize = 13.sp
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    when (place.kind) {
+                        PlaceKind.HOME -> "睡一觉"
+                        PlaceKind.BAKERY -> "拿一份面包"
+                        PlaceKind.GROCERY -> "拿点东西"
+                    },
+                    color = Color(0xFF211E28),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .background(Color(0xFFCFE0C0), RoundedCornerShape(6.dp))
+                        .clickable {
+                            val spot = when (place.kind) {
+                                PlaceKind.HOME -> "bed"
+                                PlaceKind.BAKERY -> "counter"
+                                PlaceKind.GROCERY -> "shelf"
+                            }
+                            val stand = when (spot) {
+                                "bed" -> nav.nearestFree(3.05f, 1.9f)
+                                "counter" -> nav.nearestFree(5.9f, 3.5f)
+                                else -> nav.nearestFree(1.9f, 2.1f)
+                            }
+                            leaving = false
+                            pending = spot
+                            result = null
+                            path = nav.path(pi, pj, stand.first, stand.second)
+                            wp = 0
+                        }
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                )
                 Text(
                     "出门",
                     color = Color(0xFF211E28),

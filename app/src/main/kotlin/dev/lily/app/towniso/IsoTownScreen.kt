@@ -439,6 +439,21 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
             girlIdle = girlIdle,
             companion = insideWithHer,
             companionName = companionName,
+            onSleep = {
+                // 睡到第二天早上七点：屋子关掉，人站在家门口
+                inside = null
+                pendingDoor = null
+                hour = 7
+                hourHoldUntil = System.currentTimeMillis() + 60_000
+                if (System.currentTimeMillis() > skyHoldUntil) {
+                    sky = skyAt(7, java.time.LocalDate.now().toEpochDay())
+                }
+                val spot = nav.nearestFree(place.standI, place.standJ)
+                pi = spot.first
+                pj = spot.second
+                pSitting = false
+                diary.note(7, "你睡了一觉，她一早就在门口等你")
+            },
             onExit = {
                 inside = null
                 pendingDoor = null
