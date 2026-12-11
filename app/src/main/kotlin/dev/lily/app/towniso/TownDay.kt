@@ -26,7 +26,7 @@ internal val DAY_PLAN = listOf(
     DaySlot(20, 22, "在广场东头听人唱歌", "广场东头"),
 )
 
-private val HOME_SLOT = DaySlot(23, 5, "在镇口等你", "镇口")
+private val HOME_SLOT = DaySlot(23, 5, "回家睡了", "家门口")
 
 /** 小镇的天：晴、阴、雨。一天里连着下几个钟头才停，不会一小时一变。 */
 internal enum class Sky { CLEAR, CLOUDY, RAIN }
@@ -61,6 +61,34 @@ internal fun slotFor(hour: Int, sky: Sky = Sky.CLEAR): DaySlot {
     return DAY_PLAN.firstOrNull { hour in it.from..it.to } ?: HOME_SLOT
 }
 
+/**
+ * 你不在的这段时间她也过了：按每个钟头她该在哪儿，把日记补上。
+ *
+ * 只补最近 10 个整点，也只补白天——补得太满会盖掉她今天真实的经历。
+ */
+internal fun catchUpDiary(diary: Diary, fromMs: Long, toMs: Long): Int {
+    val zone = java.time.ZoneId.systemDefault()
+    val from = java.time.Instant.ofEpochMilli(fromMs).atZone(zone)
+    val to = java.time.Instant.ofEpochMilli(toMs).atZone(zone)
+    var cursor = from.truncatedTo(java.time.temporal.ChronoUnit.HOURS).plusHours(1)
+    val last = to.truncatedTo(java.time.temporal.ChronoUnit.HOURS)
+    val hours = ArrayList<java.time.ZonedDateTime>()
+    while (!cursor.isAfter(last)) {
+        hours.add(cursor)
+        cursor = cursor.plusHours(1)
+    }
+    var added = 0
+    hours.takeLast(10).forEach { t ->
+        val h = t.hour
+        if (h in 6..22) {
+            val before = diary.count()
+            diary.note(h, slotFor(h).act)
+            if (diary.count() > before) added++
+        }
+    }
+    return added
+}
+
 internal fun poiByName(name: String): Poi =
     POIS.firstOrNull { it.name == name } ?: POIS[0]
 
@@ -74,6 +102,8 @@ internal class Diary(private val keep: Int = 12) {
 
     fun note(hour: Int, act: String) {
         val line = "${clock(hour)}，$act"
+        // 同一句今天已经记过就不再记：日程会重复，但日记不该变成复读
+        if (events.contains(line)) return
         if (events.lastOrNull()?.contains(act) == true) return
         events.addLast(line)
         while (events.size > keep) events.removeFirst()
@@ -99,7 +129,7 @@ internal class Diary(private val keep: Int = 12) {
     private fun clock(hour: Int): String = when (hour) {
         in 5..8 -> "早上${hour}点"
         in 9..11 -> "上午${hour}点"
-        in 12..13 -> "中午${hour}点"
+        in 12..13 -> if (hour == 12) "中午12点" else "下午1点"
         in 14..17 -> "下午${hour - 12}点"
         in 18..21 -> "晚上${hour - 12}点"
         else -> "夜里${hour}点"

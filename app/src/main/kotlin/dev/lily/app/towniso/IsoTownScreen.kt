@@ -256,6 +256,17 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
         if (hypot(pp.first - pi, pp.second - pj) > 0.05f) { pi = pp.first; pj = pp.second }
         val gp = nav.nearestFree(gi, gj)
         if (hypot(gp.first - gi, gp.second - gj) > 0.05f) { gi = gp.first; gj = gp.second }
+
+        // 你不在的时候她也过了：把这段时间按日程补进日记，回来能看见
+        val lastSeen = store.getLong("lastSeen", 0L)
+        if (lastSeen > 0L && System.currentTimeMillis() - lastSeen > 2 * 3600_000L) {
+            val added = catchUpDiary(diary, lastSeen, System.currentTimeMillis())
+            if (added >= 2) {
+                val line = "你不在的这会儿，我自己过了一天。"
+                bubble = line
+                if (log.lastOrNull()?.first != line) log.add(line to false)
+            }
+        }
     }
 
     // 时间跟着现实走：晚上进来就是夜景，不用手动切。
@@ -275,7 +286,9 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
         while (true) {
             kotlinx.coroutines.delay(3_000)
             store.edit().putFloat("pi", pi).putFloat("pj", pj)
-                .putFloat("gi", gi).putFloat("gj", gj).putInt("hour", hour).apply()
+                .putFloat("gi", gi).putFloat("gj", gj).putInt("hour", hour)
+                .putLong("lastSeen", System.currentTimeMillis())
+                .apply()
         }
     }
 
@@ -369,7 +382,7 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                         diary.note(hour, "走到你旁边站了一会儿")
                     }
                     val nowMs = (now / 1_000_000_000.0).toFloat()
-                    if (near && nowMs - lastTalkAt > 75f) {
+                    if (near && hour in 7..22 && nowMs - lastTalkAt > 75f) {
                         speak(
                             smallTalk(
                                 slotFor(hour, sky), diary, nearPlayer = true,
@@ -649,7 +662,11 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                         color = Color(0xFFF7F0DF),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
-                        modifier = Modifier.clickable { readingDay = true },
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .clickable { readingDay = true },
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         MiniChip("换时段") {
