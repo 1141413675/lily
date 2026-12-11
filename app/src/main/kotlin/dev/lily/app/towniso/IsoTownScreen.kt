@@ -204,7 +204,10 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
         bubble?.takeIf { it.isNotBlank() }?.let { log.add(it to false) }
     }
     LaunchedEffect(log.size) {
-        if (log.size > 0) logScroll.animateScrollTo(logScroll.maxValue)
+        if (log.size > 0) {
+            kotlinx.coroutines.delay(80)
+            logScroll.animateScrollTo(logScroll.maxValue)
+        }
     }
     // 镇里说的话走同一个会话：她回的那句捞回来，挂在头上、也进下面的记录
     LaunchedEffect(session) {
@@ -262,9 +265,16 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
         if (lastSeen > 0L && System.currentTimeMillis() - lastSeen > 2 * 3600_000L) {
             val added = catchUpDiary(diary, lastSeen, System.currentTimeMillis())
             if (added >= 2) {
-                val line = "你不在的这会儿，我自己过了一天。"
+                // 她先开口：不只是在镇里说一句，也真的发进你们的聊天里
+                val lastAct = diary.lines().lastOrNull()?.substringAfter("，")
+                val line = if (lastAct.isNullOrBlank()) {
+                    "你不在的这会儿，我自己过了一天。"
+                } else {
+                    "你不在的这会儿，我自己过了一天。$lastAct。"
+                }
                 bubble = line
                 if (log.lastOrNull()?.first != line) log.add(line to false)
+                speak(line)
             }
         }
     }
@@ -337,9 +347,11 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                     if (pWp >= pPath.size) {
                         doorDwell += dt
                         // 她走过来就一起进；最多在门口等 6 秒
-                        val sheIsHere = hypot(gi - pi, gj - pj) < 12f
+                        // 深夜她已经回家了，推门进去她就在屋里
+                        val asleep = hour !in 6..22
+                        val sheIsHere = hypot(gi - pi, gj - pj) < 12f || asleep
                         if (sheIsHere || doorDwell > 6f) {
-                            insideWithHer = hypot(gi - pi, gj - pj) < 12f
+                            insideWithHer = sheIsHere
                             inside = d
                             pendingDoor = null
                         }
@@ -447,6 +459,10 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
         IsoInteriorScreen(
             place = place,
             hour = hour,
+            money = store.getInt("money", 150),
+            onSpend = { c ->
+                store.edit().putInt("money", store.getInt("money", 150) - c).apply()
+            },
             playerIdle = playerIdle,
             playerWalk = playerWalk,
             girlIdle = girlIdle,
@@ -466,6 +482,10 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                 pj = spot.second
                 pSitting = false
                 diary.note(7, "你睡了一觉，她一早就在门口等你")
+                // 钱不是凭空来的：她替邻居守了半宿店，工钱塞你口袋
+                val m = store.getInt("money", 150) + 20
+                store.edit().putInt("money", m).apply()
+                log.add("（她替隔壁看店，把 20 元塞进你口袋。钱包 $m 元。）" to false)
             },
             onExit = {
                 inside = null
@@ -584,6 +604,7 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                             }
                         ),
                         sky = sky,
+                        homeLit = hour !in 6..22,
                     )
                     // 调试：开着网格就把座位热区也标出来，方便对着点
                     if (showGrid) {

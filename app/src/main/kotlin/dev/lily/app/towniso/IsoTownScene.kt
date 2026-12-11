@@ -86,6 +86,8 @@ internal fun drawTown(
     showGrid: Boolean,
     actors: List<Actor> = emptyList(),
     sky: Sky = Sky.CLEAR,
+    /** 她已经回家睡了：家里那扇窗要比别人亮一档 */
+    homeLit: Boolean = false,
 ) {
     // 远景：三层平色带 + 一条远树线，靠换色分层，不用渐变
     pen.clear(0xFFC9D6C4.toInt())
@@ -145,6 +147,20 @@ internal fun drawTown(
     actors.forEachIndexed { idx, a -> if (idx in occluded) a.draw(pen.c, true) }
 
     light(pen, hour)
+    if (homeLit) {
+        // 她睡下了，屋里还留着灯——只亮家里那两扇窗，别家照常
+        val h = houses.firstOrNull { it.i == 1f && it.j == 16f }
+        if (h != null) {
+            val z0 = h.z * 0.42f + 0.5f
+            // 门口台阶上留一小摊暖光，从街上看得见她回来了
+            pen.addDiamond(sx(3.5f, 20.9f), sy(3.5f, 20.9f, 0.15f), 30f, 0x33FFC87A)
+            pen.addDiamond(sx(3.5f, 20.9f), sy(3.5f, 20.9f, 0.15f), 14f, 0x55FFD79A)
+            for (x0 in listOf(2.2f, 4.0f)) {
+                pen.addDiamond(sx(x0, h.j + h.d), sy(x0, h.j + h.d, z0), 18f, 0xFFFFD79A.toInt())
+                pen.addDiamond(sx(x0, h.j + h.d), sy(x0, h.j + h.d, z0), 7f, 0xFFFFE9C0.toInt())
+            }
+        }
+    }
     weather(pen, sky, hour)
 }
 

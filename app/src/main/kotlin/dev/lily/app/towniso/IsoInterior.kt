@@ -309,6 +309,8 @@ internal fun IsoInteriorScreen(
     girlIdle: LpcSheet,
     companion: Boolean,
     companionName: String = "她",
+    money: Int = 0,
+    onSpend: (Int) -> Unit = {},
     onExit: () -> Unit,
     onSleep: () -> Unit = {},
 ) {
@@ -329,6 +331,19 @@ internal fun IsoInteriorScreen(
     // 点家具先走过去，走到才动手
     var pending by remember { mutableStateOf("") }
     var result by remember { mutableStateOf<String?>(null) }
+    var short by remember { mutableStateOf(false) }
+
+    /** 柜台/货架上的东西要花钱：付得起就扣钱，付不起就明说 */
+    fun take(cost: Int, got: String, tooMuch: String) {
+        if (money >= cost) {
+            onSpend(cost)
+            short = false
+            result = "$got（-$cost 元，钱包还剩 ${money - cost} 元）"
+        } else {
+            short = true
+            result = tooMuch
+        }
+    }
 
     LaunchedEffect(Unit) {
         var last = 0L
@@ -353,11 +368,19 @@ internal fun IsoInteriorScreen(
                                 "bed" -> { pending = ""; onSleep() }
                                 "counter" -> {
                                     pending = ""
-                                    result = "你拿了一份刚出炉的面包，纸袋还烫手。"
+                                    take(
+                                        8,
+                                        "你拿了一份刚出炉的面包，纸袋还烫手。",
+                                        "你摸了摸口袋，只有 $money 元，差 8 元的面包钱。"
+                                    )
                                 }
                                 "shelf" -> {
                                     pending = ""
-                                    result = "你在货架上拿了一包盐和一节电池。"
+                                    take(
+                                        15,
+                                        "你在货架上拿了一包盐和一节电池。",
+                                        "盐和电池加起来 15 元，你身上只有 $money 元。"
+                                    )
                                 }
                             }
                         }
@@ -472,7 +495,7 @@ internal fun IsoInteriorScreen(
             verticalArrangement = Arrangement.spacedBy(9.dp)
         ) {
             Text(
-                "${place.name} · ${place.note}",
+                "${place.name} · 钱包 $money 元 · ${place.note}",
                 color = Color(0xFFCFC6B6),
                 fontSize = 12.sp
             )
@@ -489,7 +512,12 @@ internal fun IsoInteriorScreen(
                 Text(done, color = Color(0xFFE9C977), fontSize = 13.sp)
             }
             if (companion) {
-                val line = if (result != null) {
+                val night = place.kind == PlaceKind.HOME && (hour >= 23 || hour <= 5)
+                val line = if (night && result == null) {
+                    "你回来啦，灯我一直给你留着。"
+                } else if (short) {
+                    "钱不够就先别买了，家里还有面，我给你下。"
+                } else if (result != null) {
                     when (place.kind) {
                         PlaceKind.BAKERY -> "趁热吃，凉了就硬了。"
                         PlaceKind.GROCERY -> "这两样家里正好用完了。"
