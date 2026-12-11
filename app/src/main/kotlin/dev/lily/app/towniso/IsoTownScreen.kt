@@ -30,6 +30,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -100,20 +101,26 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
     val playerIdle = remember { loadSheet(ctx.assets.open("town/lpc/player_idle.png").readBytes(), 2) }
     val girlWalk = remember { loadSheet(ctx.assets.open("town/lpc/girl_walk.png").readBytes(), 9) }
     val girlIdle = remember { loadSheet(ctx.assets.open("town/lpc/girl_idle.png").readBytes(), 2) }
+    val playerSit = remember { loadSheet(ctx.assets.open("town/lpc/player_sit.png").readBytes(), 3) }
+    val girlSit = remember { loadSheet(ctx.assets.open("town/lpc/girl_sit.png").readBytes(), 3) }
 
     val frame = remember { Bitmap.createBitmap(CW, CH, Bitmap.Config.ARGB_8888) }
     val canvas = remember { Canvas(frame) }
     val paint = remember { Paint().apply { isAntiAlias = false; isFilterBitmap = false } }
     val rect = remember { Rect() }
 
-    var hour by remember { mutableIntStateOf(LocalTime.now().hour) }
+    // 小镇状态存档：下次进来还在原地，不每次都从镇口重生。
+    val store = remember { ctx.getSharedPreferences("town-state", android.content.Context.MODE_PRIVATE) }
+    var hour by remember { mutableIntStateOf(store.getInt("hour", LocalTime.now().hour)) }
+    // 手动「换时段」之后暂停跟真实时钟 60 秒，避免刚切完又被拽回去。
+    var hourHoldUntil by remember { mutableLongStateOf(0L) }
     var tick by remember { mutableIntStateOf(0) }
-    var pi by remember { mutableFloatStateOf(8f) }
-    var pj by remember { mutableFloatStateOf(11f) }
+    var pi by remember { mutableFloatStateOf(store.getFloat("pi", 8f)) }
+    var pj by remember { mutableFloatStateOf(store.getFloat("pj", 11f)) }
     var moving by remember { mutableStateOf(false) }
     var facing by remember { mutableStateOf(Facing.RIGHT) }
-    var gi by remember { mutableFloatStateOf(10.2f) }
-    var gj by remember { mutableFloatStateOf(11.4f) }
+    var gi by remember { mutableFloatStateOf(store.getFloat("gi", 10.2f)) }
+    var gj by remember { mutableFloatStateOf(store.getFloat("gj", 11.4f)) }
     var gFacing by remember { mutableStateOf(Facing.RIGHT) }
     var gMoving by remember { mutableStateOf(false) }
     var gAct by remember { mutableStateOf("在镇口发呆") }
@@ -128,6 +135,35 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
     var bubble by remember { mutableStateOf<String?>(null) }
     var sayIdx by remember { mutableIntStateOf(-1) }
     var showGrid by remember { mutableStateOf(false) }
+    // 长椅座位：坐标与 IsoTownScene 里 bench(i, j) 的调用一一对应
+    val seats = remember {
+        listOf(
+            21f to 21f,      // 广场东侧长椅
+            17f to 21.5f,    // 广场西侧长椅
+            22f to 30.2f,    // 街道长椅
+            27.2f to 34f,    // 街尾长椅
+        )
+    }
+    var pSitting by remember { mutableStateOf(false) }
+    var seatTarget by remember { mutableStateOf<Pair<Float, Float>?>(null) }
+
+    // 时间跟着现实走：晚上进来就是夜景，不用手动切。
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(20_000)
+            if (System.currentTimeMillis() > hourHoldUntil) {
+                hour = LocalTime.now().hour
+            }
+        }
+    }
+    // 每 3 秒把位置写盘；退出时再写一次。
+    LaunchedEffect(pi, pj, gi, gj, hour) {
+        while (true) {
+            kotlinx.coroutines.delay(3_000)
+            store.edit().putFloat("pi", pi).putFloat("pj", pj)
+                .putFloat("gi", gi).putFloat("gj", gj).putInt("hour", hour).apply()
+        }
+    }
 
     LaunchedEffect(Unit) {
         var last = 0L
@@ -147,7 +183,17 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                     val dist = hypot(di, dj)
                     if (dist <= step || dist < 0.05f) {
                         pi = wx; pj = wy; pWp++
-                        if (pWp >= pPath.size) moving = false
+                        if (pWp >= pPath.size) {
+                            moving = false
+                            seatTarget?.let { (si, sj) ->
+                                // 坐进长椅：位置对齐椅面中心，朝向镇里
+                                pi = si + 0.8f
+                                pj = sj + 0.22f
+                                pSitting = true
+                                facing = Facing.DOWN
+                                android.util.Log.d("town", "sit at (${pi.format1()},${pj.format1()})")
+                            }
+                        }
                     } else {
                         pi += di / dist * step
                         pj += dj / dist * step
@@ -219,6 +265,23 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                             val vy = pt.y / heightPx * CH
                             val cam = camXOf(pi, pj)
                             val wx = vx - CW / 2f + cam
+                            // 先看有没有点在长椅上：坐下是这里唯一的「家具交互」
+                            val seat = seats.firstOrNull { (si, sj) ->
+                                hypot(sx(si + 0.8f, sj + 0.25f) - wx, sy(si + 0.8f, sj + 0.25f) - vy) < 45f
+                            }
+                            if (seat != null) {
+                                val (si, sj) = seat
+                                android.util.Log.d("town", "seat hit ($si,$sj)")
+                                val spot = nav.nearestFree(si + 0.8f, sj - 0.55f)
+                                pPath = nav.path(pi, pj, spot.first, spot.second)
+                                pWp = 0
+                                seatTarget = seat
+                                pSitting = false
+                                bubble = "坐下来歇会儿。"
+                                return@detectTapGestures
+                            }
+                            pSitting = false
+                            seatTarget = null
                             val gy = sy(gi, gj, 0.9f)
                             if (hypot(wx - sx(gi, gj), vy - gy) < 22f) {
                                 brain.manual = 6f
@@ -255,10 +318,16 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                                 actor(c, paint, rect, girlIdle, girlWalk, gi, gj, tick, gMoving, gFacing, dim)
                             },
                             Actor(pi + pj + 0.5f, sx(pi, pj), sy(pi, pj)) { c, dim ->
-                                actor(c, paint, rect, playerIdle, playerWalk, pi, pj, tick, moving, facing, dim)
+                                actor(c, paint, rect, playerIdle, playerWalk, pi, pj, tick, moving, facing, dim, if (pSitting) playerSit else null)
                             }
                         )
                     )
+                    // 调试：开着网格就把座位热区也标出来，方便对着点
+                    if (showGrid) {
+                        for ((si, sj) in seats) {
+                            pen.tile(si + 0.55f, sj + 0.05f, 0.9f, 0.4f, K.GLOW, 0.5f)
+                        }
+                    }
                     // 调试：开着网格就把寻路结果画出来，能看清他是怎么绕开房子的
                     if (showGrid && pPath.isNotEmpty()) {
                         var prevI = pi
@@ -327,7 +396,10 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                 ) {
                     Text("小林 · $gAct", color = Color(0xFFF7F0DF), fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        MiniChip("换时段") { hour = (hour + 4) % 24 }
+                        MiniChip("换时段") {
+                            hour = (hour + 4) % 24
+                            hourHoldUntil = System.currentTimeMillis() + 60_000
+                        }
                         MiniChip("网格") { showGrid = !showGrid }
                     }
                 }
@@ -440,12 +512,17 @@ private fun actor(
     tick: Int,
     moving: Boolean,
     facing: Facing,
-    dim: Boolean = false
+    dim: Boolean = false,
+    sit: LpcSheet? = null
 ) {
     val x = sx(i, j)
     val y = sy(i, j)
-    val sheet = if (moving) walk else idle
-    val col = if (moving) (tick / 5) % sheet.cols else (tick / 30) % sheet.cols
+    val sheet = if (sit != null) sit else if (moving) walk else idle
+    val col = when {
+        sit != null -> 0                              // 坐姿只有一帧，别抖
+        moving -> (tick / 5) % sheet.cols
+        else -> (tick / 30) % sheet.cols
+    }
     val row = when (facing) {
         Facing.UP -> 0
         Facing.LEFT -> 1

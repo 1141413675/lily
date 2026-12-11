@@ -245,6 +245,20 @@ fun SettingsScreen(
                     onOpenPersonas = { router.open(SettingsSubpage.MyPersonas) },
                 )
             }
+            // 等距小镇：2.5D 共同生活世界的第一版入口，先放这里让它能被点开。
+            LilySection("我的世界") {
+                LilyList {
+                    LilyRow(
+                        "小家",
+                        value = "等距小镇",
+                        onClick = {
+                            context.startActivity(
+                                android.content.Intent(context, dev.lily.app.towniso.IsoTownActivity::class.java)
+                            )
+                        },
+                    )
+                }
+            }
             LilySection("聊天与外观") {
                 LilyList {
                     LilyRow(

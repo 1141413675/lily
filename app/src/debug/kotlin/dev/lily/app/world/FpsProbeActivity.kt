@@ -166,8 +166,8 @@ class FpsProbeActivity : Activity(), Choreographer.FrameCallback {
         private fun drawFrame(canvas: Canvas, now: Long) {
             val t = (now - startedAt) / 1000.0
             // 角色沿一条环线走，位置一直在变，深度排序和遮挡每帧都要重算
-            val i = 10f + 8f * kotlin.math.cos(t * 0.35).toFloat()
-            val j = 10f + 8f * kotlin.math.sin(t * 0.35).toFloat()
+            val i = 10f + 2.2f * kotlin.math.cos(t * 0.35).toFloat()
+            val j = 10f + 2.2f * kotlin.math.sin(t * 0.35).toFloat()
             val actor = ActorDraw(
                 id = "lily",
                 i = i,
@@ -182,7 +182,7 @@ class FpsProbeActivity : Activity(), Choreographer.FrameCallback {
                 width.toFloat(),
                 height.toFloat(),
                 world,
-                Camera(10f, 10f, zoom = width / 360f),
+                Camera(10f, 10f, zoom = width / 1080f),
                 phase,
                 listOf(actor),
             )
