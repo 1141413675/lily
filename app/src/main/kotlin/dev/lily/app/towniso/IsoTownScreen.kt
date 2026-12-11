@@ -165,6 +165,8 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
         }
     }
     var lastTalkAt by remember { mutableFloatStateOf(0f) }
+    // 她也会主动来找你：别人在旁边忙，她会绕过来站一会儿
+    var lastApproachAt by remember { mutableFloatStateOf(0f) }
     // 最近说过的话：同一个地点连着说同一句，会很像复读机
     val recentSaid = remember { ArrayDeque<String>() }
     var typing by remember { mutableStateOf(false) }
@@ -334,7 +336,38 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                 // 主动搭话：走到你身边才开口，说的都是她自己今天做过的事
                 val bothIdle = gWp >= gPath.size && pWp >= pPath.size
                 if (bothIdle && bubble == null) {
+                    val nowSec = (now / 1_000_000_000.0).toFloat()
+                    val apart = hypot(gi - pi, gj - pj)
+                    // 你走远了，她自己走过来找你（雨天、深夜、正被你叫住时不来）
+                    if (bubble == null && apart > 9f && sky != Sky.RAIN &&
+                        hour in 7..21 && nowSec - lastApproachAt > 55f
+                    ) {
+                        val cands = listOf(
+                            1.2f to -1.2f, -1.2f to 1.2f, 1.6f to 0f,
+                            0f to -1.6f, 1.8f to -0.4f, 0.4f to -1.8f,
+                        )
+                        for ((dx, dz) in cands) {
+                            val spot = nav.nearestFree(
+                                (pi + dx).coerceIn(0.5f, MAP_I - 0.5f),
+                                (pj + dz).coerceIn(6.3f, MAP_J - 0.5f)
+                            )
+                            val path = nav.path(gi, gj, spot.first, spot.second)
+                            if (path.isNotEmpty()) {
+                                gPath = path
+                                gWp = 0
+                                gAct = "朝你走过来"
+                                lastApproachAt = nowSec
+                                break
+                            }
+                        }
+                    }
                     val near = hypot(gi - pi, gj - pj) < 6.0f
+                    // 走到你身边就停一会儿，别一到就转身赶下一场
+                    if (near && gAct == "朝你走过来") {
+                        gAct = "在你旁边站着"
+                        brain.manual = 25f
+                        diary.note(hour, "走到你旁边站了一会儿")
+                    }
                     val nowMs = (now / 1_000_000_000.0).toFloat()
                     if (near && nowMs - lastTalkAt > 75f) {
                         speak(
