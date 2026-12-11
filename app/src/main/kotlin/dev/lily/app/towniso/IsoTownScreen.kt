@@ -157,11 +157,18 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
     var gMoving by remember { mutableStateOf(false) }
     var gAct by remember { mutableStateOf("在镇口发呆") }
     val brain = remember { NpcBrain() }
-    val diary = remember { Diary() }
+    // 她今天的日记按天存着，退出重进还接得上
+    val diaryKey = remember { "diary-" + java.time.LocalDate.now() }
+    val diary = remember {
+        Diary().also { d ->
+            store.getString(diaryKey, null)?.split("\n")?.let { d.restore(it) }
+        }
+    }
     var lastTalkAt by remember { mutableFloatStateOf(0f) }
     // 最近说过的话：同一个地点连着说同一句，会很像复读机
     val recentSaid = remember { ArrayDeque<String>() }
     var typing by remember { mutableStateOf(false) }
+    var readingDay by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
     // 你在镇里说了一句之后，等她这一轮回话（值是她说话前的最后一条 id）
     var replyAfter by remember { mutableLongStateOf(0L) }
@@ -187,6 +194,9 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
         )
     }
     val logScroll = rememberScrollState()
+    LaunchedEffect(diary.count()) {
+        store.edit().putString(diaryKey, diary.lines().joinToString("\n")).apply()
+    }
     // 她每开口一次就进聊天记录，并自动滚到最新一句
     LaunchedEffect(bubble) {
         bubble?.takeIf { it.isNotBlank() }?.let { log.add(it to false) }
@@ -586,7 +596,13 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("$companionName · $gAct", color = Color(0xFFF7F0DF), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        "$companionName · $gAct",
+                        color = Color(0xFFF7F0DF),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.clickable { readingDay = true },
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         MiniChip("换时段") {
                             hour = (hour + 4) % 24
@@ -670,6 +686,27 @@ internal fun IsoTownScreen(onExit: () -> Unit = {}) {
             }
         }
 
+        if (readingDay) {
+            AlertDialog(
+                onDismissRequest = { readingDay = false },
+                title = { Text("$companionName 今天", fontSize = 15.sp) },
+                text = {
+                    val rows = diary.lines()
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        if (rows.isEmpty()) {
+                            Text("还没出门呢。", fontSize = 13.sp)
+                        } else {
+                            rows.forEach { line ->
+                                Text(line, fontSize = 13.sp, modifier = Modifier.padding(vertical = 4.dp))
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { readingDay = false }) { Text("知道了") }
+                },
+            )
+        }
         if (typing) {
             AlertDialog(
                 onDismissRequest = { typing = false },

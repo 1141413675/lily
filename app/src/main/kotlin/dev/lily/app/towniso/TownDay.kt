@@ -87,12 +87,21 @@ internal class Diary(private val keep: Int = 12) {
 
     fun count(): Int = events.size
 
+    /** 今天走过的顺序，从早到晚；点开 HUD 就能看。 */
+    fun lines(): List<String> = events.toList()
+
+    /** 重开 App 之后接着记：同一天的前半段不该凭空消失。 */
+    fun restore(saved: List<String>) {
+        events.clear()
+        saved.filter { it.isNotBlank() }.takeLast(keep).forEach { events.addLast(it) }
+    }
+
     private fun clock(hour: Int): String = when (hour) {
         in 5..10 -> "早上${if (hour > 6) hour - 5 else ""}点"
         in 11..12 -> "上午十一点"
         13 -> "下午一点"
         in 14..17 -> "下午${hour - 12}点"
-        in 18..20 -> "傍晚${hour - 17}点"
+        in 18..20 -> "晚上${hour - 12}点"
         in 21..23 -> "晚上${hour - 12}点"
         else -> "深夜"
     }
