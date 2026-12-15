@@ -38,11 +38,15 @@ class LilyAccessibilityService : AccessibilityService() {
         val cls = event.className?.toString()
         if (cls != null && isActivity(ComponentName(pkg, cls))) {
             _foreground.value = ForegroundApp(pkg, cls)
+            FocusGuard.onForeground(this, pkg)
         } else if (_foreground.value?.packageName != pkg) {
             // A window of a new app whose activity we cannot resolve (package not visible, dialog,
             // custom window). Only switch when it really is the active window, not e.g. a toast or the IME.
             val root = rootInActiveWindow
-            if (root?.packageName?.toString() == pkg) _foreground.value = ForegroundApp(pkg, null)
+            if (root?.packageName?.toString() == pkg) {
+                _foreground.value = ForegroundApp(pkg, null)
+                FocusGuard.onForeground(this, pkg)
+            }
             AccessibilityNodeTree.recycleCompat(root)
         }
     }

@@ -68,6 +68,17 @@
             android:foregroundServiceType="health" />
 
         <activity
+            android:name=".ui.HealthPermissionRationaleActivity"
+            android:exported="true"
+            android:theme="@style/Theme.Lily">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW_PERMISSION_USAGE" />
+                <action android:name="androidx.health.connect.client.action.VIEW_PERMISSION_USAGE" />
+                <category android:name="android.intent.category.HEALTH_PERMISSIONS" />
+            </intent-filter>
+        </activity>
+
+        <activity
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
@@ -78,34 +89,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-
-        <!-- 小镇：切片阶段的独立入口，定稿后再从「小家」接进来。 -->
-        <activity
-            android:name=".town.TownActivity"
-            android:exported="false"
-            android:theme="@style/Theme.Lily" />
-
-        <!-- 等距房间：呓语小镇那一路子的第一版。 -->
-        <activity
-            android:name=".room2d.IsoRoomActivity"
-            android:exported="false"
-            android:theme="@style/Theme.Lily" />
-
-        <!-- 等距小镇：和房间同一套等距坐标与光影，室外也是 45° 俯视。 -->
-        <activity
-            android:name=".towniso.IsoTownActivity"
-            android:exported="false"
-            android:theme="@style/Theme.Lily" />
-
-        <activity
-            android:name=".tiles64.T64Activity"
-            android:exported="false" />
-
-        <!-- 对比实验：B 版美术规格（32px + LPC），只做静态一帧。 -->
-        <activity
-            android:name=".town2.Town2Activity"
-            android:exported="false"
-            android:theme="@style/Theme.Lily" />
 
         <!-- Keeps the process in the foreground while the agent runs a chat turn or operates other apps. -->
         <service

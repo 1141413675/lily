@@ -1,5 +1,6 @@
 ---
 name: meituan-takeout-order
+title: 美团点外卖
 description: 在美团按预算、口味和送达要求选外卖，比较方案并准备订单；提交订单须逐次确认，付款由用户完成
 apps: [com.sankuai.meituan, com.sankuai.meituan.takeoutnew]
 channel: gui

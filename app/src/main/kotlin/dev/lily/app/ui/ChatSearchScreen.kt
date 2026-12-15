@@ -1,5 +1,8 @@
 package dev.lily.app.ui
+import androidx.compose.ui.res.stringResource
+import dev.lily.app.R
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -39,6 +42,7 @@ internal fun ChatSearchScreen(
     onBack: () -> Unit,
     onPick: () -> Unit = onBack,
 ) {
+    BackHandler(onBack = onBack)
     val palette = LocalLilyPalette.current
     var query by rememberSaveable { mutableStateOf("") }
     val hits = remember(items, query) {
@@ -52,7 +56,7 @@ internal fun ChatSearchScreen(
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = palette.ink2) },
-            placeholder = { Text("搜一句话、一个词", color = palette.ink3) },
+            placeholder = { Text(stringResource(R.string.ui_auto_b1a52ffd84), color = palette.ink3) },
             textStyle = MaterialTheme.typography.bodyMedium,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         )

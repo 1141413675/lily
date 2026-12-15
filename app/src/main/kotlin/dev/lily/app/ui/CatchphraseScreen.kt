@@ -1,4 +1,6 @@
 package dev.lily.app.ui
+import androidx.compose.ui.res.stringResource
+import dev.lily.app.R
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -185,8 +187,8 @@ private fun CatchphraseEditor(
                         text = it.take(CatchphraseStore.MAX_TEXT)
                         error = null
                     },
-                    label = { Text("她常说的话") },
-                    placeholder = { Text("比如：慢慢来，不用赶") },
+                    label = { Text(stringResource(R.string.ui_auto_8d93391fc2)) },
+                    placeholder = { Text(stringResource(R.string.ui_auto_04e08d8818)) },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     isError = error != null,

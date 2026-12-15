@@ -1,5 +1,6 @@
 ---
 name: takeout-reorder
+title: 再来一单
 description: 在美团外卖里把上一单再来一单（提交订单和支付前需用户确认）
 apps: [com.sankuai.meituan, com.sankuai.meituan.takeoutnew]
 channel: gui

@@ -87,4 +87,71 @@ class DoubaoTts3Test {
 
     private fun base64(text: String): String =
         android.util.Base64.encodeToString(text.toByteArray(), android.util.Base64.NO_WRAP)
+
+    @Test
+    fun languageFollowsTheSelectedVoice() {
+        assertEquals("zh", DoubaoTts3.languageCode("multi_female_tuanzi_v3_uranus_bigtts"))
+        assertEquals("en", DoubaoTts3.languageCode("multi_male_jamie_v3_uranus_bigtts"))
+        assertEquals("en-GB", DoubaoTts3.languageCode("multi_male_benukaudiobook_v3_uranus_bigtts"))
+        assertEquals("yue", DoubaoTts3.languageCode("multi_female_cantonesefemalevoicedb_4_v3_uranus_bigtts"))
+        assertEquals("zh-CN-x-sichuan", DoubaoTts3.languageCode("multi_female_sichuandialectfemalevoicedb_3_v3_uranus_bigtts"))
+        assertEquals("auto", DoubaoTts3.languageCode("LilyVoice12345678"))
+    }
+
+    @Test
+    fun cloneAndDialectGetTheirExtraBoosts() {
+        val clone = dev.lily.app.settings.VoiceSettings(
+            model = DoubaoTts3.MODEL_ID,
+            voice = "LilyVoice12345678",
+        )
+        val cloneBody = DoubaoTts3.requestBody(clone, "晚安。", "语气温柔。")
+        assertTrue(cloneBody.contains("\"similarity_boost\":true"), cloneBody)
+        assertTrue(cloneBody.contains("\"language_code\":\"auto\""), cloneBody)
+
+        val dialect = dev.lily.app.settings.VoiceSettings(
+            model = DoubaoTts3.MODEL_ID,
+            voice = "multi_female_sichuandialectfemalevoicedb_3_v3_uranus_bigtts",
+        )
+        val dialectBody = DoubaoTts3.requestBody(dialect, "巴适得板。", "用四川话。")
+        assertTrue(dialectBody.contains("\"dialect_boost\":true"), dialectBody)
+        assertTrue(dialectBody.contains("\"language_code\":\"zh-CN-x-sichuan\""), dialectBody)
+        // 首包优先：聊天里不能等完整句子的最高质量合成。
+        assertTrue(dialectBody.contains("\"fidelity_boost\":false"), dialectBody)
+    }
+
+    @Test
+    fun audioChunksAreHandedOverAsTheyArrive() {
+        val body = """
+            {"event":"audio","audio":"${base64("AAA")}"}
+            {"event":"audio","audio":"${base64("BBB")}"}
+            {"event":"final","is_final":true,"reason":"TTS_STREAM_FINAL_REASON_CLOSED"}
+        """.trimIndent()
+        val chunks = mutableListOf<String>()
+        val audio = DoubaoTts3.parseAudioStream(body) { chunks += String(it, Charsets.ISO_8859_1) }
+        assertEquals(listOf("AAA", "BBB"), chunks)
+        assertEquals("AAABBB", String(audio, Charsets.ISO_8859_1))
+    }
+
+    @Test
+    fun conversationSessionIdIsForwarded() {
+        val config = dev.lily.app.settings.VoiceSettings(
+            model = DoubaoTts3.MODEL_ID,
+            voice = "multi_female_tuanzi_v3_uranus_bigtts",
+        )
+        val body = DoubaoTts3.requestBody(config, "晚安。", null, "sess-1")
+        assertTrue(body.contains("\"session_id\":\"sess-1\""), body)
+        assertTrue(!DoubaoTts3.requestBody(config, "晚安。", null).contains("session_id"))
+    }
+
+    @Test
+    fun pcmRequestAsksForRawPcmWithoutBitrate() {
+        val config = dev.lily.app.settings.VoiceSettings(
+            model = DoubaoTts3.MODEL_ID,
+            voice = "multi_female_tuanzi_v3_uranus_bigtts",
+        )
+        val body = DoubaoTts3.requestBody(config, "晚安。", null, pcm = true)
+        assertTrue(body.contains("\"format\":\"pcm\""), body)
+        assertTrue(!body.contains("bit_rate"), body)
+        assertTrue(body.contains("\"sample_rate\":24000"), body)
+    }
 }

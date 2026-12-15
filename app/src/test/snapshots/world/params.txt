@@ -1,1 +1,1 @@
-WH=540x1200 ZOOM=2.0 | terrain:6.0,6.0 | street:10.0,10.0 | room:4.5,4.5
+ART=21 WH=540x1200 ZOOM=0.5 | terrain:6.0,6.0 | street:10.0,10.0 | room:4.5,4.5

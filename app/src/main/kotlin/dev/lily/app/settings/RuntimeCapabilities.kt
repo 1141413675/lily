@@ -145,6 +145,18 @@ class RuntimeCapabilities(
 
     fun operatorModel(): ModelConfig = enrich(operatorSource().toModelConfig(ModelRole.OPERATOR))
 
+    /**
+     * 后台任务模型：事实抽取、情绪判断、动态记忆这类不需要长上下文与工具的任务。
+     * 未单独配置时沿用聊天模型；整包模式下也沿用整包聊天模型。
+     */
+    fun backgroundModel(): ModelConfig {
+        if (packed) {
+            return enrich(chatSource().copy(model = unified.effectiveBackgroundModel).toModelConfig(ModelRole.CHAT))
+        }
+        val bg = settings.background
+        return if (bg.configured) enrich(bg.toModelConfig(ModelRole.CHAT)) else chatModel()
+    }
+
     /** 把目录里的真实能力（上下文窗口、思考、缓存）挂到模型配置上。 */
     private fun enrich(config: ModelConfig): ModelConfig {
         val info: ModelInfo = modelDirectory?.find(config.model) ?: return config
@@ -200,45 +212,6 @@ class RuntimeCapabilities(
     }
 
     /**
-     * 朗读失败的兜底：
-     * - 豆包 3.0 先回落 2.0（同一套音色体系能保住原来的声音），2.0 也不行再退硅基；
-     * - DeepSeek 包先回豆包，豆包没配再退硅基；
-     * - 豆包 2.0 失败退回硅基；
-     * - 其余不变。
-     */
-    fun ttsFallback(personaVoice: String, gender: Gender): VoiceSettings? {
-        if (!packed) {
-            // 自定义模式：豆包 3.0 先回 2.0 再退硅基；豆包 2.0 出错回硅基；
-            // DeepSeek 先回豆包，再退硅基。
-            return when (settings.tts.vendor) {
-                VoiceVendor.DOUBAO3 -> sequenceOf(
-                    settings.tts.doubao2Fallback(personaVoice, gender),
-                    siliconTtsFallback(),
-                ).firstOrNull { it != null }
-                VoiceVendor.DEEPSEEK -> sequenceOf(VoiceVendor.DOUBAO, VoiceVendor.SILICONFLOW)
-                    .map { alt -> settings.tts.copy(vendor = alt).request(personaVoice, gender) }
-                    .firstOrNull { it.configured }
-                VoiceVendor.DOUBAO -> settings.tts.copy(vendor = VoiceVendor.SILICONFLOW)
-                    .request(personaVoice, gender)
-                    .takeIf { it.configured }
-                else -> null
-            }
-        }
-        return when (voiceVendor) {
-            VoiceVendor.DEEPSEEK -> sequenceOf(
-                doubaoTtsFallback(personaVoice, gender),
-                siliconTtsFallback(),
-            ).firstOrNull { it != null }
-            VoiceVendor.DOUBAO3 -> sequenceOf(
-                doubaoTts2Fallback(personaVoice, gender),
-                siliconTtsFallback(),
-            ).firstOrNull { it != null }
-            VoiceVendor.DOUBAO -> siliconTtsFallback()
-            else -> null
-        }
-    }
-
-    /**
      * 人设里的音色在当前这一代上没有对应款时的可读提示；空表示无需提示。
      *
      * 只有豆包 3.0 会命中：2.0 的音色按同名款映射，映射不到需要用户去人设页重选。
@@ -269,15 +242,8 @@ class RuntimeCapabilities(
             vendor = vendor,
             resourceId = if (vendor == VoiceVendor.DOUBAO) model else "",
         )
-        val byVendor = buildMap {
-            put(vendor, config)
-            if (vendor == VoiceVendor.DEEPSEEK) {
-                doubaoAsrFallback()?.let { put(VoiceVendor.DOUBAO, it) }
-            }
-            // 硅基识别始终作为最后一道兜底；没配也不影响当前这一家。
-            put(VoiceVendor.SILICONFLOW, settings.asr.configOf(VoiceVendor.SILICONFLOW))
-        }
-        return AsrSettings(vendor = vendor, byVendor = byVendor)
+        // 只保留当前选中的识别配置；不塞别家，也不在失败时换服务商。
+        return AsrSettings(vendor = vendor, byVendor = mapOf(vendor to config))
     }
 
     /** 实时通道（只认豆包）的配置与密钥。 */
@@ -288,13 +254,14 @@ class RuntimeCapabilities(
             unified.vendor == ModelVendor.DEEPSEEK -> settings.realtime.apiKey.trim()
             unified.voiceApiKey.isNotBlank() -> unified.voiceApiKey.trim()
             unified.looksLikeArkOnlyKey -> settings.realtime.apiKey.trim()
+            // IAM 类型的 Key 同一账号可同时调方舟与语音；ark- 单独的密钥已在上面排除。
             else -> unified.apiKey.trim()
         }
         return settings.realtime.copy(apiKey = key)
     }
 
     /**
-     * 人设当前实际会用于朗读的音色（已经过当前语音引擎的解析与同名映射）。
+     * 人设当前实际会用于朗读的音色：原样使用，不按同名款映射。
      * 实时通道只能原样使用它；不兼容时由通话判定回落轮次，不能在这里换成另一个默认音色。
      */
     fun speechVoice(): String = tts(persona.voice, persona.gender).voice
@@ -415,7 +382,7 @@ class RuntimeCapabilities(
 
     /**
      * 语音用的 Key：AI 模型 Key 与豆包语音 Key 是两套凭证。
-     * 单独填了语音 Key 就用它；方舟的 `ark-` Key 调不了语音，退回已存的那把。
+     * 单独填了语音 Key 就用它；方舟的 `ark-` Key 调不了语音，退回这一家已存的 Key。
      */
     private fun voiceKey(stored: String): String {
         if (!packed) return stored.trim()
@@ -423,63 +390,9 @@ class RuntimeCapabilities(
             unified.voiceApiKey.isNotBlank() -> unified.voiceApiKey.trim()
             unified.vendor == ModelVendor.DEEPSEEK -> unified.apiKey.trim()
             unified.looksLikeArkOnlyKey -> stored.trim()
+            // 同一账号的 IAM Key 可以同时调方舟与语音。
             else -> unified.apiKey.trim()
         }
     }
 
-    private fun doubaoTtsFallback(personaVoice: String, gender: Gender): VoiceSettings? {
-        val base = settings.tts.configOf(VoiceVendor.DOUBAO)
-        val key = when {
-            unified.voiceApiKey.isNotBlank() -> unified.voiceApiKey.trim()
-            else -> base.apiKey.trim()
-        }
-        val voice = personaVoice.trim().takeIf { Voices.vendorOf(it) == VoiceVendor.DOUBAO }
-            ?: Voices.doubaoDefault(gender)
-        return base.copy(
-            baseUrl = VoiceSettings.DOUBAO_BASE_URL,
-            model = base.model.ifBlank { VoiceSettings.DOUBAO_RESOURCE_ID },
-            apiKey = key,
-            vendor = VoiceVendor.DOUBAO,
-            voice = voice,
-            resourceId = base.resourceId.ifBlank { VoiceSettings.DOUBAO_RESOURCE_ID },
-        ).takeIf { it.apiKey.isNotBlank() }
-    }
-
-    /**
-     * 豆包 3.0 失败时的 2.0 兜底：同一把火山语音 Key，音色按同名款映射回 2.0，
-     * 保住同一个声音；2.0 没有同名款才用 2.0 默认。
-     */
-    private fun doubaoTts2Fallback(personaVoice: String, gender: Gender): VoiceSettings? {
-        val base = voiceBase(VoiceVendor.DOUBAO, tts = true)
-        val key = when {
-            unified.voiceApiKey.isNotBlank() -> unified.voiceApiKey.trim()
-            else -> base.apiKey.trim()
-        }
-        return base.copy(
-            baseUrl = VoiceSettings.DOUBAO_BASE_URL,
-            model = base.model.ifBlank { VoiceSettings.DOUBAO_RESOURCE_ID },
-            apiKey = key,
-            vendor = VoiceVendor.DOUBAO,
-            voice = DoubaoVoiceMap.resolve2(personaVoice, gender).voice,
-            resourceId = base.resourceId.ifBlank { VoiceSettings.DOUBAO_RESOURCE_ID },
-        ).takeIf { it.apiKey.isNotBlank() }
-    }
-
-    private fun siliconTtsFallback(): VoiceSettings? =
-        settings.tts.configOf(VoiceVendor.SILICONFLOW).takeIf { it.configured }
-
-    private fun doubaoAsrFallback(): VoiceSettings? {
-        val base = settings.asr.configOf(VoiceVendor.DOUBAO)
-        val key = when {
-            unified.voiceApiKey.isNotBlank() -> unified.voiceApiKey.trim()
-            else -> base.apiKey.trim()
-        }
-        return base.copy(
-            baseUrl = VoiceSettings.DOUBAO_ASR_BASE_URL,
-            model = base.model.ifBlank { VoiceSettings.DOUBAO_ASR_RESOURCE_ID },
-            apiKey = key,
-            vendor = VoiceVendor.DOUBAO,
-            resourceId = base.resourceId.ifBlank { VoiceSettings.DOUBAO_ASR_RESOURCE_ID },
-        ).takeIf { it.apiKey.isNotBlank() }
-    }
 }

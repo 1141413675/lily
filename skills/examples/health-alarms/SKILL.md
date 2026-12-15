@@ -1,5 +1,6 @@
 ---
 name: health-alarms
+title: 健康闹钟
 description: 用手机自带的时钟 App 一次新建几个健康提醒闹钟（喝水、起来活动等），时间和标签由用户指定（只新增，不改动已有闹钟）
 apps: [com.android.deskclock, com.google.android.deskclock, com.android.BBKClock]
 channel: deeplink-then-gui

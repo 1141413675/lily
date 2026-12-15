@@ -119,15 +119,17 @@ enum class VoiceVendor(
     /** 这一家管识别吗。 */
     val supportsAsr: Boolean get() = asrModels.isNotEmpty() || protocol == VoiceProtocol.DOUBAO
 
-    /** 这一家能不能做音色复刻与设计。只有豆包 3.0 行。 */
-    val supportsVoiceCloning: Boolean get() = protocol == VoiceProtocol.DOUBAO_TTS3
+    /** 这一家能不能做音色复刻；豆包 3.0 还额外支持文字设计音色。 */
+    val supportsVoiceCloning: Boolean
+        get() = protocol == VoiceProtocol.DOUBAO_TTS3 || this == SILICONFLOW
 
     /** 朗读这一档的初始配置：地址与常用模型预填，Key 留空。 */
     fun ttsPreset() = VoiceSettings(
         baseUrl = ttsBaseUrl,
         model = ttsModels.firstOrNull().orEmpty(),
         apiKey = "",
-        voice = defaultVoice,
+        // 设置里不存全局音色：音色只看角色档案；空值由 runtime 按性别给初始值。
+        voice = "",
         vendor = this,
     )
 
@@ -150,23 +152,10 @@ enum class VoiceVendor(
             GROQ -> "Arista-PlayAI"
             MINIMAX -> "Chinese (Mandarin)_Warm_Bestie"
             DEEPSEEK -> "stella"
-            ELEVENLABS -> ""
-            else -> ""
-        }
-
-    /**
-     * 兜底音色：只在**音色完全没选**时用（比如统一接法刚切过来）。
-     *
-     * 豆包两代各有各的音色体系，**不能混用**：
-     * - 2.0 / 全双工 S2S 共用 `*_uranus_bigtts`；
-     * - 3.0 用 `multi_xxx_v3_uranus_bigtts`。
-     * 3.0 的地址里带着音色 ID，音色空了服务端直接 404。
-     */
-    val fallbackVoice: String
-        get() = when (this) {
             DOUBAO -> "zh_female_vv_uranus_bigtts"
             DOUBAO3 -> "multi_female_tuanzi_v3_uranus_bigtts"
-            else -> defaultVoice
+            ELEVENLABS -> ""
+            else -> ""
         }
 
     /** 设置页里显示的 Key 提示。 */

@@ -70,7 +70,7 @@ class VolcCapability(private val context: Context) {
             baseUrl = "wss://openspeech.bytedance.com/api/v3/tts/bidirection",
             model = "seed-tts-2.0",
             apiKey = key,
-            voice = VoiceVendor.DOUBAO.fallbackVoice,
+            voice = VoiceVendor.DOUBAO.defaultVoice,
             resourceId = "seed-tts-2.0",
             vendor = VoiceVendor.DOUBAO,
         )
@@ -88,7 +88,7 @@ class VolcCapability(private val context: Context) {
             baseUrl = "https://voice.cn-beijing.volces.com",
             model = "doubao-seed-tts-3.0",
             apiKey = key,
-            voice = VoiceVendor.DOUBAO3.fallbackVoice,
+            voice = VoiceVendor.DOUBAO3.defaultVoice,
             vendor = VoiceVendor.DOUBAO3,
         )
         return try {

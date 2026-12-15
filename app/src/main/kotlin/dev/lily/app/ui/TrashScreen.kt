@@ -1,4 +1,9 @@
 package dev.lily.app.ui
+import dev.lily.app.purgeExpiredAgents
+import dev.lily.app.restoreAgent
+import dev.lily.app.trashAgent
+import dev.lily.app.purgeAgent
+import dev.lily.app.setAgentBlocked
 
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,18 +45,14 @@ internal fun TrashScreen(
     onBack: () -> Unit,
 ) {
     val palette = LocalLilyPalette.current
-    val agents by graph.agentDirectory.agents.collectAsStateWithLifecycle()
     val primaryState by graph.agentDirectory.primary.collectAsStateWithLifecycle()
     val appName = stringResource(R.string.app_name)
-    val trash = remember(agents, primaryState) {
-        buildList {
+    val trash = remember(primaryState) {
+        listOfNotNull(
             primaryState.deletedAt?.let { since ->
-                add(TrashEntry(AgentDirectory.PRIMARY_ID, primaryState.persona.nameOr(appName), since))
-            }
-            agents.filter { it.deletedAt != null }.forEach { profile ->
-                add(TrashEntry(profile.id, profile.persona.nameOr(appName), profile.deletedAt ?: 0L))
-            }
-        }.sortedByDescending { it.deletedAt }
+                TrashEntry(AgentDirectory.PRIMARY_ID, primaryState.persona.nameOr(appName), since)
+            },
+        )
     }
     val scope = rememberCoroutineScope()
     var purging by remember { mutableStateOf<TrashEntry?>(null) }
@@ -59,7 +60,7 @@ internal fun TrashScreen(
     LilySubpage(title = "最近删除", onBack = onBack) {
         LilySection {
             Text(
-                "这些人都还在，只是先住这儿。保留 15 天，到期后真正清空。",
+                "她还在，只是先住这儿。保留 15 天，到期后真正清空。",
                 color = palette.ink3,
                 fontSize = TypeScale.caption.size,
                 lineHeight = TypeScale.caption.line,

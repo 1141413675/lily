@@ -108,10 +108,10 @@ class OneKeyForAllTest {
         assertEquals(VoiceVendor.DOUBAO3, tts.vendor)
         assertEquals(
             "三代的音色不能是二代的",
-            VoiceVendor.DOUBAO3.fallbackVoice,
+            VoiceVendor.DOUBAO3.defaultVoice,
             tts.voice,
         )
-        assertEquals("multi_female_tuanzi_v3_uranus_bigtts", VoiceVendor.DOUBAO3.fallbackVoice)
+        assertEquals("multi_female_tuanzi_v3_uranus_bigtts", VoiceVendor.DOUBAO3.defaultVoice)
     }
 
     @Test
@@ -137,7 +137,7 @@ class OneKeyForAllTest {
         ).toSettings()!!
         val tts = roleSettings(base = saved).runtime.ttsOf(roleSettings(base = saved))
         assertEquals(VoiceVendor.DOUBAO, tts.vendor)
-        assertEquals(VoiceVendor.DOUBAO.fallbackVoice, tts.voice)
+        assertEquals(VoiceVendor.DOUBAO.defaultVoice, tts.voice)
     }
 
     @Test

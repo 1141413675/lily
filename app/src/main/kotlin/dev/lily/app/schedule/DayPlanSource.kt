@@ -2,7 +2,6 @@ package dev.lily.app.schedule
 
 import dev.lily.api.ChatMessage
 import dev.lily.api.ChatRequest
-import dev.lily.api.ModelRole
 import dev.lily.app.life.LifeClock
 import dev.lily.app.life.LifeSettings
 import dev.lily.app.persona.PersonaSettings
@@ -64,7 +63,7 @@ class LlmDayPlanSource(
         val current = settings()
         val runtime = current.runtime
         if (!runtime.chat().available) return null
-        val client = llm.create(runtime.chatModel(ModelRole.CHAT).copy(temperature = ModelTuning.FEED))
+        val client = llm.create(runtime.backgroundModel().copy(temperature = ModelTuning.FEED))
         val response = client.complete(
             ChatRequest(
                 messages = listOf(
@@ -87,7 +86,7 @@ class LlmDayPlanSource(
         val runtime = current.runtime
         if (!runtime.chat().available) return DayPlanRevision.Unavailable
         return try {
-            val client = llm.create(runtime.chatModel(ModelRole.CHAT).copy(temperature = ModelTuning.FEED))
+            val client = llm.create(runtime.backgroundModel().copy(temperature = ModelTuning.FEED))
             val response = client.complete(
                 ChatRequest(
                     messages = listOf(

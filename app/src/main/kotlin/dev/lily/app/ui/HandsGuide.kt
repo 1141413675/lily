@@ -1,4 +1,6 @@
 package dev.lily.app.ui
+import androidx.compose.ui.res.stringResource
+import dev.lily.app.R
 
 import android.content.Context
 import android.content.Intent
@@ -91,7 +93,7 @@ fun HandsGuide(graph: AppGraph) {
             tonalElevation = 2.dp,
         ) {
             Column(Modifier.padding(22.dp)) {
-                Text("替你操作手机之前", style = MaterialTheme.typography.titleLarge)
+                Text(stringResource(R.string.ui_auto_e8d14d1808), style = MaterialTheme.typography.titleLarge)
                 Spacer(Modifier.height(Space.lg))
                 Text(
                     "打开 Lily 的无障碍服务，才能看到当前屏幕，替你点按、上下滑动和输入。" +
@@ -127,7 +129,7 @@ fun HandsGuide(graph: AppGraph) {
                 }
                 Spacer(Modifier.height(6.dp))
                 TextButton(onClick = { close() }, modifier = Modifier.fillMaxWidth()) {
-                    Text("知道了")
+                    Text(stringResource(R.string.ui_auto_cb63c62e50))
                 }
             }
         }
@@ -143,7 +145,7 @@ private fun PermissionRow(label: String, granted: Boolean, action: String?, onCl
     ) {
         Text(label, style = MaterialTheme.typography.bodyLarge)
         if (action == null && granted) {
-            Text("已开启", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(R.string.ui_auto_d78cde076b), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
             TextButton(onClick = onClick) { Text(action ?: "去打开") }
         }

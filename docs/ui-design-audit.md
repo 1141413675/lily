@@ -1,3 +1,5 @@
+> 说明：本文档记录的是多角色时期的界面审计。现在产品已收口为单角色，群聊/多角色相关条目仅作历史参考。
+
 # Lily UI/UX 与动效审计（2026-12）
 
 > 基线：`DESIGN.md`（v1，从 `DesignTokens.kt` 导出）+ `app/src/main/kotlin/dev/lily/app/ui/DesignTokens.kt`。

@@ -27,7 +27,6 @@ class TtsEngine(private val api: VoiceApi = VoiceApi()) {
         config: VoiceSettings,
         text: String,
         instruction: String = TextPolicy.Speech.performance(text),
-        fallback: VoiceSettings? = null,
         onClip: suspend (index: Int, bytes: ByteArray) -> Unit,
     ): Int = coroutineScope {
         val sentences = TextPolicy.Speech.sentences(TextPolicy.Speech.clean(text)).toMutableList()
@@ -37,14 +36,13 @@ class TtsEngine(private val api: VoiceApi = VoiceApi()) {
         TextPolicy.Speech.directionLeak(instruction)?.let {
             Log.w(TAG, "tts: instruction still has direction wording <$it>")
         }
+        // 一条回复共用一个 session：豆包 3.0 会据此保留多句之间的语气上下文。
+        val sessionId = java.util.UUID.randomUUID().toString()
         val startedAt = System.nanoTime()
         var firstClipAt = 0L
         var failure: Throwable? = null
         val clips = Channel<ByteArray>(Channel.UNLIMITED)
         val producer = launch(Dispatchers.IO) {
-            // 主引擎失败一次后，整条回复都改用回落的那家，避免每句都先撞一次失败再重试。
-            var active = config
-            var alt = fallback
             try {
                 for (raw in sentences) {
                     // 出口校验：送去合成的正文只保留能念的话，指令措辞一句都不许混进来。
@@ -53,15 +51,9 @@ class TtsEngine(private val api: VoiceApi = VoiceApi()) {
                         Log.w(TAG, "tts: stripped direction wording <${TextPolicy.Speech.directionLeak(raw)}> before synthesis")
                     }
                     if (!TextPolicy.Speech.readable(sentence)) continue
-                    // 豆包 3.0 单句失败时回落 2.0，2.0 再失败退硅基，避免整通电话静音；
-                    // 都失败才向上抛。
-                    val speech = api.speakDetailed(active, sentence, instruction, alt)
-                    if (speech.fellBack) {
-                        Log.w(TAG, "tts: 从 ${active.vendor.displayName} 回落到 ${speech.config.vendor.displayName}，本条回复继续用它")
-                        active = speech.config
-                        alt = null
-                    }
-                    checkDuration(sentence, speech.bytes, active)
+                    // 失败就一路抛上去由调用方说明，不在这里悄悄换别家。
+                    val speech = api.speakDetailed(config, sentence, instruction, sessionId)
+                    checkDuration(sentence, speech.bytes, config)
                     clips.send(speech.bytes)
                 }
             } catch (e: CancellationException) {
@@ -104,7 +96,16 @@ class TtsEngine(private val api: VoiceApi = VoiceApi()) {
     ): ByteArray {
         val clean = TextPolicy.Speech.withoutDirection(TextPolicy.Speech.clean(text))
         if (!TextPolicy.Speech.readable(clean)) return PcmStreamPlayer.wav(ByteArray(0))
-        return DeepSeekTtsStream.stream(config, clean, onPcm)
+        return when (config.vendor) {
+            dev.lily.app.settings.VoiceVendor.DEEPSEEK -> DeepSeekTtsStream.stream(config, clean, onPcm)
+            dev.lily.app.settings.VoiceVendor.DOUBAO3 -> api.speakPcm(
+                config,
+                clean,
+                instruction = TextPolicy.Speech.performance(text),
+                onPcm = onPcm,
+            )
+            else -> throw IllegalStateException("${config.vendor.displayName} 不支持流式 PCM 朗读")
+        }
     }
 
     /**

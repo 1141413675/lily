@@ -15,6 +15,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForwardIos
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.DropdownMenu
@@ -80,27 +81,10 @@ internal data class ConversationListEntry(
 internal fun ConversationListScreen(
     graph: AppGraph,
     conversations: List<ConversationListEntry>,
-    onStartCreate: () -> Unit,
     onOpenConversation: (String) -> Unit,
 ) {
     val palette = LocalLilyPalette.current
     val readAt by Unread.readAt.collectAsStateWithLifecycle()
-    // 群聊入口：先进群列表，再进群本身；这块的返回只回对话列表。
-    var groupHub by rememberSaveable { mutableStateOf(false) }
-    val groups by graph.groupChats.groups.collectAsStateWithLifecycle()
-    // 群聊也进未读：汇总所有群。群消息和已读标记都是 Flow，成员一说话角标就跟着变。
-    val groupUnread by produceState(0, groups) {
-        val rooms = groups.mapNotNull { graph.groupRoom(it.id) }
-        if (rooms.isEmpty()) {
-            value = 0
-            return@produceState
-        }
-        combine(Unread.readAt, combine(rooms.map { it.items }) { it }) { readAt, lists ->
-            rooms.indices.sumOf { index ->
-                Unread.count(lists[index], readAt[Unread.groupKey(groups[index].id)] ?: 0L)
-            }
-        }.collect { value = it }
-    }
     val refreshState = rememberPullToRefreshState()
     val refreshScope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
@@ -116,20 +100,9 @@ internal fun ConversationListScreen(
             }
         }
     }
-    if (groupHub) {
-        GroupHub(graph, onBack = { groupHub = false })
-        return
-    }
     Column(Modifier.fillMaxSize().background(palette.surface)) {
         LilyPageHeader(
             title = stringResource(R.string.nav_chat),
-            action = {
-                LilyIconButton(
-                    icon = Icons.Outlined.Add,
-                    contentDescription = "添加角色",
-                    onClick = onStartCreate,
-                )
-            },
         )
         PullToRefreshBox(
             isRefreshing = refreshing,
@@ -148,15 +121,6 @@ internal fun ConversationListScreen(
             },
         ) {
             LazyColumn(Modifier.fillMaxSize()) {
-                item {
-                    GroupEntryRow(
-                        graph = graph,
-                        count = groups.size,
-                        memberIds = groups.firstOrNull()?.memberIds.orEmpty(),
-                        unread = groupUnread,
-                        onClick = { groupHub = true },
-                    )
-                }
                 items(conversations, key = { it.id }) { entry ->
                     ConversationRow(
                         graph = graph,
@@ -167,13 +131,11 @@ internal fun ConversationListScreen(
                 if (conversations.isEmpty()) {
                     item {
                         LilyEmptyState(
-                            text = "还没有私聊。",
-                            detail = "添加一个角色，对话会出现在这里。",
+                            text = "她现在不在。",
+                            detail = "去「我的 → 最近删除」可以把角色恢复回来。",
                             modifier = Modifier.fillMaxWidth()
                                 .padding(horizontal = Space.page, vertical = Space.xxl),
                             icon = Icons.Outlined.Add,
-                            actionLabel = "添加角色",
-                            onAction = onStartCreate,
                         )
                     }
                 }
@@ -189,26 +151,14 @@ internal fun ConversationListScreen(
  */
 @Composable
 internal fun rememberChatUnread(graph: AppGraph): Boolean {
-    val agents by graph.agentDirectory.agents.collectAsStateWithLifecycle()
-    val primaryState by graph.agentDirectory.primary.collectAsStateWithLifecycle()
-    val groups by graph.groupChats.groups.collectAsStateWithLifecycle()
-    val ids = remember(agents, primaryState) {
-        buildList {
-            if (primaryState.deletedAt == null) add(dev.lily.app.persona.AgentDirectory.PRIMARY_ID)
-            agents.filter { it.deletedAt == null }.forEach { add(it.id) }
-        }
+    val primary by graph.agentDirectory.primary.collectAsStateWithLifecycle()
+    val session = remember(primary) {
+        if (primary.deletedAt == null) graph.conversation(dev.lily.app.persona.AgentDirectory.PRIMARY_ID)?.session else null
     }
-    val sessions = remember(ids) { ids.mapNotNull { graph.conversation(it)?.session } }
-    return produceState(false, sessions, groups) {
-        val rooms = groups.mapNotNull { graph.groupRoom(it.id) }
-        if (sessions.isEmpty() && rooms.isEmpty()) {
-            value = false
-            return@produceState
-        }
-        val flows = sessions.map { it.items } + rooms.map { it.items }
-        val keys = ids + groups.map { Unread.groupKey(it.id) }
-        combine(Unread.readAt, combine(flows) { it }) { readAt, lists ->
-            lists.indices.any { index -> Unread.count(lists[index], readAt[keys[index]] ?: 0L) > 0 }
+    return produceState(false, session) {
+        val target = session ?: run { value = false; return@produceState }
+        combine(Unread.readAt, target.items) { readAt, items ->
+            Unread.count(items, readAt[dev.lily.app.persona.AgentDirectory.PRIMARY_ID] ?: 0L) > 0
         }.collect { value = it }
     }.value
 }
@@ -255,14 +205,33 @@ private fun ConversationRow(
         ) {
             PortraitAvatar(graph, size = SizeTokens.avatarRow, store = entry.portrait)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-                Text(
-                    text = entry.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = palette.ink,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                // 名字那一行右侧留时间：会话列表最要紧的定位信息就是「哪条最新」，
+                // 只靠预览文字猜不出来。时间拿不到（旧数据 at = 0）时整块不画，不留空位。
+                val stamp = remember(items) {
+                    items.asReversed().firstNotNullOfOrNull { item -> item.at.takeIf { it > 0L } }
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = entry.name,
+                        modifier = Modifier.weight(1f, fill = false),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = palette.ink,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (stamp != null) {
+                        Text(
+                            text = conversationTime(stamp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.ink3,
+                        )
+                    }
+                }
                 Text(
                     text = preview,
                     style = MaterialTheme.typography.bodySmall,
@@ -285,12 +254,6 @@ private fun ConversationRow(
                     modifier = Modifier.size(IconSize.md),
                 )
             }
-            Icon(
-                imageVector = Icons.AutoMirrored.Outlined.ArrowForwardIos,
-                contentDescription = null,
-                tint = palette.ink2,
-                modifier = Modifier.size(IconSize.sm),
-            )
         }
         HorizontalDivider(
             modifier = Modifier.padding(start = Space.page + SizeTokens.avatarRow + Space.lg, end = Space.page),
@@ -323,6 +286,23 @@ private fun ConversationRow(
     }
 }
 
+/**
+ * 会话行右上角的时间：今天给时刻，昨天给「昨天」，今年给月日，跨年才带年份。
+ * 越长的时间越占横向空间，所以只在必要时加位。
+ */
+private fun conversationTime(at: Long): String {
+    val zone = java.time.ZoneId.systemDefault()
+    val time = java.time.Instant.ofEpochMilli(at).atZone(zone)
+    val today = java.time.ZonedDateTime.now(zone).toLocalDate()
+    return when {
+        time.toLocalDate() == today ->
+            time.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+        time.toLocalDate() == today.minusDays(1) -> "昨天"
+        time.year == today.year -> "${time.monthValue}月${time.dayOfMonth}日"
+        else -> "${time.year}/${time.monthValue}/${time.dayOfMonth}"
+    }
+}
+
 /** 长按会话弹出的菜单：收藏 / 删除。 */
 @Composable
 private fun ConversationRowMenu(
@@ -340,45 +320,6 @@ private fun ConversationRowMenu(
         DropdownMenuItem(
             text = { Text(stringResource(R.string.chat_list_delete), color = palette.danger) },
             onClick = onDelete,
-        )
-    }
-}
-
-/** 对话列表顶部的「群聊」入口，跟单聊排在一起，位置和微信一致。 */
-@Composable
-private fun GroupEntryRow(
-    graph: AppGraph,
-    count: Int,
-    memberIds: List<String>,
-    unread: Int,
-    onClick: () -> Unit,
-) {
-    val palette = LocalLilyPalette.current
-    Row(
-        modifier = Modifier.fillMaxWidth().pressClickable(pressedScale = 0.98f, onClick = onClick)
-            .padding(horizontal = Space.page, vertical = Space.lg),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        StackedAvatars(graph, memberIds)
-        Spacer(Modifier.width(Space.lg))
-        Column(Modifier.weight(1f)) {
-            Text("群聊", color = palette.ink, fontSize = TypeScale.body.size, lineHeight = TypeScale.body.line)
-            Text(
-                if (count == 0) "还没建群" else "$count 个群",
-                color = palette.ink2,
-                fontSize = TypeScale.caption.size,
-                lineHeight = TypeScale.caption.line,
-            )
-        }
-        if (unread > 0) {
-            UnreadBadge(unread)
-            Spacer(Modifier.width(Space.sm))
-        }
-        Icon(
-            Icons.Outlined.ChevronRight,
-            contentDescription = null,
-            tint = palette.ink2,
-            modifier = Modifier.size(IconSize.md),
         )
     }
 }

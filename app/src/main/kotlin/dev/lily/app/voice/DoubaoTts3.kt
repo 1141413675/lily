@@ -4,11 +4,15 @@ import android.util.Log
 import dev.lily.app.settings.VoiceSettings
 import dev.lily.app.settings.VoiceVendor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSource
 import org.json.JSONObject
 import java.io.IOException
 import java.util.UUID
@@ -54,6 +58,12 @@ object DoubaoTts3 {
 
     private val JSON = "application/json; charset=utf-8".toMediaType()
 
+    private const val MAX_AUDIO_BYTES = 10 * 1024 * 1024
+    private const val MAX_IMAGE_BYTES = 10 * 1024 * 1024
+    private const val MAX_DESIGN_TEXT = 300
+    private const val MAX_DESIGN_PROMPT = 200
+    private const val DEFAULT_DESIGN_TEXT = "你好，很高兴认识你。"
+
     /**
      * 合成一段语音。
      *
@@ -66,10 +76,14 @@ object DoubaoTts3 {
         config: VoiceSettings,
         text: String,
         instruction: String? = null,
+        /** 每收到一段音频就回调一次；用于以后直接喂给流式播放器。 */
+        onAudioChunk: ((ByteArray) -> Unit)? = null,
+        /** 同一段对话共用；服务端据此保留多句之间的语气上下文。 */
+        sessionId: String? = null,
     ): ByteArray = withContext(Dispatchers.IO) {
         val voiceId = resolvedVoice(config)
         val url = "${config.baseUrl.trimEnd('/')}/api/v3/text-to-speech/$voiceId/streaming"
-        val body = requestBody(config, text, instruction)
+        val body = requestBody(config, text, instruction, sessionId)
         val request = Request.Builder()
             .url(url)
             .post(body.toRequestBody(JSON))
@@ -78,9 +92,11 @@ object DoubaoTts3 {
             .build()
         try {
             client.newCall(request).execute().use { response ->
-                val text = response.body?.string().orEmpty()
-                if (!response.isSuccessful) throw error(errorMessage(text) ?: "豆包 3.0 合成失败（${response.code}）")
-                parseAudioStream(text)
+                if (!response.isSuccessful) {
+                    throw error(errorMessage(response.body?.string().orEmpty()) ?: "豆包 3.0 合成失败（${response.code}）")
+                }
+                val source = response.body?.source() ?: throw error("豆包 3.0 响应为空")
+                parseAudioStream(source, onAudioChunk)
             }
         } catch (e: IOException) {
             throw error("豆包 3.0 连不上：${e.message ?: "网络错误"}")
@@ -88,35 +104,138 @@ object DoubaoTts3 {
     }
 
     /**
+     * 按 PCM（24 kHz / 16 位 / 单声道）流式合成：每收到一块就交给 [onPcm]，
+     * 同时攒成 WAV 返回，供聊天气泡或通话记录落盘。
+     *
+     * 通话与语音气泡用这一条，首块音频到就能出声，不必等整句合成完。
+     */
+    suspend fun speakPcm(
+        config: VoiceSettings,
+        text: String,
+        instruction: String? = null,
+        sessionId: String? = null,
+        onPcm: suspend (ByteArray) -> Unit,
+    ): ByteArray = withContext(Dispatchers.IO) {
+        val voiceId = resolvedVoice(config)
+        val url = "${config.baseUrl.trimEnd('/')}/api/v3/text-to-speech/$voiceId/streaming"
+        val body = requestBody(config, text, instruction, sessionId, pcm = true)
+        val request = Request.Builder()
+            .url(url)
+            .post(body.toRequestBody(JSON))
+            .header("X-Api-Key", config.apiKey.trim())
+            .header("X-Request-Id", UUID.randomUUID().toString())
+            .build()
+        var failure: Throwable? = null
+        val pcm = java.io.ByteArrayOutputStream()
+        coroutineScope {
+            val chunks = Channel<ByteArray>(Channel.UNLIMITED)
+            val call = client.newCall(request)
+            val reader = launch(Dispatchers.IO) {
+                try {
+                    call.execute().use { response ->
+                        if (!response.isSuccessful) {
+                            throw error(
+                                errorMessage(response.body?.string().orEmpty())
+                                    ?: "豆包 3.0 合成失败（${response.code}）",
+                            )
+                        }
+                        val source = response.body?.source() ?: throw error("豆包 3.0 响应为空")
+                        parseAudioStream(source) { chunk -> chunks.trySend(chunk) }
+                    }
+                } catch (t: Throwable) {
+                    failure = t
+                    chunks.close(t)
+                } finally {
+                    chunks.close()
+                }
+            }
+            try {
+                for (chunk in chunks) {
+                    pcm.write(chunk)
+                    onPcm(chunk)
+                }
+            } finally {
+                // 播放端提前结束（打断/切页）时，别让 socket 一直读到服务端收尾。
+                if (reader.isActive) call.cancel()
+            }
+            reader.join()
+        }
+        failure?.let { throw it }
+        if (pcm.size() == 0) throw error("豆包 3.0 没有返回音频")
+        PcmStreamPlayer.wav(pcm.toByteArray())
+    }
+
+    /**
      * 实际发请求的音色 id。
      *
      * 3.0 的音色 id 在 URL 路径里，空值或不属于这一代的 id 会直接 404，
-     * 所以这类情况兜底到 3.0 默认音色并留一行日志（上游通常已做过 2.0→3.0 的映射）。
+     * 所以这类情况直接报错，让用户在人设页重选，不偷偷换成默认音色。
      */
     internal fun resolvedVoice(config: VoiceSettings): String {
         val voice = config.voice.trim()
-        if (voice.isEmpty()) return VoiceVendor.DOUBAO3.fallbackVoice
+        // 空值只代表还没选过，用这一代的初始音色；选错了就明确报错，不偷偷换声音。
+        if (voice.isEmpty()) return VoiceVendor.DOUBAO3.defaultVoice
         if (VoiceRouting.doubaoTtsMatches(VoiceVendor.DOUBAO3, voice)) return voice
         // 3.0 复刻出来的音色（`LilyVoice…`）没有 `_v3_` 尾缀，但它就是这一代的。
         if (voice.startsWith(dev.lily.app.persona.Voices.DOUBAO3_CLONE_PREFIX)) return voice
-        Log.w("Lily", "tts: voice <$voice> is not a doubao 3.0 id, fall back to ${VoiceVendor.DOUBAO3.fallbackVoice}")
-        return VoiceVendor.DOUBAO3.fallbackVoice
+        throw error("音色「$voice」不是豆包 3.0 音色，请在人设页重新选择。")
+    }
+
+    /**
+     * 合成语种：按所选 3.0 音色的实际语种/方言下发。
+     *
+     * 官方接受 `zh`、`en`、`en-GB`、`yue` 和 `zh-CN-x-<方言>`；
+     * 泛化的 `zh-CN` / `zh-Hans` 反而不认。复刻音色不知道录音语种，交给 `auto`。
+     */
+    internal fun languageCode(voiceId: String): String {
+        if (voiceId.startsWith(dev.lily.app.persona.Voices.DOUBAO3_CLONE_PREFIX)) return "auto"
+        val desc = dev.lily.app.persona.Doubao3Voices.of(voiceId)?.desc.orEmpty()
+        return when {
+            "粤语" in desc -> "yue"
+            "长沙话" in desc -> "zh-CN-x-changsha"
+            "河南话" in desc -> "zh-CN-x-henan"
+            "四川话" in desc -> "zh-CN-x-sichuan"
+            "英语（英式" in desc -> "en-GB"
+            "英语" in desc -> "en"
+            "中文" in desc -> "zh"
+            else -> "auto"
+        }
     }
 
     /** 组装请求体；表演指令走 `voice_settings.instructions`（字符串数组，只影响表达，不朗读）。 */
-    internal fun requestBody(config: VoiceSettings, text: String, instruction: String?): String = buildString {
+    internal fun requestBody(
+        config: VoiceSettings,
+        text: String,
+        instruction: String?,
+        sessionId: String? = null,
+        pcm: Boolean = false,
+    ): String = buildString {
+        val voiceId = resolvedVoice(config)
+        val language = languageCode(voiceId)
+        val cloned = voiceId.startsWith(dev.lily.app.persona.Voices.DOUBAO3_CLONE_PREFIX)
         append("{\"text\":").append(jsonString(text))
-        append(",\"model_id\":").append(jsonString(config.model.ifBlank { MODEL_ID }))
-        // 这个服务不认 "zh-CN"（会回 invalid_parameters: Unsupported language_code），
-        // 也不认 "zh-Hans"；不传就是按音色自带的语种走。
-        append(",\"language_code\":\"zh\"")
-        append(",\"output_format\":{\"format\":\"mp3\",\"sample_rate\":24000,\"bit_rate\":64000}")
+        // 设置里可能残留上一代的模型名；3.0 只认 doubao-seed-tts-3.*。
+        val model = config.model.trim().takeIf { it.startsWith("doubao-seed-tts-3") } ?: MODEL_ID
+        append(",\"model_id\":").append(jsonString(model))
+        append(",\"language_code\":").append(jsonString(language))
+        if (!sessionId.isNullOrBlank()) append(",\"session_id\":").append(jsonString(sessionId))
+        if (pcm) {
+            append(",\"output_format\":{\"format\":\"pcm\",\"sample_rate\":24000}")
+        } else {
+            append(",\"output_format\":{\"format\":\"mp3\",\"sample_rate\":24000,\"bit_rate\":64000}")
+        }
         append(",\"voice_settings\":{")
         append("\"speed\":").append(config.speed.coerceIn(0.5f, 2.0f))
         append(",\"volume\":1.0")
+        // 聊天/通话优先首包速度；官方默认 true 偏合成质量，等待更久。
+        append(",\"fidelity_boost\":false")
+        // 复刻音色才认；打开后更贴近原说话人。
+        if (cloned) append(",\"similarity_boost\":true")
         // 指令只写情绪/语气，不写语速与音量（那两项由 speed/volume 控制）。
         val line = instruction?.replace(Regex("""\s+"""), " ")?.trim()?.takeIf { it.isNotEmpty() }
         if (line != null) append(",\"instructions\":[").append(jsonString(line)).append(']')
+        // 方言增强依赖 instructions[0]；没有指令或不是方言时不开。
+        if (language.startsWith("zh-CN-x-") && line != null) append(",\"dialect_boost\":true")
         append("}")
         append("}")
     }
@@ -126,14 +245,23 @@ object DoubaoTts3 {
      *
      * 一个 HTTP 数据块可能包含半行或多行，所以按换行拆行、逐行解析。
      */
-    internal fun parseAudioStream(body: String): ByteArray {
+    internal fun parseAudioStream(body: String, onAudioChunk: ((ByteArray) -> Unit)? = null): ByteArray =
+        parseAudioLines(body.lineSequence(), onAudioChunk)
+
+    /** 边收边解析：响应体不整段读进内存，音频到一个片段就回调一个片段。 */
+    private fun parseAudioStream(source: BufferedSource, onAudioChunk: ((ByteArray) -> Unit)?): ByteArray =
+        parseAudioLines(generateSequence { source.readUtf8Line() }, onAudioChunk)
+
+    private fun parseAudioLines(lines: Sequence<String>, onAudioChunk: ((ByteArray) -> Unit)?): ByteArray {
         val out = java.io.ByteArrayOutputStream()
         var sawAudio = false
         var error: String? = null
-        body.lineSequence().forEach { line ->
+        var closed = false
+        for (line in lines) {
+            if (closed) break
             val trimmed = line.trim()
-            if (trimmed.isEmpty()) return@forEach
-            val obj = runCatching { JSONObject(trimmed) }.getOrNull() ?: return@forEach
+            if (trimmed.isEmpty()) continue
+            val obj = runCatching { JSONObject(trimmed) }.getOrNull() ?: continue
             when (obj.optString("event")) {
                 "audio" -> {
                     val chunk = obj.optString("audio")
@@ -143,6 +271,7 @@ object DoubaoTts3 {
                         if (bytes != null) {
                             out.write(bytes)
                             sawAudio = true
+                            onAudioChunk?.invoke(bytes)
                         }
                     }
                 }
@@ -152,6 +281,9 @@ object DoubaoTts3 {
                         listOfNotNull(it.optString("code").takeIf { c -> c.isNotEmpty() }, it.optString("message"))
                             .joinToString("：")
                     } ?: "未知错误"
+                }
+                "final" -> {
+                    if (obj.optString("reason") == "TTS_STREAM_FINAL_REASON_CLOSED") closed = true
                 }
             }
         }
@@ -177,9 +309,11 @@ object DoubaoTts3 {
         language: Int = 0,
         demoText: String = "",
     ): CloneResult = withContext(Dispatchers.IO) {
+        if (audio.size > MAX_AUDIO_BYTES) throw error("样本超过 10MB，录短一点再试。")
+        val customId = "LilyVoice" + UUID.randomUUID().toString().take(8)
         val body = JSONObject().apply {
             put("speaker_id", "custom_speaker_id")
-            put("custom_speaker_id", "LilyVoice" + UUID.randomUUID().toString().take(8))
+            put("custom_speaker_id", customId)
             put("language", language)
             put("audio", JSONObject().apply {
                 put("format", "wav")
@@ -187,29 +321,40 @@ object DoubaoTts3 {
             })
             put("extra_params", JSONObject().apply {
                 if (promptText.isNotBlank()) put("prompt_text", promptText)
-                if (demoText.isNotBlank()) put("demo_text", demoText)
+                if (demoText.isNotBlank()) put("demo_text", demoText.trim().take(MAX_DESIGN_TEXT))
             })
         }
         val json = post(config, CLONE_PATH, body)
         val root = JSONObject(json)
         val status = root.optInt("status", 0)
         CloneResult(
-            speakerId = root.optString("speaker_id"),
+            // 个别兼容实现会把固定值原样返回；这时用本地生成的真实 ID。
+            speakerId = root.optString("speaker_id")
+                .takeIf { it.isNotBlank() && it != "custom_speaker_id" } ?: customId,
             status = status,
             ready = status == 2 || status == 4,
             remaining = root.optInt("available_training_times", 0),
-            demoAudioBase64 = root.optJSONObject("speaker_status")
-                ?.optString("demo_audio")
-                ?.takeIf { it.isNotEmpty() },
+            demoAudioUrl = demoAudio(root),
             message = root.optString("message"),
         )
     }
 
-    /** 查音色训练状态。 */
+    /** 查音色训练状态。自定义音色按官方要求用固定 speaker_id + custom_speaker_id 查询。 */
     suspend fun queryVoice(config: VoiceSettings, speakerId: String): CloneResult =
         withContext(Dispatchers.IO) {
-            val body = JSONObject().put("speaker_id", speakerId)
-            val json = post(config, GET_VOICE_PATH, body)
+            val custom = speakerId.startsWith(dev.lily.app.persona.Voices.DOUBAO3_CLONE_PREFIX)
+            val body = if (custom) {
+                JSONObject()
+                    .put("speaker_id", "custom_speaker_id")
+                    .put("custom_speaker_id", speakerId)
+            } else {
+                JSONObject().put("speaker_id", speakerId)
+            }
+            val json = runCatching { post(config, GET_VOICE_PATH, body) }.getOrElse { failure ->
+                // 兼容服务端把自定义 ID 当作普通 speaker_id 的情况：再按原样查一次。
+                if (!custom) throw failure
+                post(config, GET_VOICE_PATH, JSONObject().put("speaker_id", speakerId))
+            }
             val root = JSONObject(json)
             val status = root.optInt("status", 0)
             CloneResult(
@@ -217,6 +362,7 @@ object DoubaoTts3 {
                 status = status,
                 ready = status == 2 || status == 4,
                 remaining = root.optInt("available_training_times", 0),
+                demoAudioUrl = demoAudio(root),
                 message = root.optString("message"),
             )
         }
@@ -235,11 +381,18 @@ object DoubaoTts3 {
         imageBytes: ByteArray? = null,
         demoText: String = "",
     ): CloneResult = withContext(Dispatchers.IO) {
+        if (imageBytes != null && imageBytes.size > MAX_IMAGE_BYTES) {
+            throw error("角色图超过 10MB，换一张小一点的。")
+        }
+        if (textPrompt.isBlank() && imageBytes == null) {
+            throw error("请先描述想要的音色，或者给一张角色图。")
+        }
         val body = JSONObject().apply {
             put("speaker_id", speakerId)
-            if (demoText.isNotBlank()) put("text", demoText)
+            // 官方要求 text 必填（最多 300 字）；没有试听文本时给一句默认的。
+            put("text", demoText.trim().ifBlank { DEFAULT_DESIGN_TEXT }.take(MAX_DESIGN_TEXT))
             put("prompt", JSONObject().apply {
-                if (textPrompt.isNotBlank()) put("text_prompt", textPrompt)
+                if (textPrompt.isNotBlank()) put("text_prompt", textPrompt.trim().take(MAX_DESIGN_PROMPT))
                 if (imageBytes != null) {
                     put("image_prompt", JSONObject().apply {
                         put("image_bytes", android.util.Base64.encodeToString(imageBytes, android.util.Base64.NO_WRAP))
@@ -255,9 +408,7 @@ object DoubaoTts3 {
             status = status,
             ready = status == 2 || status == 4,
             remaining = root.optInt("available_training_times", 0),
-            demoAudioBase64 = root.optJSONObject("speaker_status")
-                ?.optString("demo_audio")
-                ?.takeIf { it.isNotEmpty() },
+            demoAudioUrl = demoAudio(root),
             message = root.optString("message"),
         )
     }
@@ -280,6 +431,19 @@ object DoubaoTts3 {
         } catch (e: IOException) {
             throw error("豆包连不上：${e.message ?: "网络错误"}")
         }
+    }
+
+
+    /** 官方把试听音频放在 `speaker_status[]` 里（3.0 的 model_type = 5）；设计接口则放在顶层。 */
+    private fun demoAudio(root: JSONObject): String? {
+        root.optJSONArray("speaker_status")?.let { array ->
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                if (item.optInt("model_type", 5) != 5) continue
+                item.optString("demo_audio").takeIf { it.isNotBlank() }?.let { return it }
+            }
+        }
+        return root.optString("demo_audio").takeIf { it.isNotBlank() }
     }
 
     /** 从错误响应里挖出可读原因。 */
@@ -320,8 +484,8 @@ data class CloneResult(
     val ready: Boolean = false,
     /** 剩余复刻次数。 */
     val remaining: Int = 0,
-    /** 试听音频（base64）。 */
-    val demoAudioBase64: String? = null,
+    /** 试听音频地址（官方返回 URL，有效期 1 小时）。 */
+    val demoAudioUrl: String? = null,
     /** 服务端的说明。 */
     val message: String = "",
 )

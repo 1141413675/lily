@@ -111,6 +111,87 @@ object DataExporter {
             .put("files", files)
     }
 
+    /**
+     * 完整备份：聊天、记忆、照片、语音等二进制一起打成一个 tar.gz，可直接被「导入 / 恢复」读回。
+     * 不包含技能包、mcp.json、调试轨迹和 `settings-secrets`（加密密钥换机后无法解密，需重新填写）。
+     */
+    fun exportBackup(context: Context, password: CharArray? = null): Result {
+        val dest = File(context.cacheDir, "exports").apply { mkdirs() }
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        val encrypted = password != null && password.isNotEmpty()
+        val target = File(dest, if (encrypted) "lily-backup-$stamp.tar.gz.enc" else "lily-backup-$stamp.tar.gz")
+        if (!encrypted) {
+            val (entries, totalBytes) = writeArchive(context, target.outputStream())
+            return Result(file = target, entries = entries, totalBytes = totalBytes)
+        }
+        // 先写明文 tar.gz，再整体加密；明文临时文件无论成败都删掉。
+        val plain = File.createTempFile("lily-backup-", ".tar.gz", dest)
+        return try {
+            val (entries, totalBytes) = writeArchive(context, plain.outputStream())
+            plain.inputStream().use { input ->
+                target.outputStream().use { output ->
+                    BackupCrypto.encrypt(input, output, password!!)
+                }
+            }
+            Result(file = target, entries = entries, totalBytes = totalBytes)
+        } finally {
+            plain.delete()
+        }
+    }
+
+    /** 把白名单里的文件打成 tar.gz；返回条目数与原始字节数。 */
+    private fun writeArchive(context: Context, output: java.io.OutputStream): Pair<Int, Long> {
+        val internalRoot = context.filesDir
+        val externalRoot = context.getExternalFilesDir(null)
+        var entries = 0
+        var totalBytes = 0L
+
+        java.util.zip.GZIPOutputStream(java.io.BufferedOutputStream(output)).use { gzip ->
+            TarWriter(gzip).use { tar ->
+                fun add(base: File, prefix: String, name: String) {
+                    val file = File(base, name)
+                    if (!file.exists()) return
+                    val walk = java.util.ArrayDeque<Pair<File, String>>()
+                    walk.add(file to name)
+                    while (walk.isNotEmpty()) {
+                        val (current, rel) = walk.removeFirst()
+                        if (current.isDirectory) {
+                            current.listFiles()?.sortedBy { it.name }?.forEach { child ->
+                                walk.add(child to "$rel/${child.name}")
+                            }
+                        } else {
+                            tar.addFile(current, "$prefix/$rel")
+                            entries++
+                            totalBytes += current.length()
+                        }
+                    }
+                }
+                EXPORT_INTERNAL.forEach { add(internalRoot, "files", it) }
+                if (externalRoot != null) EXPORT_EXTERNAL.forEach { add(externalRoot, "external", it) }
+                // 只带普通设置；加密的 API Key 不导出。
+                val prefs = File(internalRoot.parentFile, "shared_prefs")
+                prefs.listFiles { f -> f.isFile && f.name.endsWith(".xml") && f.name != "settings-secrets.xml" }
+                    ?.sortedBy { it.name }
+                    ?.forEach { file ->
+                        tar.addFile(file, "shared_prefs/${file.name}")
+                        entries++
+                        totalBytes += file.length()
+                    }
+            }
+        }
+        return entries to totalBytes
+    }
+
+    /** 完整备份用 gzip / 加密二进制分享。 */
+    fun backupShareIntent(context: Context, file: File): Intent {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        return Intent(Intent.ACTION_SEND).apply {
+            type = if (file.name.endsWith(".enc")) "application/octet-stream" else "application/gzip"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
     /** 交给系统分享面板；调用方要接住 ActivityNotFoundException。 */
     fun shareIntent(context: Context, file: File): Intent {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)

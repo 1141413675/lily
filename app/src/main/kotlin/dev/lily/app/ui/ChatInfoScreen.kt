@@ -1,4 +1,8 @@
 package dev.lily.app.ui
+import dev.lily.app.purgeExpiredAgents
+import dev.lily.app.restoreAgent
+import dev.lily.app.trashAgent
+import dev.lily.app.setAgentBlocked
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -67,10 +71,8 @@ internal fun ChatInfoScreen(
     val catchphrases by catchphraseStore.entries.collectAsStateWithLifecycle()
     val myPersonaSelections by MyPersonaStore.selections.collectAsStateWithLifecycle()
     val myPersona = MyPersonaStore.get(myPersonaSelections[conversation.id])
-    val agents by graph.agentDirectory.agents.collectAsStateWithLifecycle()
     val primaryState by graph.agentDirectory.primary.collectAsStateWithLifecycle()
-    val blocked = agents.firstOrNull { it.id == conversation.id }?.blocked
-        ?: (conversation.id == AgentDirectory.PRIMARY_ID && primaryState.blocked)
+    val blocked = conversation.id == AgentDirectory.PRIMARY_ID && primaryState.blocked
     val scope = rememberCoroutineScope()
     var confirming by remember { mutableStateOf(false) }
     var memoryCount by remember { mutableStateOf(0) }

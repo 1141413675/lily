@@ -238,6 +238,31 @@ class RelationshipTest {
     }
 
     @Test
+    fun `an absence opening is not a roll call`() {
+        val trigger = ProactiveTrigger.Absence(20)
+        val prompt = RelationshipPrompt.opening(relationship(), RelationSettings(), trigger)
+        // 想他可以说，但不能追问他为什么不说话
+        assertTrue(prompt.contains("不是来查岗的"))
+        assertTrue(prompt.contains("你去哪了"))
+        // 兜底台词同样不能是「今天还没收到你的消息」这种
+        val fallback = RelationshipPrompt.fallback(trigger, RelationSettings())
+        assertFalse(fallback.contains("还没收到你的消息"))
+        assertFalse(fallback.contains("还没听到你的消息"))
+        assertTrue(fallback.contains("看到再回"))
+    }
+
+    @Test
+    fun `only the absence opening carries the no-roll-call rule`() {
+        // 生日、和好这些不该被塞进一段无关的叮嘱
+        val prompt = RelationshipPrompt.opening(
+            relationship(),
+            RelationSettings(),
+            ProactiveTrigger.MakeUp,
+        )
+        assertFalse(prompt.contains("不是来查岗的"))
+    }
+
+    @Test
     fun `proactive opening mentions sending an image only when the tool exists`() {
         val trigger = ProactiveTrigger.Absence(6)
         val without = RelationshipPrompt.opening(relationship(), RelationSettings(), trigger, canSendImage = false)

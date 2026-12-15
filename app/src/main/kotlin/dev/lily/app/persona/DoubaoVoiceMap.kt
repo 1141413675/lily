@@ -27,19 +27,14 @@ object DoubaoVoiceMap {
         return candidate.takeIf { Doubao3Voices.is3(it) }
     }
 
-    /** 3.0 音色对应的 2.0 同名款；没有返回 null（回落 2.0 时尽量保持同一个声音）。 */
+    /** 3.0 音色对应的 2.0 同名款；没有返回 null。 */
     fun to2(voice: String): String? {
         val match = V3.find(voice.trim()) ?: return null
         val candidate = "zh_${match.groupValues[1]}_${match.groupValues[2]}_uranus_bigtts"
         return candidate.takeIf { id -> Voices.DOUBAO.any { it.id == id } }
     }
 
-    /**
-     * 按 3.0 解析人设里的音色。
-     *
-     * [notice] 只在「人设选的是 2.0 音色、3.0 又没有同名款」时给出；
-     * 其它引擎的音色仍按原有规则静默回落到 3.0 默认音色。
-     */
+    /** 按 3.0 解析人设里的音色。 */
     fun resolve3(voice: String, gender: Gender): Resolved {
         val id = voice.trim()
         if (id.isEmpty()) return Resolved(Voices.doubao3Default(gender))

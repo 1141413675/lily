@@ -162,28 +162,16 @@ class DoubaoAsrTest {
         assertArrayEquals(pcm, DoubaoAsr.pcmData(pcm))
     }
 
-    // ---- 配置与硅基回落 ----
+    // ---- 配置：只认当前选中的一家 ----
 
-    @Test fun doubaoNeedsOnlyApiKeyAndFallsBackOnlyWhenSiliconIsConfigured() {
+    @Test fun doubaoNeedsOnlyApiKey() {
         val asr = AsrSettings(vendor = VoiceVendor.DOUBAO, byVendor = mapOf(VoiceVendor.DOUBAO to doubao))
         assertTrue(asr.configured)
-        assertNull(asr.siliconFallback)
         assertTrue(asr.missing.isEmpty())
 
         val unconfigured = asr.copy(byVendor = asr.byVendor + (VoiceVendor.DOUBAO to doubao.copy(apiKey = "")))
         assertFalse(unconfigured.configured)
         assertEquals(listOf("API Key"), unconfigured.missing)
-
-        val withSilicon = asr.copy(
-            byVendor = asr.byVendor + (
-                VoiceVendor.SILICONFLOW to VoiceSettings(
-                    baseUrl = VoiceSettings.DEFAULT_BASE_URL,
-                    model = VoiceSettings.DEFAULT_ASR_MODEL,
-                    apiKey = "sk-test",
-                )
-                ),
-        )
-        assertNotNull(withSilicon.siliconFallback)
 
         // 留空 Resource ID 时用官方默认小时版，不影响可用性。
         val defaulted = AsrSettings(vendor = VoiceVendor.DOUBAO, byVendor = mapOf(VoiceVendor.DOUBAO to doubao.copy(resourceId = " ")))

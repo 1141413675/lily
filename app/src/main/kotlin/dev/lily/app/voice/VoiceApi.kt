@@ -53,54 +53,25 @@ class VoiceApi {
     }
 
     /**
-     * 按设置里的语音识别引擎转写一段录音：硅基直接上传；豆包把 WAV 里的 PCM 逐包推给流式接口。
-     * 豆包失败（连接/鉴权/超时/空结果）自动回落到已配置的硅基；两边都失败会拼出可读原因。
+     * 按设置里的语音识别引擎转写一段录音：只跑用户选的那一家。
+     *
+     * 不做跨厂商兜底——静默换一家，用户既不知道结果是谁给的，也不知道自己那把 key
+     * 其实已经失效了。失败就把哪一家、什么原因原样抛出去。
      */
     suspend fun transcribe(asr: AsrSettings, audio: File): String = withContext(Dispatchers.IO) {
-        if (asr.vendor == VoiceVendor.DEEPSEEK) {
-            val failure = try {
-                val text = DeepSeekVoice.transcribe(asr.active, audio)
-                if (text.isNotBlank()) return@withContext text
-                "语音识别失败：DeepSeek 没有识别出内容。"
-            } catch (e: Exception) {
-                Log.w("Lily", "deepseek asr failed: ${e.message}")
-                e.message ?: "语音识别失败"
-            }
-            // DeepSeek 不通就回豆包；豆包再不通才退硅基。
-            for (config in asr.voiceFallbacks()) {
-                try {
-                    val text = if (config.vendor == VoiceVendor.DOUBAO) {
-                        DoubaoAsr.transcribeFile(config, audio)
-                    } else {
-                        transcribe(config, audio)
-                    }
-                    if (text.isNotBlank()) return@withContext text
-                } catch (e: Exception) {
-                    Log.w("Lily", "asr fallback ${config.vendor} failed: ${e.message}")
-                }
-            }
-            throw error("$failure 兜底也没有识别出内容，请到设置里检查语音识别。")
+        val config = asr.active
+        val text = when (config.vendor) {
+            VoiceVendor.DOUBAO -> DoubaoAsr.transcribeFile(config, audio)
+            VoiceVendor.DEEPSEEK -> DeepSeekVoice.transcribe(config, audio)
+            else -> transcribe(config, audio)
         }
-        if (asr.vendor != VoiceVendor.DOUBAO) {
-            // 其它家都是 OpenAI 兼容的 `/audio/transcriptions`。
-            return@withContext transcribe(asr.active, audio)
+        if (text.isBlank()) {
+            throw error(
+                "语音识别失败：${config.vendor.displayName} 没有识别出内容。" +
+                    "录音是不是太短，或者太吵？",
+            )
         }
-        val doubao = asr.active
-        val failure = try {
-            val text = DoubaoAsr.transcribeFile(doubao, audio)
-            if (text.isNotBlank()) return@withContext text
-            "语音识别失败：豆包没有识别出内容。"
-        } catch (e: Exception) {
-            Log.w("Lily", "doubao asr failed: ${e.message}")
-            e.message ?: "语音识别失败"
-        }
-        val fallback = asr.siliconFallback
-            ?: throw error("$failure 硅基兜底也没有配置，请到设置里填写语音识别。")
-        try {
-            transcribe(fallback, audio)
-        } catch (e: Exception) {
-            throw error("$failure 硅基兜底也失败：${e.message}")
-        }
+        text
     }
 
     /**
@@ -142,45 +113,56 @@ class VoiceApi {
         config: VoiceSettings,
         text: String,
         instruction: String? = null,
-        fallback: VoiceSettings? = null,
-    ): ByteArray = speakDetailed(config, text, instruction, fallback).bytes
-
-    /** [speak] 的完整结果：除了音频，还告诉调用方这次有没有回落到别家、用的是哪家。 */
-    data class Speech(val bytes: ByteArray, val config: VoiceSettings, val fellBack: Boolean)
+        sessionId: String? = null,
+    ): ByteArray = speakDetailed(config, text, instruction, sessionId).bytes
 
     /**
-     * 合成一段并带上实际使用的配置。一家失败就换下一家：
-     * 豆包 3.0 失败先回落 2.0，2.0 再失败退硅基，保证通话不会整段没声音。
-     * 回退只用同一段文本，不改语气指令。
+     * 流式 PCM（24 kHz / 16 位 / 单声道）：每收到一块就交给 [onPcm]，返回整段 WAV。
+     * 目前只有豆包 3.0 与 DeepSeek 支持；其余厂商只能整段合成。
+     */
+    suspend fun speakPcm(
+        config: VoiceSettings,
+        text: String,
+        instruction: String? = null,
+        sessionId: String? = null,
+        onPcm: suspend (ByteArray) -> Unit,
+    ): ByteArray = withContext(Dispatchers.IO) {
+        when (config.vendor) {
+            VoiceVendor.DOUBAO3 -> DoubaoTts3.speakPcm(config, text, instruction, sessionId, onPcm)
+            VoiceVendor.DEEPSEEK -> DeepSeekTtsStream.stream(config, text, onPcm)
+            else -> throw IllegalStateException("${config.vendor.displayName} 不支持流式 PCM 朗读")
+        }
+    }
+
+    /** [speak] 的完整结果：除了音频，还带上这次实际用的配置。 */
+    data class Speech(val bytes: ByteArray, val config: VoiceSettings)
+
+    /**
+     * 合成一段并带上实际使用的配置。
+     *
+     * 失败直接抛给调用方，不在内部换别家重试——换了家声音就变了，用户还听不出在听谁。
      */
     suspend fun speakDetailed(
         config: VoiceSettings,
         text: String,
         instruction: String? = null,
-        fallback: VoiceSettings? = null,
+        /** 同一段对话共用一个 id，供豆包 3.0 串起多句的语气上下文。 */
+        sessionId: String? = null,
     ): Speech = withContext(Dispatchers.IO) {
         // 出口最后一道校验：正文里不允许残留表演说明（「语速稍慢」等），有就剔除并留痕。
         val spoken = TextPolicy.Speech.withoutDirection(text)
         if (spoken != text) {
             Log.w("Lily", "tts: stripped direction wording <${TextPolicy.Speech.directionLeak(text)}> from body")
         }
-        val alt = fallback?.takeIf { it.configured && it.vendor != config.vendor }
-        try {
-            val bytes = speakOnce(config, spoken, instruction)
-            return@withContext Speech(bytes, config, fellBack = false)
-        } catch (e: Exception) {
-            if (alt == null) throw e
-            // 回落要能在日志里一眼看出来：哪一代失败、退到了哪一代、原因是什么。
-            Log.w(
-                "Lily",
-                "tts 回落：${config.vendor.displayName} 失败（${e.message}）→ 改用 ${alt.vendor.displayName}",
-            )
-            val bytes = speakOnce(alt, spoken, instruction)
-            return@withContext Speech(bytes, alt, fellBack = true)
-        }
+        Speech(speakOnce(config, spoken, instruction, sessionId), config)
     }
 
-    private suspend fun speakOnce(config: VoiceSettings, spoken: String, instruction: String?): ByteArray =
+    private suspend fun speakOnce(
+        config: VoiceSettings,
+        spoken: String,
+        instruction: String?,
+        sessionId: String?,
+    ): ByteArray =
         when (config.vendor) {
             // 豆包与 DeepSeek 的协议不是 OpenAI 兼容那套，先单独分流。
             VoiceVendor.DOUBAO -> doubaoSpeak(config, spoken, instruction)
@@ -189,7 +171,7 @@ class VoiceApi {
                 VoiceProtocol.OPENAI_COMPATIBLE -> openAiSpeak(config, spoken, instruction)
                 VoiceProtocol.MINIMAX -> MiniMaxTts.speak(config, spoken)
                 VoiceProtocol.ELEVENLABS -> ElevenLabsTts.speak(config, spoken)
-                VoiceProtocol.DOUBAO_TTS3 -> DoubaoTts3.speak(config, spoken, instruction)
+                VoiceProtocol.DOUBAO_TTS3 -> DoubaoTts3.speak(config, spoken, instruction, sessionId = sessionId)
                 // 走到这里说明配置串了，按 OpenAI 兼容处理并留痕。
                 VoiceProtocol.DOUBAO, VoiceProtocol.DEEPSEEK -> {
                     Log.w("Lily", "tts: voice vendor reached openai path, vendor=${config.vendor}")

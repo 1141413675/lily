@@ -44,10 +44,11 @@ class DirectorySkillRepositoryTest {
         assertEquals(emptyList(), result.problems)
         assertEquals(
             listOf(
-                "ai-news-brief", "daily-quiz", "health-alarms", "meituan-takeout-order", "open-settings-wifi", "set-alarm",
+                "ai-news-brief", "bedtime-wrap", "daily-quiz", "health-alarms", "meituan-takeout-order", "open-settings-wifi", "set-alarm",
                 "takeout-reorder", "taobao-compare", "taxi-home", "today-plan", "train-ticket-order",
-            ),
-            result.skills.map { it.name },
+            ).sorted(),
+            // 目录遍历顺序不稳，比集合而不是比顺序。
+            result.skills.map { it.name }.sorted(),
         )
         val taxi = result.skills.single { it.name == "taxi-home" }
         assertEquals(listOf("确认呼叫"), taxi.confirmBefore)

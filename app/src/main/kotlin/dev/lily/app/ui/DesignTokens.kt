@@ -12,10 +12,9 @@ import androidx.compose.ui.unit.sp
 /**
  * 设计 token 的唯一来源。
  *
- * 全站只有中性灰阶，色相只出现在四处且必须和功能对应：
- * 在线与已完成（绿）、危险与未读（红）、已点赞（红）、金币与礼物与收藏（金）。
+ * 全站只有中性灰阶，色相只出现在三处且必须和功能对应：
+ * 在线与已完成（绿）、危险与未读（红）、已点赞与收藏（红/金）。
  * 强调靠反色，不靠色相；层级靠留白、字号和发丝线，不靠色块与阴影。
- * 黑金（[LuxPalette]）是唯一的金属渐变，只用在钱上：转账支票、礼盒、钱包余额卡。
  */
 data class LilyPalette(
     /** 当前是不是暗色主题。 */
@@ -26,6 +25,8 @@ data class LilyPalette(
     val surface2: Color,
     /** 按压态、占位块、骨架。 */
     val surface3: Color,
+    /** 最上一层容器：弹层、浮起卡片。M3 的 surfaceContainerHighest。 */
+    val surface4: Color,
     val ink: Color,
     val ink2: Color,
     val ink3: Color,
@@ -48,43 +49,28 @@ data class LilyPalette(
     val onDangerSoft: Color,
     /** 已点赞的爱心。 */
     val like: Color,
-    /** 金币、礼物、收藏的图形与填充。 */
+    /** 收藏的图形与填充。 */
     val gold: Color,
-    /** 金币与礼物价格文字。 */
+    /** 收藏相关文字的强调色。 */
     val goldInk: Color,
     /** 弹层遮罩。 */
     val scrim: Color,
-)
-
-/** 黑金卡一套：转账支票、礼盒、钱包余额卡共用。黑不用纯黑，金只给金额、一条发丝线和 1px 描边。 */
-data class LuxPalette(
-    val bg: Color,
-    /** 漆面高光。 */
-    val bg2: Color,
-    /** 金色发丝线与描边。 */
-    val line: Color,
-    val goldHi: Color,
-    val gold: Color,
-    val goldLo: Color,
-    val ink: Color,
-    val ink2: Color,
-    /** 卡面上一道极淡的白高光。 */
-    val hi: Color,
 )
 
 data class TypeToken(val size: TextUnit, val line: TextUnit)
 
 object DesignTokens {
     val light = LilyPalette(
-        bg = Color(0xFFFFFFFF),
+        bg = Color(0xFFF9F9F9),
         surface = Color(0xFFFFFFFF),
-        surface2 = Color(0xFFF5F5F5),
-        surface3 = Color(0xFFEBEBEB),
+        surface2 = Color(0xFFF3F3F3),
+        surface3 = Color(0xFFEEEEEE),
+        surface4 = Color(0xFFE8E8E8),
         ink = Color(0xFF111111),
         ink2 = Color(0xFF555555),
         ink3 = Color(0xFF696969),
-        line = Color(0xFFE6E6E6),
-        line2 = Color(0xFFD2D2D2),
+        line = Color(0xFFE4E4E4),
+        line2 = Color(0xFFB0B0B0),
         accent = Color(0xFF111111),
         accentInk = Color(0xFFFFFFFF),
         accentSoft = Color(0xFFF5F5F5),
@@ -106,15 +92,16 @@ object DesignTokens {
 
     val dark = LilyPalette(
         isDark = true,
-        bg = Color(0xFF0A0A0A),
-        surface = Color(0xFF0A0A0A),
-        surface2 = Color(0xFF1A1A1A),
-        surface3 = Color(0xFF262626),
+        bg = Color(0xFF0E0E0E),
+        surface = Color(0xFF131313),
+        surface2 = Color(0xFF1F1F1F),
+        surface3 = Color(0xFF2A2A2A),
+        surface4 = Color(0xFF353535),
         ink = Color(0xFFF2F2F2),
         ink2 = Color(0xFFB0B0B0),
         ink3 = Color(0xFF8C8C8C),
-        line = Color(0xFF242424),
-        line2 = Color(0xFF3A3A3A),
+        line = Color(0xFF2A2A2A),
+        line2 = Color(0xFF4A4A4A),
         accent = Color(0xFFF2F2F2),
         accentInk = Color(0xFF0A0A0A),
         accentSoft = Color(0xFF1A1A1A),
@@ -133,56 +120,77 @@ object DesignTokens {
         scrim = Color(0x99000000),
     )
 
-    /** 黑金：两套主题共用同一组金色，只换底色与发丝线浓度。 */
-    val luxLight = LuxPalette(
-        bg = Color(0xFF0E0E10),
-        bg2 = Color(0xFF1D1D21),
-        line = Color(0x85D4AF6A),
-        goldHi = Color(0xFFF3DDA6),
-        gold = Color(0xFFD4AF6A),
-        goldLo = Color(0xFFA8823A),
-        ink = Color(0xFFFFFFFF),
-        ink2 = Color(0x99FFFFFF),
-        hi = Color(0x14FFFFFF),
-    )
-
-    val luxDark = LuxPalette(
-        bg = Color(0xFF17171A),
-        bg2 = Color(0xFF26262B),
-        line = Color(0x75D4AF6A),
-        goldHi = Color(0xFFF3DDA6),
-        gold = Color(0xFFD4AF6A),
-        goldLo = Color(0xFFA8823A),
-        ink = Color(0xFFFFFFFF),
-        ink2 = Color(0x9EFFFFFF),
-        hi = Color(0x1AFFFFFF),
-    )
 }
 
 /**
- * 字号固定六档：30 / 22 / 17 / 15 / 13 / 12，行高成对给出。
+ * 字阶：Material 3 的 15 档，字号与行高取官方值（中文不设字距，见 Theme 里的说明）。
  *
- * 辅助文字不再低于 AA；装饰性小字不再承载信息，所以没有 micro。
+ * 页面仍按 [display] / [title] / [headline] / [body] / [caption] / [label] 六个语义名取值，
+ * 这六个名字分别指向下面对应的一档；以后要调某一层的字号，只改这里的指向。
+ *
+ * 相对上一版（30/22/17/15/13/12）的实际变化：大标题 30→32、小节标题 17→16、
+ * 正文 15→16、说明 13→14，其余不变——都是 M3 官方值，正文变大一档后更好读。
  */
 object TypeScale {
-    val display = TypeToken(30.sp, 36.sp)
-    val title = TypeToken(22.sp, 28.sp)
-    val headline = TypeToken(17.sp, 24.sp)
-    val body = TypeToken(15.sp, 22.sp)
-    /** 说明、时间、来源。 */
-    val caption = TypeToken(13.sp, 18.sp)
-    /** 标签、角标。 */
-    val label = TypeToken(12.sp, 16.sp)
+    // Display 57 / 45 / 36
+    val displayLarge = TypeToken(57.sp, 64.sp)
+    val displayMedium = TypeToken(45.sp, 52.sp)
+    val displaySmall = TypeToken(36.sp, 44.sp)
 
-    // M3 槽位的别名，不是新档位：页面按语义名取值，迁移完成后逐个换掉。
-    val titleLarge = title
-    val titleMedium = body
-    val titleSmall = caption
-    val labelMedium = label
-    val labelSmall = label
+    // Headline 32 / 28 / 24
+    val headlineLarge = TypeToken(32.sp, 40.sp)
+    val headlineMedium = TypeToken(28.sp, 36.sp)
+    val headlineSmall = TypeToken(24.sp, 32.sp)
+
+    // Title 22 / 16 / 14
+    val titleLarge = TypeToken(22.sp, 28.sp)
+    val titleMedium = TypeToken(16.sp, 24.sp)
+    val titleSmall = TypeToken(14.sp, 20.sp)
+
+    // Body 16 / 14 / 12
+    val bodyLarge = TypeToken(16.sp, 24.sp)
+    val bodyMedium = TypeToken(14.sp, 20.sp)
+    val bodySmall = TypeToken(12.sp, 16.sp)
+
+    // Label 14 / 12 / 11
+    val labelLarge = TypeToken(14.sp, 20.sp)
+    val labelMedium = TypeToken(12.sp, 16.sp)
+    val labelSmall = TypeToken(11.sp, 16.sp)
+
+    /** 一级页大标题（聊天 / 动态 / 我的）。M3 headlineLarge。 */
+    val display = headlineLarge
+
+    /** 二级页标题、卡片标题。M3 titleLarge。 */
+    val title = titleLarge
+
+    /** 小节标题、列表主文字。M3 titleMedium。 */
+    val headline = titleMedium
+
+    /** 正文、消息。M3 bodyLarge。 */
+    val body = bodyLarge
+
+    /** 说明、时间、来源。M3 bodyMedium。 */
+    val caption = bodyMedium
+
+    /** 标签、角标。M3 labelMedium。 */
+    val label = labelMedium
 }
 
 /** 间距刻度：4 / 8 / 12 / 16，页面 20、分组 24、大区块 32。 */
+/**
+ * 布局断点：对齐 M3 窗口宽度分级（compact <600dp / medium 600–839 / expanded ≥840）。
+ *
+ * 目前只落一条规则：到 [wide] 就把整页收进 [page] 宽度并居中。手机永远走不到这条分支，
+ * 所以它只影响平板、横屏和折叠屏展开，不会改动手机上的观感。
+ */
+object LayoutBreakpoints {
+    val wide = 600.dp
+    val page = 600.dp
+
+    /** 双栏的起点；比 [wide] 更宽才值得并排，否则两栏都太窄。 */
+    val twoPane = 840.dp
+}
+
 object Space {
     val xs = 4.dp
     val sm = 8.dp
@@ -199,12 +207,20 @@ object Space {
 
 /** 圆角：按钮与输入框 8、中卡 12、卡片与对话框 16、气泡 18（贴角 6）、底部弹层 24。 */
 object Radius {
+    /** 图片小件、卡面图元：比 sm 再紧一档，只给贴图边缘用。 */
+    val xs = 4.dp
     val sm = 8.dp
     val md = 12.dp
     val lg = 16.dp
+    /** 等距房间与画框的取景框：比 lg 紧一档，之前有 8 处在用裸值 14。 */
+    val panel = 14.dp
     val bubble = 18.dp
     val bubbleTail = 6.dp
     val sheet = 24.dp
+    /** 等距场景的取景容器：场景画布专用，跟 UI 卡片不是一回事。 */
+    val stage = 20.dp
+    /** 全屏弹层；M3 的 extraLarge。 */
+    val xl = 28.dp
     val pill = 999.dp
 }
 
@@ -227,7 +243,8 @@ object SizeTokens {
     val avatarEntry = avatarRow
     val avatarLg = avatarRow
 
-    val navHeight = 56.dp
+    /** 底栏高度。M3 导航栏标准是 80dp：图标 24 + 间距 4 + 标签 16，上下各留 18 的呼吸。 */
+    val navHeight = 80.dp
     /** 顶栏高度：二级页统一 56。 */
     val topBar = 56.dp
     /** 一级页（会话、动态、我的）的大标题栏，固定 64。 */
@@ -249,7 +266,7 @@ object SizeTokens {
     val rowSingle = 52.dp
     val rowDouble = 64.dp
     val rowConversation = 72.dp
-    /** 表情图统一边长：单聊、群聊同尺寸。 */
+    /** 表情图统一边长。 */
     val sticker = 104.dp
     /** 发丝线：分隔线、描边统一 1dp，不写裸值。 */
     val hairline = 1.dp
@@ -263,23 +280,47 @@ object SizeTokens {
     const val feedImageMaxAspect = 4f / 5f
 }
 
-/** 动效只有三档时长和一条曲线；另有按压与环境动画的节拍。 */
+/**
+ * 动效：时长与曲线取 Material 3 的 motion token。
+ *
+ * - 时长：short3 150 / medium1 250 / medium2 300 / short2 100（按压）。
+ * - 曲线：emphasized 用于有意义的位移与转场，进出各配一条加减速变体。
+ *
+ * [fast] / [base] / [slow] 是历史名字，指向上面的 token，页面不用改。
+ */
 object Motion {
-    const val fast = 120
-    const val base = 180
-    const val slow = 240
+    const val short2 = 100
+    const val short3 = 150
+    const val short4 = 200
+    const val medium1 = 250
+    const val medium2 = 300
+
+    /** 淡出、收起这类要「快」的收尾。 */
+    const val fast = short3
+
+    /** 默认进出场。 */
+    const val base = medium1
+
+    /** 整页转场、大面积位移。 */
+    const val slow = medium2
+
     /** 按压态，比 fast 更快。 */
-    const val press = 80
-    /** 环境动画周期（呼吸、渐变）。 */
+    const val press = short2
+
+    /** 环境动画周期（呼吸、渐变）与循环节拍，不属于 M3 token，是场景自己的节奏。 */
     const val ambient = 4_000
-    /** 循环小动画（在线点、播放波形）的节拍。 */
     const val loop = 1_200
 
-    val easing: Easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+    val emphasized: Easing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+    val emphasizedDecelerate: Easing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)
+    val emphasizedAccelerate: Easing = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
 
-    fun <T> enter(): TweenSpec<T> = tween(base, easing = easing)
-    fun <T> exit(): TweenSpec<T> = tween(fast, easing = easing)
-    fun <T> pop(): TweenSpec<T> = tween(slow, easing = easing)
+    /** 历史名：页面里写 [easing] 的地方都是 emphasized。 */
+    val easing: Easing = emphasized
+
+    fun <T> enter(): TweenSpec<T> = tween(base, easing = emphasizedDecelerate)
+    fun <T> exit(): TweenSpec<T> = tween(fast, easing = emphasizedAccelerate)
+    fun <T> pop(): TweenSpec<T> = tween(slow, easing = emphasized)
 }
 
 /** 图标尺寸统一四档，新页面不再随手写 dp。 */

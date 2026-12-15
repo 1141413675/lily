@@ -1,5 +1,8 @@
 package dev.lily.app.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
@@ -13,6 +16,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.InteractionSource
@@ -21,10 +25,14 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -55,9 +63,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 
 /** 当前生效的语义色；字号与颜色都以 DesignTokens 为唯一来源。 */
 val LocalLilyPalette = staticCompositionLocalOf { DesignTokens.light }
-
-/** 黑金卡一套：转账支票、礼盒、钱包余额卡共用。 */
-val LocalLuxPalette = staticCompositionLocalOf { DesignTokens.luxLight }
 
 /**
  * 系统「移除动画」（动画缩放为 0）时为 false。
@@ -162,7 +167,6 @@ fun LilyTheme(mode: dev.lily.app.appearance.ThemeMode = dev.lily.app.appearance.
         dev.lily.app.appearance.ThemeMode.SYSTEM -> isSystemInDarkTheme()
     }
     val t = (if (dark) DesignTokens.dark else DesignTokens.light).copy(isDark = dark)
-    val lux = if (dark) DesignTokens.luxDark else DesignTokens.luxLight
     val scheme = if (dark) darkColorScheme(
         primary = t.accent, onPrimary = t.accentInk,
         primaryContainer = t.accentSoft, onPrimaryContainer = t.accentOnSoft,
@@ -174,7 +178,7 @@ fun LilyTheme(mode: dev.lily.app.appearance.ThemeMode = dev.lily.app.appearance.
         surface = t.surface, onSurface = t.ink,
         surfaceVariant = t.surface2, onSurfaceVariant = t.ink2,
         surfaceContainerLowest = t.bg, surfaceContainerLow = t.surface2,
-        surfaceContainer = t.surface2, surfaceContainerHigh = t.surface3, surfaceContainerHighest = t.surface3,
+        surfaceContainer = t.surface2, surfaceContainerHigh = t.surface3, surfaceContainerHighest = t.surface4,
         surfaceBright = t.surface, surfaceDim = t.bg,
         inverseSurface = t.ink, inverseOnSurface = t.accentInk,
         outline = t.line, outlineVariant = t.line, scrim = t.scrim,
@@ -191,7 +195,7 @@ fun LilyTheme(mode: dev.lily.app.appearance.ThemeMode = dev.lily.app.appearance.
         surface = t.surface, onSurface = t.ink,
         surfaceVariant = t.surface2, onSurfaceVariant = t.ink2,
         surfaceContainerLowest = t.bg, surfaceContainerLow = t.surface2,
-        surfaceContainer = t.surface2, surfaceContainerHigh = t.surface3, surfaceContainerHighest = t.surface3,
+        surfaceContainer = t.surface2, surfaceContainerHigh = t.surface3, surfaceContainerHighest = t.surface4,
         surfaceBright = t.surface, surfaceDim = t.bg,
         inverseSurface = t.ink, inverseOnSurface = t.accentInk,
         outline = t.line, outlineVariant = t.line, scrim = t.scrim,
@@ -200,12 +204,22 @@ fun LilyTheme(mode: dev.lily.app.appearance.ThemeMode = dev.lily.app.appearance.
     )
     val typography = lilyTypography()
     val reduceMotion = rememberReduceMotion()
+    // 状态栏和导航栏的图标明暗要跟着 App 自己的明暗走，不能跟着系统走：
+    // 主题选了「一直亮」而系统在深色时，图标会是白的，白底上等于看不见。
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = view.context.findActivity()?.window ?: return@SideEffect
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = !dark
+            controller.isAppearanceLightNavigationBars = !dark
+        }
+    }
     CompositionLocalProvider(
         LocalLilyPalette provides t,
-        LocalLuxPalette provides lux,
         LocalMotionEnabled provides !reduceMotion,
     ) {
-        MaterialTheme(colorScheme = scheme, typography = typography, content = content)
+        MaterialTheme(colorScheme = scheme, typography = typography, shapes = lilyShapes(), content = content)
     }
 }
 
@@ -216,24 +230,50 @@ fun LilyTheme(mode: dev.lily.app.appearance.ThemeMode = dev.lily.app.appearance.
  * 规范要能失败，而不是只写在文档里。
  * M3 的槽位是别名，不是新档位。
  */
-internal fun lilyTypography(): Typography = Typography(
-    displayLarge = TextStyle(fontFamily = LilySans, fontSize = TypeScale.display.size, lineHeight = TypeScale.display.line, fontWeight = FontWeight.SemiBold),
-    displayMedium = TextStyle(fontFamily = LilySans, fontSize = TypeScale.display.size, lineHeight = TypeScale.display.line, fontWeight = FontWeight.SemiBold),
-    displaySmall = TextStyle(fontFamily = LilySans, fontSize = TypeScale.display.size, lineHeight = TypeScale.display.line, fontWeight = FontWeight.SemiBold),
-    headlineLarge = TextStyle(fontFamily = LilySans, fontSize = TypeScale.headline.size, lineHeight = TypeScale.headline.line, fontWeight = FontWeight.SemiBold),
-    headlineMedium = TextStyle(fontFamily = LilySans, fontSize = TypeScale.headline.size, lineHeight = TypeScale.headline.line, fontWeight = FontWeight.SemiBold),
-    headlineSmall = TextStyle(fontFamily = LilySans, fontSize = TypeScale.headline.size, lineHeight = TypeScale.headline.line, fontWeight = FontWeight.SemiBold),
-    titleLarge = TextStyle(fontFamily = LilySans, fontSize = TypeScale.title.size, lineHeight = TypeScale.title.line, fontWeight = FontWeight.SemiBold),
-    titleMedium = TextStyle(fontFamily = LilySans, fontSize = TypeScale.body.size, lineHeight = TypeScale.body.line, fontWeight = FontWeight.SemiBold),
-    titleSmall = TextStyle(fontFamily = LilySans, fontSize = TypeScale.caption.size, lineHeight = TypeScale.caption.line, fontWeight = FontWeight.SemiBold),
-    bodyLarge = TextStyle(fontFamily = LilySans, fontSize = TypeScale.body.size, lineHeight = TypeScale.body.line),
-    bodyMedium = TextStyle(fontFamily = LilySans, fontSize = TypeScale.body.size, lineHeight = TypeScale.body.line),
-    bodySmall = TextStyle(fontFamily = LilySans, fontSize = TypeScale.caption.size, lineHeight = TypeScale.caption.line),
-    labelLarge = TextStyle(fontFamily = LilySans, fontSize = TypeScale.label.size, lineHeight = TypeScale.label.line, fontWeight = FontWeight.Medium),
-    labelMedium = TextStyle(fontFamily = LilySans, fontSize = TypeScale.label.size, lineHeight = TypeScale.label.line, fontWeight = FontWeight.Medium),
-    // 中文不设字距（letter-spacing = 0）。
-    labelSmall = TextStyle(fontFamily = LilySans, fontSize = TypeScale.label.size, lineHeight = TypeScale.label.line),
+/**
+ * M3 的五个圆角槽位，值全部取自 [Radius]。
+ *
+ * 之前 MaterialTheme 只传了配色和字阶，没传 shapes，于是 Material 组件走
+ * 4/8/12/16/28 的默认值，自绘组件走 Radius 的 8/12/16/18/24——同一个屏幕上
+ * 能看到两套圆角。接上之后，弹层、对话框、输入框和自绘卡片统一到一套。
+ */
+internal fun lilyShapes(): Shapes = Shapes(
+    extraSmall = RoundedCornerShape(Radius.sm),
+    small = RoundedCornerShape(Radius.md),
+    medium = RoundedCornerShape(Radius.lg),
+    large = RoundedCornerShape(Radius.sheet),
+    extraLarge = RoundedCornerShape(Radius.xl),
 )
+
+internal fun lilyTypography(): Typography {
+    // 15 个槽位一一对上 M3 的字号与行高；中文不设字距（见 DesignTokenGuardTest）。
+    // 字重是品牌选择而非 M3 默认：M3 里 display / headline / title 是 400，
+    // Lily 统一用 600 让标题更「实」，body 400、label 500 与 M3 一致。
+    fun slot(token: TypeToken, weight: FontWeight?) = TextStyle(
+        fontFamily = LilySans,
+        fontSize = token.size,
+        lineHeight = token.line,
+        fontWeight = weight,
+    )
+
+    return Typography(
+        displayLarge = slot(TypeScale.displayLarge, FontWeight.SemiBold),
+        displayMedium = slot(TypeScale.displayMedium, FontWeight.SemiBold),
+        displaySmall = slot(TypeScale.displaySmall, FontWeight.SemiBold),
+        headlineLarge = slot(TypeScale.headlineLarge, FontWeight.SemiBold),
+        headlineMedium = slot(TypeScale.headlineMedium, FontWeight.SemiBold),
+        headlineSmall = slot(TypeScale.headlineSmall, FontWeight.SemiBold),
+        titleLarge = slot(TypeScale.titleLarge, FontWeight.SemiBold),
+        titleMedium = slot(TypeScale.titleMedium, FontWeight.SemiBold),
+        titleSmall = slot(TypeScale.titleSmall, FontWeight.SemiBold),
+        bodyLarge = slot(TypeScale.bodyLarge, FontWeight.Normal),
+        bodyMedium = slot(TypeScale.bodyMedium, FontWeight.Normal),
+        bodySmall = slot(TypeScale.bodySmall, FontWeight.Normal),
+        labelLarge = slot(TypeScale.labelLarge, FontWeight.Medium),
+        labelMedium = slot(TypeScale.labelMedium, FontWeight.Medium),
+        labelSmall = slot(TypeScale.labelSmall, FontWeight.Medium),
+    )
+}
 
 /** 数字与计时用等宽，避免通话秒数跳动。 */
 val MonoDigits = FontFamily.Monospace
@@ -378,4 +418,14 @@ fun ConfirmDangerDialog(
         onConfirm = onConfirm,
         onDismiss = onDismiss,
     )
+}
+
+/** 从 Compose 的 context 往上找 Activity：Theme 里拿到的是 ContextThemeWrapper，不是 Activity。 */
+private fun Context.findActivity(): Activity? {
+    var context: Context = this
+    while (context is ContextWrapper) {
+        if (context is Activity) return context
+        context = context.baseContext
+    }
+    return null
 }

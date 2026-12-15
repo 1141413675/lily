@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
@@ -102,7 +103,7 @@ class MainActivity : ComponentActivity() {
  */
 @Composable
 private fun MinorModeGate() {
-    val activity = LocalContext.current as? Activity ?: return
+    val activity = LocalActivity.current ?: return
     val store = WellbeingRuntime.store ?: return
     val state by store.state.collectAsStateWithLifecycle()
     val limitMs = state.settings.minorDailyLimitMinutes * 60_000L

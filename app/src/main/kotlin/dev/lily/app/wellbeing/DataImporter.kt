@@ -24,7 +24,12 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 /** 导入过程中可以展示给用户的错误；抛出时不会留下任何已写入的数据。 */
-class ImportException(message: String, cause: Throwable? = null) : Exception(message, cause)
+class ImportException(
+    message: String,
+    cause: Throwable? = null,
+    /** 加密备份需要密码；界面据此弹出密码框，而不是把错误当成最终失败。 */
+    val needsPassword: Boolean = false,
+) : Exception(message, cause)
 
 /**
  * 导入 / 恢复：把应用内导出的 JSON 或原始 tar/tar.gz 备份读回来。
@@ -121,7 +126,7 @@ object DataImporter {
     // ---------------------------------------------------------------- inspect
 
     /** 用户从文件选择器选了一份文件：先复制到 cache，再交给不依赖 Context 的 [inspect]。 */
-    fun inspect(context: Context, uri: Uri): Preview {
+    fun inspect(context: Context, uri: Uri, password: CharArray? = null): Preview {
         val cache = context.cacheDir
         val tempRoot = File(cache, "import-tmp")
         cleanupOld(tempRoot)
@@ -136,7 +141,7 @@ object DataImporter {
             context.contentResolver.openInputStream(uri)?.use { input ->
                 temp.outputStream().use { output -> input.copyTo(output, 64 * 1024) }
             } ?: throw ImportException("读不到选中的文件")
-            val preview = inspect(Targets.of(context), temp, name)
+            val preview = inspect(Targets.of(context), temp, name, password)
             return preview
         } finally {
             // 暂存已经解完，原始副本不再需要；失败时也一并清掉。
@@ -144,10 +149,35 @@ object DataImporter {
         }
     }
 
-    fun inspect(targets: Targets, sourceFile: File, displayName: String): Preview {
+    fun inspect(
+        targets: Targets,
+        sourceFile: File,
+        displayName: String,
+        password: CharArray? = null,
+    ): Preview {
         if (!sourceFile.isFile) throw ImportException("文件不存在或无法读取")
-        val source = detectSource(sourceFile, displayName)
         val stageBase = targets.cacheDir ?: File(System.getProperty("java.io.tmpdir"), "lily-import")
+        var decrypted: File? = null
+        var working = sourceFile
+        val encrypted = BackupCrypto.isEncrypted(sourceFile)
+        if (encrypted) {
+            if (password == null || password.isEmpty()) {
+                throw ImportException("这份备份已加密，请输入密码", needsPassword = true)
+            }
+            decrypted = File.createTempFile("lily-decrypted-", ".tar.gz", stageBase)
+            try {
+                sourceFile.inputStream().use { input ->
+                    decrypted.outputStream().use { output ->
+                        BackupCrypto.decrypt(input, output, password)
+                    }
+                }
+            } catch (e: BackupPasswordException) {
+                decrypted.delete()
+                throw ImportException(e.message ?: "密码不正确或备份已损坏", e, needsPassword = true)
+            }
+            working = decrypted
+        }
+        val source = detectSource(working, displayName.removeSuffix(".enc"))
         val stageDir = File(File(stageBase, "import-stage"), UUID.randomUUID().toString())
         if (!stageDir.mkdirs() && !stageDir.isDirectory) throw ImportException("无法创建临时目录")
 
@@ -171,13 +201,14 @@ object DataImporter {
                 }
 
                 Source.TAR -> {
-                    val result = stageTar(sourceFile, stageDir, seen, onSkip = { skippedEntries++ }, onSecret = { secretsSkipped = true })
+                    val result = stageTar(working, stageDir, seen, onSkip = { skippedEntries++ }, onSecret = { secretsSkipped = true })
                     entries = result.entries
                     duplicates = result.duplicates
                     truncated = result.truncated
                     if (truncated) {
                         warnings += "压缩包尾部不完整（像是设备断开时被截断）：已经读出的完整条目会恢复，剩余部分无法恢复。"
                     }
+                    if (encrypted) warnings += "这份备份已加密，已用你输入的密码解密。"
                 }
             }
 
@@ -229,6 +260,8 @@ object DataImporter {
         } catch (t: Throwable) {
             stageDir.deleteRecursively()
             throw t
+        } finally {
+            decrypted?.delete()
         }
     }
 

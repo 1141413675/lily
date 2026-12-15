@@ -282,7 +282,7 @@ object ArkCatalog {
      * 纯文字模型列进去只会让用户白试一次。
      */
     fun modelsFor(purpose: ModelPurpose): List<ArkModel> = when (purpose) {
-        ModelPurpose.CHAT -> chatModels
+        ModelPurpose.CHAT, ModelPurpose.BACKGROUND -> chatModels
         ModelPurpose.OPERATOR -> chatModels.filter { it.vision }
         ModelPurpose.IMAGE -> imageModels
         ModelPurpose.TTS, ModelPurpose.ASR -> emptyList()

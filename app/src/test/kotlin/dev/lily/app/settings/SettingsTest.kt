@@ -362,4 +362,30 @@ class SettingsTest {
         val profile = settings.legacyProfile.copy(persona = updated)
         assertEquals(updated, profile.persona)
     }
+
+    @Test fun `background model survives a save and load`() {
+        val background = ModelSettings(
+            baseUrl = "https://background.example/v1",
+            model = "small-model",
+            apiKey = key,
+            vendor = ModelVendor.CUSTOM,
+        )
+        store().save(sample.copy(background = background))
+        assertEquals(background, store().current.background)
+    }
+
+    @Test fun `missing background config falls back as unconfigured`() {
+        store().save(sample)
+        assertFalse(store().current.background.configured)
+    }
+
+    @Test fun `unified background model survives a save and load`() {
+        val provider = UnifiedProvider(
+            vendor = ModelVendor.ARK,
+            apiKey = key,
+            backgroundModel = "doubao-seed-2-0-mini-260428",
+        )
+        store().save(sample.copy(provisioning = ProvisioningMode.UNIFIED, unified = provider))
+        assertEquals("doubao-seed-2-0-mini-260428", store().current.unified.backgroundModel)
+    }
 }

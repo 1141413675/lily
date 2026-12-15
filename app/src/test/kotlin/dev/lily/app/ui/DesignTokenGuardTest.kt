@@ -20,15 +20,27 @@ import org.junit.Test
 class DesignTokenGuardTest {
 
     /**
-     * 设计规范的字号档位：字号 → 行高，六档，行高成对。
+     * M3 的 15 档字阶：槽位 → 字号 / 行高，取 Material 3 官方值。
+     *
+     * 以前这里是「六个字号，槽位随便填」；现在每个槽位都钉死在自己那一档上，
+     * 谁把 titleMedium 塞回 body 的字号，这条测试就会红。
      */
-    private val scale = listOf(
-        30f to 36f, // display
-        22f to 28f, // title
-        17f to 24f, // headline
-        15f to 22f, // body
-        13f to 18f, // caption
-        12f to 16f, // label
+    private val m3Scale = mapOf(
+        "displayLarge" to (57f to 64f),
+        "displayMedium" to (45f to 52f),
+        "displaySmall" to (36f to 44f),
+        "headlineLarge" to (32f to 40f),
+        "headlineMedium" to (28f to 36f),
+        "headlineSmall" to (24f to 32f),
+        "titleLarge" to (22f to 28f),
+        "titleMedium" to (16f to 24f),
+        "titleSmall" to (14f to 20f),
+        "bodyLarge" to (16f to 24f),
+        "bodyMedium" to (14f to 20f),
+        "bodySmall" to (12f to 16f),
+        "labelLarge" to (14f to 20f),
+        "labelMedium" to (12f to 16f),
+        "labelSmall" to (11f to 16f),
     )
 
     private fun Typography.styles(): List<Pair<String, androidx.compose.ui.text.TextStyle>> = listOf(
@@ -50,19 +62,14 @@ class DesignTokenGuardTest {
     )
 
     @Test
-    fun `没有表外字号档位`() {
+    fun `十五个槽位逐一对上 M3 官方字号与行高`() {
         lilyTypography().styles().forEach { (name, style) ->
+            val expected = m3Scale[name]
+            assertTrue("$name 不在 M3 的 15 档表里", expected != null)
             val size = style.fontSize.value
             val line = style.lineHeight.value
-            val matched = scale.filter { kotlin.math.abs(it.first - size) < 0.01f }
-            assertTrue(
-                "$name 的字号 ${style.fontSize} 不在 DESIGN.md §3 的档位表里",
-                matched.isNotEmpty(),
-            )
-            assertTrue(
-                "$name 的行高 $line 与字号 $size 不匹配（DESIGN.md §3：每档字号与行高成对）",
-                matched.any { kotlin.math.abs(it.second - line) < 0.01f },
-            )
+            assertEquals("$name 的字号应为 M3 的 ${expected!!.first}", expected!!.first, size, 0.01f)
+            assertEquals("$name 的行高应为 M3 的 ${expected.second}", expected.second, line, 0.01f)
         }
     }
 

@@ -248,9 +248,12 @@ fun builtInToolNames(
     media: Boolean = false,
     followUp: Boolean = false,
     web: Boolean = false,
+    focusLock: Boolean = false,
 ): List<String> = AgentTools.specs
     .filter {
         when (it.name) {
+            // 没有专注锁能力就不出现在清单里。
+            AgentTools.FOCUS_LOCK -> focusLock
             AgentTools.SEND_IMAGE -> sendImage
             AgentTools.POST_DYNAMIC -> postDynamic
             AgentTools.FEED_READ,

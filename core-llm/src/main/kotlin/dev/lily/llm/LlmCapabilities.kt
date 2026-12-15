@@ -16,6 +16,7 @@ enum class LlmFeature(val label: String) {
     THINKING("思考强度"),
     IMAGE_DETAIL("图片精细度"),
     PROMPT_CACHE_KEY("上下文缓存键"),
+    PROMPT_CACHE("提示词前缀缓存"),
     MAX_COMPLETION_TOKENS("回答长度上限"),
 }
 
@@ -141,7 +142,12 @@ object LlmCapabilities {
                 ),
                 LlmFeature.PROMPT_CACHE_KEY to CapabilitySupport(
                     false,
-                    note = "Anthropic 是自动前缀缓存，不需要缓存键。",
+                    note = "Anthropic 在前缀上打断点，不用缓存键。",
+                ),
+                LlmFeature.PROMPT_CACHE to CapabilitySupport(
+                    true,
+                    "system[].cache_control",
+                    "人设与工具定义放在稳定前缀，命中后按缓存价计费。",
                 ),
                 LlmFeature.MAX_COMPLETION_TOKENS to CapabilitySupport(false, "max_tokens"),
             ),
@@ -212,6 +218,7 @@ object LlmCapabilities {
         LlmFeature.THINKING -> thinkingSupported(config)
         LlmFeature.IMAGE_DETAIL -> imageDetailSupported(config)
         LlmFeature.PROMPT_CACHE_KEY -> cacheKeySupported(config)
+        LlmFeature.PROMPT_CACHE,
         LlmFeature.MAX_COMPLETION_TOKENS -> profile(familyOf(config)).of(feature).supported
     }
 

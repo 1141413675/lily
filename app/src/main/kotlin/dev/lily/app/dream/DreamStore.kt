@@ -41,6 +41,7 @@ class DreamStore(
     private val trashDir = File(root, TRASH)
     private val historyDir = File(root, HISTORY)
     private val configFile = File(root, CONFIG)
+    private val runFile = File(root, RUN)
 
     /** 每一天已经用过的日志 id；同毫秒同内容撞车时好让开。 */
     private val idsByDate = mutableMapOf<String, MutableSet<String>>()
@@ -60,6 +61,16 @@ class DreamStore(
     @Synchronized
     fun saveConfig(config: DreamConfig) {
         writeAtomic(configFile, json.encodeToString(config))
+    }
+
+    /** 上一次做梦的结果；从没跑过就是 null。 */
+    @Synchronized
+    fun lastRun(): DreamRun? = readJson(runFile, null)
+
+    /** 记下这一次的结果。写不进去不算错：它只是给人看的，不该影响做梦本身。 */
+    @Synchronized
+    fun saveRun(run: DreamRun) {
+        runCatching { writeAtomic(runFile, json.encodeToString(run)) }
     }
 
     @Synchronized
@@ -409,6 +420,7 @@ class DreamStore(
         const val TRASH = "trash"
         const val HISTORY = "history"
         const val CONFIG = "config.json"
+        const val RUN = "last-run.json"
 
         /** Reading cap of one dream, requirements: bounded input. */
         const val MAX_CONVERSATION_CHARS = 12_000

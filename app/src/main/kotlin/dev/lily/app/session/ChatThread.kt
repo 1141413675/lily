@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * 消息线程：一个会话的消息列表、id 生成与落盘防抖，以及增删改、撤回、贴表情这些通用操作。
  *
- * 私聊 ([AgentSession]) 和群聊 ([dev.lily.app.chat.GroupRoom]) 共用这一份实现，
+ * 私聊 ([AgentSession]) 使用这一份实现，
  * 各自只往上叠自己的领域逻辑（占回合、成员发言、生活分享等），不再各写一套消息管理。
  */
 class ChatThread(
@@ -50,13 +50,22 @@ class ChatThread(
     fun nextId(): Long = ids.incrementAndGet()
 
     fun add(item: ChatItem) {
-        _items.update { (it + item).takeLast(maxItems) }
+        // 新消息在这里统一打时间戳，构造点不用各自记时钟。
+        val stamped = if (item.at > 0) item else item.stampedAt(System.currentTimeMillis())
+        _items.update { (it + stamped).takeLast(maxItems) }
         scheduleSave()
     }
 
     /** 用 [item] 原地替换同 id 的一行；行已经没了就什么都不做。 */
     fun replace(id: Long, item: ChatItem) {
-        _items.update { list -> list.map { if (it.id == id) item else it } }
+        _items.update { list ->
+            list.map { old ->
+                // 换行时保住原来的时间：逐字输出改成整句、加表情，都不该让这条消息换到别的时间点。
+                if (old.id != id) old
+                else if (item.at > 0) item
+                else item.stampedAt(old.at)
+            }
+        }
         scheduleSave()
     }
 
@@ -276,5 +285,21 @@ class ChatThread(
     companion object {
         /** 连续几条消息只写一次盘，避免每来一行都做一次文件替换。 */
         private const val SAVE_DEBOUNCE_MS = 250L
+    }
+}
+
+/** 给一条还没有时间戳的消息补上 [at]；已经有时间的不动。 */
+internal fun ChatItem.stampedAt(at: Long): ChatItem {
+    if (at <= 0 || this.at > 0) return this
+    return when (this) {
+        is ChatItem.User -> copy(at = at)
+        is ChatItem.Assistant -> copy(at = at)
+        is ChatItem.UserImage -> copy(at = at)
+        is ChatItem.AssistantImage -> copy(at = at)
+        is ChatItem.UserSticker -> copy(at = at)
+        is ChatItem.AssistantSticker -> copy(at = at)
+        is ChatItem.UserVoice -> copy(at = at)
+        is ChatItem.AssistantVoice -> copy(at = at)
+        else -> this
     }
 }

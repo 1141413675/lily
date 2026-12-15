@@ -168,6 +168,6 @@ internal fun ModelVendorEntry(
                 color = palette.ink2,
             )
         }
-        Text("›", style = MaterialTheme.typography.headlineMedium, color = palette.ink2)
+        Text(stringResource(R.string.ui_auto_60ecbc7f40), style = MaterialTheme.typography.headlineMedium, color = palette.ink2)
     }
 }

@@ -65,13 +65,16 @@ internal fun VoiceScreen(
     val cloneVoices = clones.filter { it.vendor == provider }
 
     val picked = persona.voice.trim()
-    val current = when (provider) {
-        VoiceVendor.DOUBAO -> picked.takeIf { Voices.vendorOf(it) == provider } ?: Voices.doubaoDefault(persona.gender)
-        VoiceVendor.DOUBAO3 -> picked.takeIf { Voices.vendorOf(it) == provider } ?: Voices.doubao3Default(persona.gender)
-        VoiceVendor.DEEPSEEK -> picked.takeIf { Voices.vendorOf(it) == provider } ?: Voices.deepseekDefault(persona.gender)
-        VoiceVendor.SILICONFLOW -> picked.takeIf { Voices.vendorOf(it) == provider } ?: Voices.defaultVoice(persona.gender)
-        else -> picked.ifBlank { provider.defaultVoice }
+    val fallbackDefault = when (provider) {
+        VoiceVendor.DOUBAO -> Voices.doubaoDefault(persona.gender)
+        VoiceVendor.DOUBAO3 -> Voices.doubao3Default(persona.gender)
+        VoiceVendor.DEEPSEEK -> Voices.deepseekDefault(persona.gender)
+        VoiceVendor.SILICONFLOW -> Voices.defaultVoice(persona.gender)
+        else -> provider.defaultVoice
     }
+    // 显示人设里真实选中的音色；不为了好看换成默认值。
+    val current = picked.ifBlank { fallbackDefault }
+    val voiceMismatch = picked.isNotBlank() && Voices.vendorOf(picked) != provider
 
     val (femaleVoices, maleVoices) = Voices.forVendor(provider)
     val currentGender = Voices.of(current)?.gender
@@ -143,23 +146,66 @@ internal fun VoiceScreen(
             }
         }
 
-        LilySection("音色") {
-            LilyList {
-                listOf(femaleVoices, maleVoices).flatten().forEach { option ->
-                    VoiceRow(
-                        title = option.label,
-                        subtitle = option.id.substringAfterLast(':'),
-                        selected = option.id == current,
-                        onClick = { select(option.id) },
-                    )
+        if (voiceMismatch) {
+            Text(
+                "当前音色不属于${provider.displayName}，请从下面重新选一个；不会自动换成别的音色。",
+                color = palette.danger,
+                fontSize = TypeScale.caption.size,
+                lineHeight = TypeScale.caption.line,
+                modifier = Modifier.padding(horizontal = Space.page, vertical = Space.sm),
+            )
+        }
+
+        val options = femaleVoices + maleVoices
+        if (provider == VoiceVendor.DOUBAO3) {
+            // 3.0 音色多、语种杂：按「中文 / 英语 / 方言」分组，别让人滚七十多行。
+            options.groupBy { it.desc.removePrefix("豆包 3.0 · ") }.forEach { (group, voices) ->
+                LilySection(group) {
+                    LilyList {
+                        voices.forEach { option ->
+                            VoiceRow(
+                                title = option.label,
+                                subtitle = null,
+                                selected = option.id == current,
+                                onClick = { select(option.id) },
+                            )
+                        }
+                    }
                 }
-                cloneVoices.forEach { clone ->
-                    VoiceRow(
-                        title = clone.name,
-                        subtitle = "克隆音色",
-                        selected = clone.uri == current,
-                        onClick = { select(clone.uri) },
-                    )
+            }
+            if (cloneVoices.isNotEmpty()) {
+                LilySection("克隆音色") {
+                    LilyList {
+                        cloneVoices.forEach { clone ->
+                            VoiceRow(
+                                title = clone.name,
+                                subtitle = "克隆音色",
+                                selected = clone.uri == current,
+                                onClick = { select(clone.uri) },
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            LilySection("音色") {
+                LilyList {
+                    options.forEach { option ->
+                        VoiceRow(
+                            title = option.label,
+                            subtitle = option.desc,
+                            selected = option.id == current,
+                            onClick = { select(option.id) },
+                        )
+                    }
+                    cloneVoices.forEach { clone ->
+                        VoiceRow(
+                            title = clone.name,
+                            subtitle = "克隆音色",
+                            selected = clone.uri == current,
+                            onClick = { select(clone.uri) },
+                        )
+                    }
                 }
             }
         }
@@ -179,13 +225,7 @@ internal fun VoiceScreen(
                 LilyTextButton(
                     text = "换成${persona.gender.label}声",
                     onClick = {
-                        val fallback = when (provider) {
-                            VoiceVendor.DOUBAO -> Voices.doubaoDefault(persona.gender)
-                            VoiceVendor.DOUBAO3 -> Voices.doubao3Default(persona.gender)
-                            VoiceVendor.DEEPSEEK -> Voices.deepseekDefault(persona.gender)
-                            else -> Voices.defaultVoice(persona.gender)
-                        }
-                        select(fallback)
+                        select(fallbackDefault)
                     },
                 )
             }
@@ -197,7 +237,7 @@ internal fun VoiceScreen(
                     Modifier.fillMaxWidth().padding(horizontal = Space.xl, vertical = Space.lg),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("慢", color = palette.ink3, fontSize = TypeScale.caption.size)
+                    Text(stringResource(R.string.ui_auto_9aadfb4500), color = palette.ink3, fontSize = TypeScale.caption.size)
                     Slider(
                         value = speed,
                         onValueChange = { speed = ((it * 10).roundToInt() / 10f).coerceIn(0.8f, 1.2f) },
@@ -212,19 +252,30 @@ internal fun VoiceScreen(
                         },
                         modifier = Modifier.weight(1f).padding(horizontal = Space.sm),
                     )
-                    Text("快", color = palette.ink3, fontSize = TypeScale.caption.size)
+                    Text(stringResource(R.string.ui_auto_e6e99d0e57), color = palette.ink3, fontSize = TypeScale.caption.size)
                 }
             }
         }
 
-        LilySection {
-            LilyList {
-                LilyRow(
-                    "克隆我的声音",
-                    value = if (cloneVoices.isEmpty()) "未克隆" else "已克隆 ${cloneVoices.size} 个",
-                    onClick = { onOpenClone?.invoke() },
-                    showChevron = onOpenClone != null,
-                )
+        // 克隆音色只在支持复刻的引擎下有意义；豆包 2.0 只提示需要 3.0，避免克隆完却选不了。
+        if (onOpenClone != null) {
+            LilySection {
+                LilyList {
+                    if (provider.supportsVoiceCloning) {
+                        LilyRow(
+                            "克隆我的声音",
+                            value = if (cloneVoices.isEmpty()) "未克隆" else "已克隆 ${cloneVoices.size} 个",
+                            onClick = { onOpenClone.invoke() },
+                            showChevron = true,
+                        )
+                    } else {
+                        LilyRow(
+                            "克隆我的声音",
+                            value = "需要豆包 3.0",
+                            showChevron = false,
+                        )
+                    }
+                }
             }
         }
 
@@ -251,7 +302,7 @@ internal fun VoiceScreen(
 @Composable
 private fun VoiceRow(
     title: String,
-    subtitle: String,
+    subtitle: String?,
     selected: Boolean,
     onClick: () -> Unit,
 ) {

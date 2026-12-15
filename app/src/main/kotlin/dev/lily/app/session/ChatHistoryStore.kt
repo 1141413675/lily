@@ -31,7 +31,9 @@ class ChatHistoryStore(private val file: File) {
         val items = ArrayList<ChatItem>(rows.length())
         for (i in 0 until rows.length()) {
             val row = rows.optJSONObject(i) ?: continue
-            runCatching { read(row) }.getOrNull()?.let(items::add)
+            // 时间戳单独回填：早期版本没存，读回来 at=0，界面上按"不知道"处理。
+            val at = row.optLong("at")
+            runCatching { read(row) }.getOrNull()?.let { items.add(it.stampedAt(at)) }
         }
         return items
     }
@@ -44,7 +46,11 @@ class ChatHistoryStore(private val file: File) {
      */
     fun save(items: List<ChatItem>): Boolean {
         val rows = JSONArray()
-        items.forEach { item -> runCatching { write(item) }.getOrNull()?.let(rows::put) }
+        items.forEach { item ->
+            runCatching {
+                write(item)?.let { row -> if (item.at > 0) row.put("at", item.at); row }
+            }.getOrNull()?.let(rows::put)
+        }
         return AtomicFile.write(file, rows.toString())
     }
 

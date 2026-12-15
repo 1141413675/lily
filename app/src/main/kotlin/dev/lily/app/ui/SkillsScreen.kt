@@ -36,6 +36,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import dev.lily.app.settings.AppSettings
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -205,6 +208,39 @@ fun SkillsScreen(graph: AppGraph, onBack: (() -> Unit)? = null) {
         title = stringResource(R.string.skills_title),
         onBack = onBack,
     ) {
+        // 「替你操作手机」的预算跟着技能放：技能决定做什么，这里决定一次最多走几步。
+        // 它是 agent 跑手机任务时的上限，跟「怎么说话」无关，所以不放在对话页。
+        val appSettings by graph.settings.settings.collectAsStateWithLifecycle()
+        var stepsText by remember(appSettings.maxSteps) { mutableStateOf(appSettings.maxSteps.toString()) }
+        LilySection("操作手机") {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = Space.sm),
+                verticalArrangement = Arrangement.spacedBy(Space.sm),
+            ) {
+                LilyTextField(
+                    value = stepsText,
+                    onValueChange = { raw ->
+                        stepsText = raw.filter { it.isDigit() }.take(3)
+                        stepsText.toIntOrNull()
+                            ?.takeIf { it in AppSettings.MAX_STEPS_RANGE }
+                            ?.let { n -> graph.settings.save(graph.settings.current.copy(maxSteps = n)) }
+                    },
+                    label = { Text(stringResource(R.string.settings_max_steps)) },
+                    isError = stepsText.toIntOrNull()?.let { it in AppSettings.MAX_STEPS_RANGE } != true,
+                    supportingText = { Text(stringResource(R.string.ui_auto_88fd31275e)) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                )
+                SettingsRow(
+                    title = stringResource(R.string.settings_learn),
+                    trailing = {
+                        LilySwitch(checked = appSettings.learnFromSuccess) {
+                            graph.settings.save(graph.settings.current.copy(learnFromSuccess = it))
+                        }
+                    },
+                )
+            }
+        }
         if (state.loading) {
             // §8：不知道要多久的忙用转圈弧，不造新的进度条动效。
             Column(Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = Space.sm)) {

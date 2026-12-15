@@ -63,10 +63,8 @@ data class AgentProfile(
 }
 
 /**
- * 所有角色的档案。主角色和加进来的人存在同一份列表里，只是视图不同：
- * - [profiles] 是全部（含主角色）；
- * - [agents] 是会话列表里的「加进来的人」，不含主角色；
- * - [primary] 是主角色那一条。
+ * 角色档案。单角色版本只保留主角色这一条；
+ * 旧版多角色文件仍能读入，启动迁移会清掉多余条目，备份也能原样恢复。
  */
 class AgentDirectory internal constructor(
     private val file: File,
@@ -77,8 +75,6 @@ class AgentDirectory internal constructor(
     private var seededPrimary = false
     private val _profiles = MutableStateFlow(load())
     val profiles: StateFlow<List<AgentProfile>> = _profiles.asStateFlow()
-    private val _agents = MutableStateFlow(addedOf(_profiles.value))
-    val agents: StateFlow<List<AgentProfile>> = _agents.asStateFlow()
     private val _primary = MutableStateFlow(primaryOf(_profiles.value))
     val primary: StateFlow<AgentProfile> = _primary.asStateFlow()
 
@@ -101,29 +97,18 @@ class AgentDirectory internal constructor(
     @Synchronized
     fun reload() {
         val previousProfiles = _profiles.value
-        val previousAgents = _agents.value
         val previousPrimary = _primary.value
         loadFailed = false
         seededPrimary = false
         val loaded = load()
         if (loadFailed) {
             _profiles.value = previousProfiles
-            _agents.value = previousAgents
             _primary.value = previousPrimary
             return
         }
         _profiles.value = loaded
-        _agents.value = addedOf(loaded)
         _primary.value = primaryOf(loaded)
         if (seededPrimary) save(loaded)
-    }
-
-    @Synchronized
-    fun create(persona: PersonaSettings): AgentProfile? {
-        val name = persona.nickname.trim()
-        if (name.isEmpty() || name.length > PersonaSettings.MAX_NAME) return null
-        val agent = AgentProfile(UUID.randomUUID().toString(), persona.copy(nickname = name))
-        return agent.takeIf { save(_profiles.value + agent) }
     }
 
     /** 改一个角色的档案；不存在就返回 false。 */
@@ -185,26 +170,6 @@ class AgentDirectory internal constructor(
     fun resetPrimary(): Boolean = update(PRIMARY_ID) {
         it.copy(persona = PersonaSettings(), deletedAt = null)
     }
-
-    /** 已经过了保留期的那些，供启动时清理。 */
-    fun expired(keepMillis: Long, now: Long = System.currentTimeMillis()): List<AgentProfile> =
-        _profiles.value.filter { profile ->
-            val since = profile.deletedAt ?: return@filter false
-            now - since >= keepMillis
-        }
-
-    /** 到期的 id，供启动清理。主角色不进自动清理：角色留在「最近删除」里等用户自己处理。 */
-    fun expiredIds(keepMillis: Long, now: Long = System.currentTimeMillis()): List<String> =
-        _agents.value
-            .filter { profile ->
-                val since = profile.deletedAt ?: return@filter false
-                now - since >= keepMillis
-            }
-            .map { it.id }
-
-    /** 「最近删除」页只列加进来的人；主角色那一行由调用方单独显示。 */
-    fun inTrash(): List<AgentProfile> =
-        _agents.value.filter { it.deletedAt != null }.sortedByDescending { it.deletedAt }
 
     /**
      * 删除的第二段：真正从索引里摘掉。
@@ -291,13 +256,10 @@ class AgentDirectory internal constructor(
             return false
         }
         _profiles.value = profiles
-        _agents.value = addedOf(profiles)
         _primary.value = primaryOf(profiles)
         Persistence.resolved(ISSUE_KEY)
         return true
     }
-
-    private fun addedOf(profiles: List<AgentProfile>) = profiles.filter { it.id != PRIMARY_ID }
 
     private fun primaryOf(profiles: List<AgentProfile>) =
         profiles.firstOrNull { it.id == PRIMARY_ID } ?: seed().copy(id = PRIMARY_ID)

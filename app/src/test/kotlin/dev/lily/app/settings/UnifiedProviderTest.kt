@@ -103,27 +103,6 @@ class UnifiedProviderTest {
     }
 
     @Test
-    fun doubao3FallsBackToSeedTts2First() {
-        // 3.0 失败时先回 2.0（同一套火山语音 Key），2.0 没配才退硅基。
-        val settings = form(mode = ProvisioningMode.UNIFIED, apiKey = "ark-test").copy(
-            unified = form(mode = ProvisioningMode.UNIFIED).unified.copy(voiceApiKey = "voice-test"),
-        ).toSettings()!!
-        val runtime = RuntimeCapabilities(settings)
-        val persona = dev.lily.app.persona.PersonaSettings()
-        val fallback = runtime.ttsFallback(persona.voice, persona.gender)
-        assertEquals(VoiceVendor.DOUBAO, fallback?.vendor)
-        assertEquals("voice-test", fallback?.apiKey)
-        assertEquals(VoiceSettings.DOUBAO_BASE_URL, fallback?.baseUrl)
-        assertEquals(VoiceSettings.DOUBAO_RESOURCE_ID, fallback?.resourceId)
-        // 2.0 的音色不能是 3.0 的 id。
-        assertTrue(
-            fallback?.voice?.endsWith("_uranus_bigtts") == true &&
-                fallback.voice?.contains("_v3_") == false,
-            "回落音色要映射回 2.0，实际是 ${fallback?.voice}",
-        )
-    }
-
-    @Test
     fun deepSeekUnifiedTakesOverVoiceWithItsOwnKey() {
         // DeepSeek 包连语音一起换：合成与识别都用它自家的接口，同一把模型密钥。
         val settings = form(mode = ProvisioningMode.UNIFIED, vendor = ModelVendor.DEEPSEEK).toSettings()!!

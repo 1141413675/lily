@@ -332,7 +332,7 @@ enum class ModelVendor(
      * 看出哪个支持看图，所以操作模型在这里仍给全量，由界面提示用户按厂商文档挑。
      */
     fun modelsFor(purpose: ModelPurpose): List<String> = when (purpose) {
-        ModelPurpose.CHAT -> models
+        ModelPurpose.CHAT, ModelPurpose.BACKGROUND -> models
         // 操作模型要读屏，必须是能看图的；DeepSeek 只有 flash 带图。
         ModelPurpose.OPERATOR -> if (this == DEEPSEEK) listOf("deepseek-flash") else models
         ModelPurpose.IMAGE -> imageModels

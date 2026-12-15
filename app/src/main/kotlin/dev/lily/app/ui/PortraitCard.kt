@@ -1,4 +1,6 @@
 package dev.lily.app.ui
+import androidx.compose.ui.res.stringResource
+import dev.lily.app.R
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -109,15 +111,15 @@ fun PortraitAvatar(
 fun rememberPortraitPicker(graph: AppGraph, store: PortraitStore = graph.portrait): () -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+    var pending by remember { mutableStateOf<Uri?>(null) }
+
+    fun save(bitmap: Bitmap) {
         scope.launch {
             withContext(Dispatchers.IO) {
                 runCatching {
-                    val square = decodeSquare(context, uri, 512)
                     val tmp = File(context.cacheDir, "avatar-${System.currentTimeMillis()}.jpg")
                     try {
-                        tmp.outputStream().use { out -> square.compress(Bitmap.CompressFormat.JPEG, 92, out) }
+                        tmp.outputStream().use { out -> bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out) }
                         store.saveAvatar(tmp)
                     } finally {
                         tmp.delete()
@@ -125,6 +127,21 @@ fun rememberPortraitPicker(graph: AppGraph, store: PortraitStore = graph.portrai
                 }
             }
         }
+    }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) pending = uri
+    }
+    // 选完先进裁剪页：直接居中裁方会把偏在一边的脸切掉，取景交给用户自己挪。
+    pending?.let { uri ->
+        AvatarCropDialog(
+            uri = uri,
+            onCancel = { pending = null },
+            onConfirm = { bitmap ->
+                pending = null
+                save(bitmap)
+            },
+        )
     }
     return {
         picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -142,18 +159,18 @@ fun PortraitCard(graph: AppGraph, store: PortraitStore = graph.portrait) {
     val scope = rememberCoroutineScope()
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var pending by remember { mutableStateOf<Uri?>(null) }
 
-    fun import(uri: Uri) {
+    fun import(bitmap: Bitmap) {
         if (saving) return
         saving = true
         error = null
         scope.launch {
             val ok = withContext(Dispatchers.IO) {
                 runCatching {
-                    val square = decodeSquare(context, uri, 512)
                     val tmp = File.createTempFile("avatar-", ".jpg", context.cacheDir)
                     try {
-                        tmp.outputStream().use { out -> square.compress(Bitmap.CompressFormat.JPEG, 92, out) }
+                        tmp.outputStream().use { out -> bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out) }
                         store.saveAvatar(tmp)
                     } finally {
                         tmp.delete()
@@ -166,7 +183,19 @@ fun PortraitCard(graph: AppGraph, store: PortraitStore = graph.portrait) {
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        uri?.let(::import)
+        if (uri != null) pending = uri
+    }
+
+    // 和「我的」头像同一套取景：偏在一边的脸自己挪，不替用户居中切。
+    pending?.let { uri ->
+        AvatarCropDialog(
+            uri = uri,
+            onCancel = { pending = null },
+            onConfirm = { bitmap ->
+                pending = null
+                import(bitmap)
+            },
+        )
     }
 
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -174,7 +203,7 @@ fun PortraitCard(graph: AppGraph, store: PortraitStore = graph.portrait) {
             Modifier.fillMaxWidth().padding(Space.lg),
             verticalArrangement = Arrangement.spacedBy(Space.sm),
         ) {
-            Text("现在的样子", style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(R.string.ui_auto_c1de62d507), style = MaterialTheme.typography.titleSmall)
             Row(horizontalArrangement = Arrangement.spacedBy(Space.lg), verticalAlignment = Alignment.CenterVertically) {
                 PortraitAvatar(graph, SizeTokens.avatarProfile, store = store)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {

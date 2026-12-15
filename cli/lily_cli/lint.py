@@ -21,7 +21,7 @@ DEEPLINK_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://\S+$")
 # FlowParser.kt PACKAGE_NAME: two or more dot-separated Java identifiers
 PACKAGE_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$")
 CHANNELS = ("api", "cli", "deeplink", "gui", "deeplink-then-gui", "mixed", "chat")
-KEYS = ("name", "description", "apps", "channel", "confirm_before", "memory", "deeplinks")
+KEYS = ("name", "title", "description", "apps", "channel", "confirm_before", "memory", "deeplinks")
 STEP_KINDS = ("launch", "deeplink", "ai", "confirm", "tap", "type", "wait", "assert")
 MAX_WAIT_MILLIS = 600000
 _LONG_RE = re.compile(r"^[+-]?[0-9]+$")

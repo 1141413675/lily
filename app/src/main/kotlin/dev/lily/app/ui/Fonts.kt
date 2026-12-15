@@ -15,11 +15,3 @@ val LilySans = FontFamily(
     Font(R.font.noto_sans_sc_semibold, FontWeight.SemiBold),
     Font(R.font.noto_sans_sc_semibold, FontWeight.Bold),
 )
-
-/**
- * 签名用毛笔行书（Zhi Mang Xing，SIL OFL 1.1，许可在 `assets/licenses/zhimangxing-OFL.txt`）。
- * 只用在转账支票的「签名」一笔上，突出手写感。
- */
-val LilySign = FontFamily(
-    Font(R.font.zhimangxing_regular, FontWeight.Normal),
-)

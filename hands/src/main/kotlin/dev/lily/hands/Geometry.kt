@@ -4,6 +4,7 @@ import dev.lily.api.Bounds
 import dev.lily.api.Point
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /** A pixel rectangle in screen coordinates (same convention as android.graphics.Rect). */
 data class PxRect(val left: Int, val top: Int, val right: Int, val bottom: Int) {
@@ -47,14 +48,28 @@ object Coordinates {
 
 /** Size calculation for the downscaled screenshot sent to the operator model. */
 object ScreenshotScaling {
-    const val DEFAULT_LONG_EDGE = 1280
+    /**
+     * Budget in pixels rather than a long-edge cap: phones are 20:9 or taller, so capping the long
+     * edge squeezes the width hard (1264x2800 would leave only 578px wide) and small controls become
+     * unreadable exactly when the node tree cannot name them. [MAX_LONG_EDGE] still guards against
+     * absurd aspect ratios.
+     */
+    const val DEFAULT_MAX_PIXELS = 2_000_000
+    const val MAX_LONG_EDGE = 4096
 
-    /** Target size keeping the aspect ratio, long edge at most [maxLongEdge]; never upscales. */
-    fun targetSize(widthPx: Int, heightPx: Int, maxLongEdge: Int = DEFAULT_LONG_EDGE): Pair<Int, Int> {
+    /** Target size keeping the aspect ratio within [maxPixels] and [maxLongEdge]; never upscales. */
+    fun targetSize(
+        widthPx: Int,
+        heightPx: Int,
+        maxPixels: Int = DEFAULT_MAX_PIXELS,
+        maxLongEdge: Int = MAX_LONG_EDGE,
+    ): Pair<Int, Int> {
         require(widthPx > 0 && heightPx > 0) { "empty image: ${widthPx}x$heightPx" }
+        val area = widthPx.toLong() * heightPx
+        if (area <= maxPixels && max(widthPx, heightPx) <= maxLongEdge) return widthPx to heightPx
+        var scale = sqrt(maxPixels.toDouble() / area).coerceAtMost(1.0)
         val long = max(widthPx, heightPx)
-        if (long <= maxLongEdge) return widthPx to heightPx
-        val scale = maxLongEdge.toDouble() / long
+        if (long * scale > maxLongEdge) scale = maxLongEdge.toDouble() / long
         return max(1, (widthPx * scale).roundToInt()) to max(1, (heightPx * scale).roundToInt())
     }
 

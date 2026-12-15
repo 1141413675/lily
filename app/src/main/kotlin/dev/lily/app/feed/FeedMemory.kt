@@ -3,7 +3,6 @@ package dev.lily.app.feed
 import dev.lily.api.ChatMessage
 import dev.lily.api.ChatRequest
 import dev.lily.api.MemoryStore
-import dev.lily.api.ModelRole
 import dev.lily.api.Note
 import dev.lily.api.Observation
 import dev.lily.app.settings.RoleSettings
@@ -110,7 +109,7 @@ class FeedMemory(
                 ChatMessage.user("用户的动态：$body"),
             ),
         )
-        val raw = llm.create(settings.runtime.chatModel(ModelRole.CHAT).copy(temperature = ModelTuning.MEMORY)).complete(request).text
+        val raw = llm.create(settings.runtime.backgroundModel().copy(temperature = ModelTuning.MEMORY)).complete(request).text
         return parseFacts(raw)
     }
 

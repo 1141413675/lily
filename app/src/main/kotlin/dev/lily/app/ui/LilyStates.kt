@@ -1,4 +1,6 @@
 package dev.lily.app.ui
+import androidx.compose.ui.res.stringResource
+import dev.lily.app.R
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -69,9 +71,9 @@ internal fun LilyEmptyState(
             )
         }
         if (onAction != null && actionLabel != null) {
-            TextButton(onClick = onAction, modifier = Modifier.tapTarget()) {
-                Text(actionLabel)
-            }
+            // 空态里的动作原来用 TextButton，主色就是 ink，看着跟正文一样，不像能点的。
+            // 换成次级按钮：surface2 底 + 48dp 高，一眼看出是按钮。
+            LilySecondaryButton(onClick = onAction, text = actionLabel, modifier = Modifier.padding(top = Space.xs))
         }
     }
     if (card) {
@@ -115,7 +117,7 @@ internal fun LilyErrorState(    text: String,
             textAlign = TextAlign.Center,
         )
         if (onRetry != null) {
-            TextButton(onClick = onRetry, modifier = Modifier.tapTarget()) { Text("重试") }
+            TextButton(onClick = onRetry, modifier = Modifier.tapTarget()) { Text(stringResource(R.string.ui_auto_e2d53a6d3a)) }
         }
     }
     if (card) {

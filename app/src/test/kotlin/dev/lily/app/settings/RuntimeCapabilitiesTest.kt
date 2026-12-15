@@ -161,4 +161,84 @@ class RuntimeCapabilitiesTest {
         assertEquals(ModelVendor.ARK.baseUrl, image.baseUrl)
         assertEquals("", image.model)
     }
+
+    @Test
+    fun `后台模型未配置时沿用聊天模型`() {
+        val chat = ModelSettings(
+            baseUrl = "https://example.com/v1",
+            model = "chat-model",
+            apiKey = "sk-chat",
+            vendor = ModelVendor.CUSTOM,
+        )
+        val runtime = RuntimeCapabilities(AppSettings(chat = chat))
+        assertEquals("chat-model", runtime.backgroundModel().model)
+        assertEquals("sk-chat", runtime.backgroundModel().apiKey)
+    }
+
+    @Test
+    fun `后台模型单独配置后只影响后台任务`() {
+        val chat = ModelSettings(
+            baseUrl = "https://example.com/v1",
+            model = "chat-model",
+            apiKey = "sk-chat",
+            vendor = ModelVendor.CUSTOM,
+        )
+        val background = ModelSettings(
+            baseUrl = "https://background.example/v1",
+            model = "small-model",
+            apiKey = "sk-bg",
+            vendor = ModelVendor.CUSTOM,
+        )
+        val runtime = RuntimeCapabilities(AppSettings(chat = chat, background = background))
+        assertEquals("small-model", runtime.backgroundModel().model)
+        assertEquals("https://background.example/v1", runtime.backgroundModel().baseUrl)
+        assertEquals("sk-bg", runtime.backgroundModel().apiKey)
+        assertEquals("chat-model", runtime.chatModel().model)
+    }
+
+    @Test
+    fun `整包模式下后台模型复用整包聊天模型`() {
+        val runtime = RuntimeCapabilities(
+            AppSettings(
+                provisioning = ProvisioningMode.UNIFIED,
+                unified = UnifiedProvider(vendor = ModelVendor.ARK, apiKey = "ark-key"),
+                background = ModelSettings(
+                    baseUrl = "https://background.example/v1",
+                    model = "should-not-be-used",
+                    apiKey = "sk-bg",
+                    vendor = ModelVendor.CUSTOM,
+                ),
+            ),
+        )
+        assertEquals(runtime.chatModel().model, runtime.backgroundModel().model)
+        assertEquals(runtime.chatModel().baseUrl, runtime.backgroundModel().baseUrl)
+    }
+
+    @Test
+    fun `整包模式下单独选的后台模型会生效`() {
+        val runtime = RuntimeCapabilities(
+            AppSettings(
+                provisioning = ProvisioningMode.UNIFIED,
+                unified = UnifiedProvider(
+                    vendor = ModelVendor.ARK,
+                    apiKey = "ark-key",
+                    backgroundModel = "doubao-seed-2-0-mini-260428",
+                ),
+            ),
+        )
+        assertEquals("doubao-seed-2-0-mini-260428", runtime.backgroundModel().model)
+        assertEquals(runtime.chatModel().baseUrl, runtime.backgroundModel().baseUrl)
+        assertEquals("ark-key", runtime.backgroundModel().apiKey)
+    }
+
+    @Test
+    fun `整包模式下不填后台模型就跟随聊天模型`() {
+        val runtime = RuntimeCapabilities(
+            AppSettings(
+                provisioning = ProvisioningMode.UNIFIED,
+                unified = UnifiedProvider(vendor = ModelVendor.ARK, apiKey = "ark-key"),
+            ),
+        )
+        assertEquals(runtime.chatModel().model, runtime.backgroundModel().model)
+    }
 }

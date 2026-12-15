@@ -1,4 +1,5 @@
 package dev.lily.app.memory
+import dev.lily.app.diagnostics.FailureLog
 
 import dev.lily.api.MemoryStore
 import dev.lily.api.SearchHit
@@ -72,7 +73,7 @@ internal class HybridMemoryStore(
                 } == true
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) { FailureLog.record("memory-index", e)
                 // The next eligible lookup can retry without holding up the current reply.
             } finally {
                 finishRefresh(pass, completed)
@@ -95,7 +96,7 @@ internal class HybridMemoryStore(
             }.orEmpty().filter { it.score >= MIN_SIMILARITY }
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) { FailureLog.record("memory-index", e)
             emptyList()
         }
 

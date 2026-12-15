@@ -1,4 +1,5 @@
 package dev.lily.app.ui
+import androidx.compose.ui.res.stringResource
 
 import android.content.ContentValues
 import android.content.Context
@@ -24,14 +25,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Call
-import androidx.compose.material.icons.outlined.CardGiftcard
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Mood
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.PhotoLibrary
-import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.ButtonDefaults
@@ -176,7 +175,7 @@ internal fun StickerTray(
     }
 }
 
-/** 加号面板：语音、视频、相册、拍照、礼物、转账、表情。 */
+/** 加号面板：语音、视频、相册、拍照、表情。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AttachTray(
@@ -184,8 +183,6 @@ internal fun AttachTray(
     onVideoCall: () -> Unit,
     onGallery: () -> Unit,
     onCamera: () -> Unit,
-    onGift: () -> Unit,
-    onTransfer: () -> Unit,
     onStickers: () -> Unit,
 ) {
     val palette = LocalLilyPalette.current
@@ -199,8 +196,6 @@ internal fun AttachTray(
             TrayAction(Icons.Outlined.Videocam, "视频", onVideoCall)
             TrayAction(Icons.Outlined.PhotoLibrary, "图片", onGallery)
             TrayAction(Icons.Outlined.PhotoCamera, "拍摄", onCamera)
-            TrayAction(Icons.Outlined.CardGiftcard, "礼物", onGift)
-            TrayAction(Icons.Outlined.SwapHoriz, "转账", onTransfer)
             TrayAction(Icons.Outlined.Mood, "表情", onStickers)
         }
     }
@@ -347,14 +342,14 @@ internal fun StickerLibraryScreen(
         LilyDialogFrame(
             title = "表情分组",
             onDismiss = { groupDialog = false },
-            confirm = { TextButton(onClick = { groupDialog = false; creatingGroup = true }) { Text("新建分组") } },
-            dismiss = { TextButton(onClick = { groupDialog = false }) { Text("关闭") } },
+            confirm = { TextButton(onClick = { groupDialog = false; creatingGroup = true }) { Text(stringResource(R.string.ui_auto_fa4ff6b10e)) } },
+            dismiss = { TextButton(onClick = { groupDialog = false }) { Text(stringResource(R.string.ui_auto_6c14bd7f6f)) } },
         ) {
             Column(Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
                 store.editableGroups().forEach { group ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(group.name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { groupDialog = false; renamingGroup = group }) { Text("改名") }
+                        TextButton(onClick = { groupDialog = false; renamingGroup = group }) { Text(stringResource(R.string.ui_auto_4d91317639)) }
                     }
                 }
             }
@@ -425,18 +420,18 @@ private fun StickerEditDialog(
         title = "编辑表情",
         onDismiss = { onUpdate(name, meaning); onDismiss() },
         confirm = {
-            TextButton(onClick = { onUpdate(name, meaning); onDismiss() }) { Text("完成") }
+            TextButton(onClick = { onUpdate(name, meaning); onDismiss() }) { Text(stringResource(R.string.ui_auto_33246f6a5e)) }
         },
         dismiss = {
             TextButton(onClick = onDelete) {
-                Text("删除", color = palette.danger)
+                Text(stringResource(R.string.ui_auto_3755f56f2f), color = palette.danger)
             }
         },
     ) {
         LilyTextField(
             value = name,
             onValueChange = { name = it.take(10) },
-            placeholder = { Text("名字", color = palette.ink3) },
+            placeholder = { Text(stringResource(R.string.ui_auto_364bd1bf05), color = palette.ink3) },
             singleLine = true,
             textStyle = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.fillMaxWidth(),
@@ -444,7 +439,7 @@ private fun StickerEditDialog(
         LilyTextField(
             value = meaning,
             onValueChange = { meaning = it.take(StickerStore.MAX_MEANING) },
-            placeholder = { Text("含义，比如 被夸的时候用", color = palette.ink3) },
+            placeholder = { Text(stringResource(R.string.ui_auto_b7ef8493bc), color = palette.ink3) },
             singleLine = true,
             textStyle = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.fillMaxWidth(),
@@ -455,7 +450,7 @@ private fun StickerEditDialog(
             fontSize = TypeScale.caption.size,
             lineHeight = TypeScale.caption.line,
         )
-        Text("分组", color = palette.ink2, fontSize = TypeScale.label.size, lineHeight = TypeScale.label.line)
+        Text(stringResource(R.string.ui_auto_97d8a6c05b), color = palette.ink2, fontSize = TypeScale.label.size, lineHeight = TypeScale.label.line)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
             groups.forEach { group ->
                 LilyChip(
@@ -465,7 +460,7 @@ private fun StickerEditDialog(
                 )
             }
         }
-        Text("标签", color = palette.ink2, fontSize = TypeScale.label.size, lineHeight = TypeScale.label.line)
+        Text(stringResource(R.string.ui_auto_ae0a7afece), color = palette.ink2, fontSize = TypeScale.label.size, lineHeight = TypeScale.label.line)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
             options.forEach { t ->
                 LilyChip(
@@ -497,7 +492,7 @@ private fun StickerTile(path: String, modifier: Modifier, onClick: () -> Unit) {
             modifier = Modifier.fillMaxSize().padding(Space.sm),
             loading = {},
             error = {
-                Text("表情已删除", style = CaptionTextStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.ui_auto_8e4e2b2fef), style = CaptionTextStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
             },
         )
     }
@@ -514,13 +509,13 @@ internal fun ImageViewer(path: String, onClose: () -> Unit, onSave: () -> Unit, 
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.96f)).clickable(onClick = onClose)) {
         Column(Modifier.statusBarsPadding().fillMaxSize().padding(start = Space.xl, end = Space.xl, top = Space.xl)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("图片", style = MaterialTheme.typography.titleSmall, color = Color.White, modifier = Modifier.weight(1f))
-                Text("关闭", style = MaterialTheme.typography.labelMedium, color = Color.White,
+                Text(stringResource(R.string.ui_auto_be8da62ea1), style = MaterialTheme.typography.titleSmall, color = Color.White, modifier = Modifier.weight(1f))
+                Text(stringResource(R.string.ui_auto_6c14bd7f6f), style = MaterialTheme.typography.labelMedium, color = Color.White,
                     modifier = Modifier.clickable(onClick = onClose))
             }
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 if (painterState is AsyncImagePainter.State.Error) {
-                    Text("图片已删除", style = MaterialTheme.typography.bodyMedium, color = Color.White)
+                    Text(stringResource(R.string.ui_auto_0a7d88a554), style = MaterialTheme.typography.bodyMedium, color = Color.White)
                 } else {
                     Image(painter, contentDescription = "大图", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
                 }
@@ -539,7 +534,7 @@ internal fun ImageViewer(path: String, onClose: () -> Unit, onSave: () -> Unit, 
                     ),
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
                     contentPadding = PaddingValues(horizontal = Space.sm),
-                ) { Text("保存到相册", style = MaterialTheme.typography.labelSmall) }
+                ) { Text(stringResource(R.string.ui_auto_f32a9c43f6), style = MaterialTheme.typography.labelSmall) }
                 OutlinedButton(
                     onClick = { confirmDelete = true },
                     modifier = Modifier.weight(1f).heightIn(min = SizeTokens.touchTarget),
@@ -550,7 +545,7 @@ internal fun ImageViewer(path: String, onClose: () -> Unit, onSave: () -> Unit, 
                     ),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
                     contentPadding = PaddingValues(horizontal = Space.sm),
-                ) { Text("删除", style = MaterialTheme.typography.labelSmall) }
+                ) { Text(stringResource(R.string.ui_auto_3755f56f2f), style = MaterialTheme.typography.labelSmall) }
             }
         }
     }

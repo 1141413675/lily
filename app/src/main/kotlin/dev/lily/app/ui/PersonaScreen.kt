@@ -567,7 +567,7 @@ private fun VoiceNoticeCard(text: String, onChoose: () -> Unit) {
                 color = palette.accentOnSoft,
             )
             Text(text, style = MaterialTheme.typography.bodySmall, color = palette.accentOnSoft)
-            TextButton(onClick = onChoose) { Text("换一个 3.0 音色") }
+            TextButton(onClick = onChoose) { Text(stringResource(R.string.ui_auto_5cd5d3eaee)) }
         }
     }
 }
@@ -583,7 +583,7 @@ private fun Voice3PickerDialog(
     val palette = LocalLilyPalette.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("换一个 3.0 音色") },
+        title = { Text(stringResource(R.string.ui_auto_5cd5d3eaee)) },
         text = {
             Column(
                 Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
@@ -607,6 +607,6 @@ private fun Voice3PickerDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.ui_auto_4d0b4688c7)) } },
     )
 }

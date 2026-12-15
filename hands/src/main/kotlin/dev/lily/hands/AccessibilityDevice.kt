@@ -284,11 +284,16 @@ class AccessibilityDevice(
         val p = point ?: return ActionResult(false, "tap needs nodeId or point")
         val (w, h) = displaySize(service)
         val (x, y) = Coordinates.denormalize(p, w, h)
-        return pressAt(service, x, y, durationMs, "(${p.x},${p.y})")
+        // 归一化坐标和实际像素都记进结果，测失败时能分清是模型落点偏了还是手势没派发出去。
+        return pressAt(service, x, y, durationMs, "(${p.x},${p.y})->px(${x.toInt()},${y.toInt()})")
     }
 
     private suspend fun pressAt(service: LilyAccessibilityService, x: Float, y: Float, durationMs: Long, what: String): ActionResult {
-        val path = Path().apply { moveTo(x, y) }
+        // 只有一个点的 Path 在部分定制 ROM 上不会被当成点击：给 1px 位移让路径有长度，落点几乎不变。
+        val path = Path().apply {
+            moveTo(x, y)
+            lineTo(x + 1f, y)
+        }
         return gestureResult(service, path, durationMs, "press $what")
     }
 

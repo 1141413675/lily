@@ -45,6 +45,7 @@ import dev.lily.app.R
 import dev.lily.app.dream.DreamConfig
 import dev.lily.app.dream.DreamDay
 import dev.lily.app.dream.DreamItem
+import dev.lily.app.dream.DreamRun
 import dev.lily.app.dream.DreamTypes
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,6 +59,8 @@ data class DreamState(
     val days: List<DreamDay> = emptyList(),
     val loading: Boolean = true,
     val failed: Boolean = false,
+    /** 上一次做完的结果：跳过/失败的原因、以及拦下几条重复。 */
+    val lastRun: DreamRun? = null,
 )
 
 private class DreamViewModel(private val conversation: AppGraph.Conversation) : ViewModel() {
@@ -73,12 +76,13 @@ private class DreamViewModel(private val conversation: AppGraph.Conversation) : 
         viewModelScope.launch {
             _state.update { it.copy(loading = it.days.isEmpty(), failed = false) }
             val config = conversation.dreamStore.config()
+            val lastRun = conversation.dreamStore.lastRun()
             runCatching { conversation.dreamStore.days() }
                 .onSuccess { days ->
-                    _state.update { it.copy(config = config, days = days, loading = false) }
+                    _state.update { it.copy(config = config, days = days, loading = false, lastRun = lastRun) }
                 }
                 .onFailure {
-                    _state.update { it.copy(config = config, loading = false, failed = true) }
+                    _state.update { it.copy(config = config, loading = false, failed = true, lastRun = lastRun) }
                 }
         }
     }
@@ -162,10 +166,20 @@ internal fun DreamScreen(conversation: AppGraph.Conversation, onBack: () -> Unit
                     ),
                     modifier = Modifier.fillMaxWidth().padding(start = Space.page, end = Space.page, top = Space.xxl),
                 )
-                pending.isEmpty() -> LilyEmptyState(
-                    text = stringResource(R.string.dream_night_empty_none),
-                    modifier = Modifier.fillMaxWidth().padding(start = Space.page, end = Space.page, top = Space.xxl),
-                )
+                pending.isEmpty() -> {
+                    // 全被拦下也算「想过了」，只是没有新的。别只显示「没有」——
+                    // 昨晚想到一堆、全撞了已有的记录，和昨晚什么都没想，不是一回事。
+                    val blocked = state.lastRun?.blocked ?: 0
+                    LilyEmptyState(
+                        text = stringResource(R.string.dream_night_empty_none),
+                        detail = if (blocked > 0) {
+                            stringResource(R.string.dream_night_blocked, blocked)
+                        } else {
+                            null
+                        },
+                        modifier = Modifier.fillMaxWidth().padding(start = Space.page, end = Space.page, top = Space.xxl),
+                    )
+                }
                 else -> {
                     Column(
                         Modifier.fillMaxWidth().padding(start = Space.page, end = Space.page, top = Space.xl),
@@ -184,6 +198,17 @@ internal fun DreamScreen(conversation: AppGraph.Conversation, onBack: () -> Unit
                             lineHeight = TypeScale.caption.line,
                             modifier = Modifier.padding(top = Space.xs),
                         )
+                        // 关于他本人的那几条，这里不重复存——说出来，别让人以为漏了。
+                        val blocked = state.lastRun?.blocked ?: 0
+                        if (blocked > 0) {
+                            Text(
+                                stringResource(R.string.dream_night_blocked, blocked),
+                                color = palette.ink3,
+                                fontSize = TypeScale.caption.size,
+                                lineHeight = TypeScale.caption.line,
+                                modifier = Modifier.padding(top = Space.xs),
+                            )
+                        }
                     }
                     LilySection {
                         Column(verticalArrangement = Arrangement.spacedBy(Space.lg)) {

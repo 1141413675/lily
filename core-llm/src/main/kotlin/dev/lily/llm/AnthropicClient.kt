@@ -25,6 +25,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -68,6 +69,10 @@ class AnthropicClient(
     @Volatile
     private var thinkingRejected = false
 
+    /** 端点拒过 cache_control（多见于兼容代理）之后退回纯字符串 system。 */
+    @Volatile
+    private var cacheRejected = false
+
     override suspend fun complete(request: ChatRequest): ChatResponse {
         var attempt = 0
         while (true) {
@@ -83,6 +88,10 @@ class AnthropicClient(
             if (result.code in 200..299) return parseResponse(result.body)
             if (result.code == 400 && !thinkingRejected && result.body.contains("thinking") && request.thinking != null) {
                 thinkingRejected = true
+                continue
+            }
+            if (result.code == 400 && !cacheRejected && rejectsCacheControl(result.body)) {
+                cacheRejected = true
                 continue
             }
             val providerCode = providerCode(result.body)
@@ -121,6 +130,10 @@ class AnthropicClient(
                     val body = withContext(Dispatchers.IO) { r.body?.string().orEmpty() }
                     if (r.code == 400 && !thinkingRejected && body.contains("thinking") && request.thinking != null) {
                         thinkingRejected = true
+                        return@use
+                    }
+                    if (r.code == 400 && !cacheRejected && rejectsCacheControl(body)) {
+                        cacheRejected = true
                         return@use
                     }
                     val providerCode = providerCode(body)
@@ -186,7 +199,29 @@ class AnthropicClient(
             .filter { it.role == ChatRole.SYSTEM }
             .joinToString("\n\n") { it.text }
             .trim()
-        if (system.isNotEmpty()) put("system", system)
+        if (system.isNotEmpty()) {
+            val prefixChars = request.cachePrefixChars.coerceIn(0, system.length)
+            val prefix = system.take(prefixChars).trimEnd()
+            if (prefix.isNotEmpty() && !cacheRejected && LlmCapabilities.supports(config, LlmFeature.PROMPT_CACHE)) {
+                // 显式断点：缓存 tools + 人设/技能/规则这一整段，易变上下文放在断点之后。
+                val rest = system.drop(prefixChars).trimStart()
+                put("system", buildJsonArray {
+                    addJsonObject {
+                        put("type", "text")
+                        put("text", prefix)
+                        putJsonObject("cache_control") { put("type", "ephemeral") }
+                    }
+                    if (rest.isNotEmpty()) {
+                        addJsonObject {
+                            put("type", "text")
+                            put("text", rest)
+                        }
+                    }
+                })
+            } else {
+                put("system", system)
+            }
+        }
         putJsonArray("messages") {
             anthropicMessages(request.messages).forEach { (role, blocks) ->
                 addJsonObject {
@@ -451,6 +486,9 @@ class AnthropicClient(
         val error = (json.parseToJsonElement(body) as? JsonObject)?.get("error") as? JsonObject
         error?.string("type")
     }.getOrNull()
+
+    private fun rejectsCacheControl(body: String): Boolean =
+        body.contains("cache_control", ignoreCase = true) || body.contains("prompt caching", ignoreCase = true)
 
     private fun redact(text: String): String =
         if (config.apiKey.isBlank()) text else text.replace(config.apiKey, "***")

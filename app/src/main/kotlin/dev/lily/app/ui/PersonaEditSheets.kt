@@ -1,4 +1,6 @@
 package dev.lily.app.ui
+import androidx.compose.ui.res.stringResource
+import dev.lily.app.R
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -150,7 +152,7 @@ internal fun PersonaEditSheet(
                     ) {
                         PortraitAvatar(graph, 56.dp, store = portraitStore)
                         TextButton(onClick = pickAvatar, modifier = Modifier.height(SizeTokens.touchTarget)) {
-                            Text("换一张")
+                            Text(stringResource(R.string.ui_auto_e656beb0bd))
                         }
                     }
                     SheetField(
@@ -192,7 +194,7 @@ internal fun PersonaEditSheet(
                                         birthdayDay = null,
                                     )
                                 },
-                            ) { Text("清除") }
+                            ) { Text(stringResource(R.string.ui_auto_7b15e5e8e7)) }
                         }
                     }
                     SheetField(
@@ -299,10 +301,10 @@ internal fun PersonaEditSheet(
                         )
                     }
                     showDatePicker = false
-                }) { Text("确定") }
+                }) { Text(stringResource(R.string.ui_auto_f526c89937)) }
             },
             dismissButton = {
-                TextButton(onClick = { showDatePicker = false }) { Text("取消") }
+                TextButton(onClick = { showDatePicker = false }) { Text(stringResource(R.string.ui_auto_4d0b4688c7)) }
             },
         ) {
             DatePicker(state = dateState)

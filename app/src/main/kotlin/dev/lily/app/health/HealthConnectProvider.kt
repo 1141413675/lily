@@ -11,7 +11,6 @@ import androidx.health.connect.client.records.OxygenSaturationRecord
 import androidx.health.connect.client.records.RestingHeartRateRecord
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
-import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
@@ -45,6 +44,9 @@ class HealthConnectProvider(private val context: Context) : HealthProvider {
         }
     }
 
+    /** 设备上是否装了可用的 Health Connect（不看授权）。 */
+    fun installed(): Boolean = client != null
+
     /** 这一路当前能不能用：装了 Health Connect，且用户授了权。 */
     override suspend fun available(): Boolean {
         val c = client ?: return false
@@ -64,6 +66,12 @@ class HealthConnectProvider(private val context: Context) : HealthProvider {
 
     override suspend fun read(date: String): HealthSnapshot {
         val c = client ?: return HealthSnapshot(date, emptyList(), HealthSource.HEALTH_CONNECT.id)
+        // 没授权就不要去问系统：每种数据类型都会抛一次 SecurityException，
+        // 八条挨个抛一遍，Today 页启动会被白白拖慢好几秒。
+        val granted = grantedPermissions()
+        if (granted.none { it in READ_PERMISSIONS }) {
+            return HealthSnapshot(date, emptyList(), HealthSource.HEALTH_CONNECT.id)
+        }
         val day = runCatching { LocalDate.parse(date) }.getOrElse { LocalDate.now() }
         val zone = ZoneId.systemDefault()
         val start = day.atStartOfDay(zone).toInstant()
@@ -72,63 +80,77 @@ class HealthConnectProvider(private val context: Context) : HealthProvider {
         val metrics = mutableListOf<HealthMetric>()
 
         // 步数用聚合接口：多个 App 会写同一段时间的步数，直接求和会重复计数。
-        runCatching {
-            val res = c.aggregate(
-                AggregateRequest(
-                    metrics = setOf(StepsRecord.COUNT_TOTAL),
-                    timeRangeFilter = filter,
-                ),
-            )
-            val total = res[StepsRecord.COUNT_TOTAL] ?: 0L
-            if (total > 0) metrics += HealthMetric.Steps(total)
-        }.onFailure { Log.w(TAG, "aggregate steps failed: ${it.message}") }
-
-        readAll<HeartRateRecord>(c, filter)?.let { records ->
-            val samples = records.flatMap { r -> r.samples.map { it.beatsPerMinute.toInt() } }
-            if (samples.isNotEmpty()) metrics += HealthMetric.HeartRates(samples)
-        }
-        readAll<RestingHeartRateRecord>(c, filter)?.let { records ->
-            val bpm = records.maxOfOrNull { it.beatsPerMinute }?.toInt()
-            if (bpm != null) metrics += HealthMetric.RestingHeartRate(bpm)
-        }
-        readAll<BloodPressureRecord>(c, filter)?.let { records ->
-            records.lastOrNull()?.let {
-                metrics += HealthMetric.BloodPressure(
-                    HealthUnits.mmHg(it.systolic),
-                    HealthUnits.mmHg(it.diastolic),
+        if (HealthPermission.getReadPermission(StepsRecord::class) in granted) {
+            runCatching {
+                val res = c.aggregate(
+                    AggregateRequest(
+                        metrics = setOf(StepsRecord.COUNT_TOTAL),
+                        timeRangeFilter = filter,
+                    ),
                 )
+                val total = res[StepsRecord.COUNT_TOTAL] ?: 0L
+                if (total > 0) metrics += HealthMetric.Steps(total)
+            }.onFailure { Log.w(TAG, "aggregate steps failed: ${it.message}") }
+        }
+
+        if (HealthPermission.getReadPermission(HeartRateRecord::class) in granted) {
+            readAll<HeartRateRecord>(c, filter)?.let { records ->
+                val samples = records.flatMap { r -> r.samples.map { it.beatsPerMinute.toInt() } }
+                if (samples.isNotEmpty()) metrics += HealthMetric.HeartRates(samples)
             }
         }
-        readAll<OxygenSaturationRecord>(c, filter)?.let { records ->
-            val pct = records.maxOfOrNull { HealthUnits.percent(it.percentage) }?.toInt()
-            if (pct != null) metrics += HealthMetric.OxygenSaturation(pct)
-        }
-        readAll<WeightRecord>(c, filter)?.let { records ->
-            records.lastOrNull()?.let {
-                metrics += HealthMetric.Weight(HealthUnits.kg(it.weight))
+        if (HealthPermission.getReadPermission(RestingHeartRateRecord::class) in granted) {
+            readAll<RestingHeartRateRecord>(c, filter)?.let { records ->
+                val bpm = records.maxOfOrNull { it.beatsPerMinute }?.toInt()
+                if (bpm != null) metrics += HealthMetric.RestingHeartRate(bpm)
             }
         }
-        readAll<ActiveCaloriesBurnedRecord>(c, filter)?.let { records ->
-            val kcal = records.sumOf { HealthUnits.kcal(it.energy) }.toInt()
-            if (kcal > 0) metrics += HealthMetric.Calories(kcal)
-        }
-        readAll<TotalCaloriesBurnedRecord>(c, filter)?.let { records ->
-            val kcal = records.sumOf { HealthUnits.kcal(it.energy) }.toInt()
-            if (kcal > 0) metrics += HealthMetric.Calories(kcal)
-        }
-        readAll<SleepSessionRecord>(c, filter)?.let { records ->
-            val minutes = records.sumOf { java.time.Duration.between(it.startTime, it.endTime).toMinutes() }.toInt()
-            if (minutes > 0) metrics += HealthMetric.Sleep(minutes)
-            // 睡眠阶段是 int 常量（深睡/浅睡/REM/清醒），按名字归档。
-            val stages = mutableMapOf<String, Int>()
-            records.forEach { record ->
-                record.stages.forEach { stage ->
-                    val minutesOfStage = java.time.Duration.between(stage.startTime, stage.endTime).toMinutes().toInt()
-                    val name = stageName(stage.stage)
-                    stages[name] = (stages[name] ?: 0) + minutesOfStage
+        if (HealthPermission.getReadPermission(BloodPressureRecord::class) in granted) {
+            readAll<BloodPressureRecord>(c, filter)?.let { records ->
+                records.lastOrNull()?.let {
+                    metrics += HealthMetric.BloodPressure(
+                        HealthUnits.mmHg(it.systolic),
+                        HealthUnits.mmHg(it.diastolic),
+                    )
                 }
             }
-            if (stages.isNotEmpty()) metrics += HealthMetric.SleepStages(stages)
+        }
+        if (HealthPermission.getReadPermission(OxygenSaturationRecord::class) in granted) {
+            readAll<OxygenSaturationRecord>(c, filter)?.let { records ->
+                val pct = records.maxOfOrNull { HealthUnits.percent(it.percentage) }?.toInt()
+                if (pct != null) metrics += HealthMetric.OxygenSaturation(pct)
+            }
+        }
+        if (HealthPermission.getReadPermission(WeightRecord::class) in granted) {
+            readAll<WeightRecord>(c, filter)?.let { records ->
+                records.lastOrNull()?.let {
+                    metrics += HealthMetric.Weight(HealthUnits.kg(it.weight))
+                }
+            }
+        }
+        // 只读「活动消耗」。总消耗 = 基础代谢 + 活动消耗，若两条都读会重复计入，
+        // 而且 READ_TOTAL_CALORIES_BURNED 没有申请权限，读它只会每次抛 SecurityException。
+        if (HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class) in granted) {
+            readAll<ActiveCaloriesBurnedRecord>(c, filter)?.let { records ->
+                val kcal = records.sumOf { HealthUnits.kcal(it.energy) }.toInt()
+                if (kcal > 0) metrics += HealthMetric.Calories(kcal)
+            }
+        }
+        if (HealthPermission.getReadPermission(SleepSessionRecord::class) in granted) {
+            readAll<SleepSessionRecord>(c, filter)?.let { records ->
+                val minutes = records.sumOf { java.time.Duration.between(it.startTime, it.endTime).toMinutes() }.toInt()
+                if (minutes > 0) metrics += HealthMetric.Sleep(minutes)
+                // 睡眠阶段是 int 常量（深睡/浅睡/REM/清醒），按名字归档。
+                val stages = mutableMapOf<String, Int>()
+                records.forEach { record ->
+                    record.stages.forEach { stage ->
+                        val minutesOfStage = java.time.Duration.between(stage.startTime, stage.endTime).toMinutes().toInt()
+                        val name = stageName(stage.stage)
+                        stages[name] = (stages[name] ?: 0) + minutesOfStage
+                    }
+                }
+                if (stages.isNotEmpty()) metrics += HealthMetric.SleepStages(stages)
+            }
         }
 
         return HealthSnapshot(date, metrics, HealthSource.HEALTH_CONNECT.id)

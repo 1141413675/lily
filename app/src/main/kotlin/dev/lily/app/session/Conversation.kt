@@ -1,4 +1,6 @@
 package dev.lily.app.session
+import dev.lily.app.newAgent
+import dev.lily.app.postDynamic
 
 import dev.lily.agent.LilyAgent
 import dev.lily.api.Agent
@@ -14,9 +16,14 @@ import dev.lily.app.heart.HeartModule
 import dev.lily.app.heart.HeartStore
 import dev.lily.app.heart.LlmHeartJudge
 import dev.lily.app.memory.HybridMemoryStore
+import dev.lily.app.memory.Journal
+import dev.lily.app.memory.PersonFacts
 import dev.lily.app.persona.AgentDirectory
 import dev.lily.app.persona.AgentProfile
 import dev.lily.app.persona.PersonaSettings
+import dev.lily.app.relationship.Hook
+import dev.lily.app.relationship.HookPrompt
+import dev.lily.app.relationship.BondMiner
 import dev.lily.app.relationship.ProactiveEngine
 import dev.lily.app.relationship.ProactiveStateStore
 import dev.lily.app.relationship.ProactiveTraceStore
@@ -91,29 +98,6 @@ internal open class Conversation internal constructor(
     /** 设置这个角色能不能发图；null 表示回到跟随默认。 */
     fun setImagesEnabled(enabled: Boolean?): Boolean =
         graph.agentDirectory.setImagesEnabled(id, enabled)
-
-    /**
-     * 群聊里借她一句话：用这个群自己的上下文，不写私聊那一本。
-     *
-     * 和私聊、通话、主动开口共用同一个忙碌门；忙的时候返回 null，调用方按这次没说处理。
-     */
-    internal suspend fun sayInGroup(groupId: String, prompt: String): String? {
-        val target = groupAgent(groupId) ?: return null
-        return session.exclusive {
-            val text = StringBuilder()
-            val collector = AgentListener { event ->
-                if (event is AgentEvent.Reply && event.final) text.append(event.text)
-            }
-            try {
-                target.handle(prompt, collector, session.stopSignal)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                return@exclusive null
-            }
-            text.toString().trim().ifEmpty { null }
-        }
-    }
 
     /** 保存这个角色自己的设定；整台设备的基础设施不动。 */
     fun saveSettings(value: RoleSettings): Boolean = graph.agentDirectory.update(id) {
@@ -217,6 +201,12 @@ internal open class Conversation internal constructor(
             postDynamic = { text, photo ->
                 graph.postDynamic(text, photo?.kind, photo?.description, agentId = id)
             },
+            // 到点该替用户动手的时候（比如睡前把闹钟设好），她真的去做，做完再开口。
+            // 有别的任务在跑就这一轮不抢：返回失败，她自己会照实说没做成。
+            phoneTask = { goal, skill ->
+                session.runPhoneTaskAndAwait(goal, skill)
+                    ?: AgentEvent.PhoneTaskFinished("", false, "手机上还有别的事在跑，这次没动手。", 0)
+            },
             // 她记着要回头问的事：到期了就兑现。
             hooks = graph.hookStoreFor(id),
             hookContext = { hook -> dreamStore.contextText(hook.anchorLineId) },
@@ -265,7 +255,6 @@ internal open class Conversation internal constructor(
     }
     private var cached: Pair<Pair<RoleSettings, McpSelection>, Agent>? = null
     /** 每个群一本上下文、一个 Agent；切回同一个群直接复用，不重读历史。 */
-    private val groupAgents = mutableMapOf<String, Pair<Pair<RoleSettings, McpSelection>, Agent>>()
     /** 这个会话自己的外部工具连接；勾选的服务变了才重建。 */
     private var mcp: Pair<McpSelection, McpToolProvider?>? = null
 
@@ -295,21 +284,6 @@ internal open class Conversation internal constructor(
         }
     }
 
-    /** 群聊用的 Agent：同一个角色，但上下文换成这个群自己的那一本。 */
-    @Synchronized
-    private fun groupAgent(groupId: String): Agent? {
-        val current = current()
-        if (!current.configured) return null
-        val key = cacheKey(current)
-        groupAgents[groupId]?.let { (previous, agent) -> if (previous == key) return agent }
-        return buildAgent(
-            current,
-            graph.groupMemory(groupId),
-            key,
-            cacheSuffix = ":group-$groupId",
-        ).also { groupAgents[groupId] = key to it }
-    }
-
     private fun cacheKey(current: RoleSettings): Pair<RoleSettings, McpSelection> {
         val selection = graph.mcpSettings.current
         return current.copy(base = current.base.copy(memoryEmbedding = MemoryEmbeddingSettings())) to selection
@@ -320,7 +294,7 @@ internal open class Conversation internal constructor(
         memory: dev.lily.agent.ChatMemory,
         key: Pair<RoleSettings, McpSelection>,
         cacheSuffix: String,
-        /** 私聊回合结束时把要点记进角色级近期经历；群聊由 GroupRoom 按群来源记。 */
+        /** 回合结束时把要点记进角色级近期经历。 */
         recentSource: String? = null,
     ): Agent = graph.newAgent(
         current,
@@ -337,7 +311,13 @@ internal open class Conversation internal constructor(
         // 私聊和每个群的缓存前缀各走各的，别让同一角色串用同一份前缀缓存。
         cacheKeySuffix = cacheSuffix,
         onExchange = recentSource?.let { source ->
-            { user, reply -> recentExperiences.recordExchange(source, user, reply) }
+            { user, reply ->
+                recentExperiences.recordExchange(source, user, reply)
+                // 他说的话里值得记的，顺手记进「关于他」；不阻塞这一轮回复。
+                facts.observe(user)
+                // 同一句里如果有"我们之间"的东西，另外记一笔。
+                bonds.observe(user)
+            }
         },
         heartImpression = { heart.impressionText() },
     )
@@ -354,6 +334,68 @@ internal open class Conversation internal constructor(
      */
     val recentExperiences by lazy {
         dev.lily.app.experience.RecentExperienceStore(File(storage.files, "recent-experiences.json"))
+    }
+
+    /**
+     * 关于他的事实：工作、地点、作息、喜好、承诺、忌讳。
+     *
+     * 和「近期经历」分工不同——经历记"我们刚聊了什么"，这里记"他是谁、在过什么日子"。
+     * 只从他说的话里抽，模型推出来的一律不要。
+     */
+    val facts by lazy {
+        PersonFacts(
+            memory = memory,
+            settings = ::current,
+            llm = graph.llm,
+            scope = graph.scope,
+            // 承诺不只是记下来：到那天她要主动问。落成钩子就复用了既有那条路——
+            // 「答应过要问的事不受每天几条限制」，但夜里不吵人、忙的时候等一等。
+            onPromise = ::rememberPromise,
+        ).also { it.load() }
+    }
+
+    /**
+     * 她自己的日子：做梦那晚写下的日记，最近两天摆进上下文。
+     *
+     * 和「关于他」分开——那份记的是他，这份记的是她自己在过什么日子。
+     */
+    val journal by lazy {
+        Journal(memory = memory, scope = graph.scope).also { it.load() }
+    }
+
+    /**
+     * 「我们之间」：一段共同经历、一件他还没说完的事。
+     *
+     * 和「关于他」分开——他换工作要覆盖，你们的第一晚不会被覆盖。
+     * 这两样以前只靠关系页上两个手动输入框，没人点，于是那两节一直是空的，
+     * 而主动开口那一层一直在读它们。
+     */
+    private val bonds by lazy {
+        BondMiner(store = relationship, settings = ::current, llm = graph.llm, scope = graph.scope)
+    }
+
+    /** 一条承诺 → 登记簿里的一条钩子。那天早上九点以后就能问。 */
+    private fun rememberPromise(topic: String, due: String, quote: String) {
+        val dueAt = runCatching {
+            java.time.LocalDate.parse(due)
+                .atTime(9, 0)
+                .atZone(java.time.ZoneId.systemDefault())
+                .toInstant()
+                .toEpochMilli()
+        }.getOrNull() ?: return
+        val now = System.currentTimeMillis()
+        // 已经过了的日子不必再问：那件事要么做完了，要么他已经自己说了。
+        if (dueAt <= now) return
+        graph.hookStoreFor(id).add(
+            Hook(
+                id = Hook.newId(topic, quote, now, id),
+                topic = topic,
+                quote = quote.trim().take(HookPrompt.MAX_QUOTE),
+                fromAgentId = id,
+                createdAt = now,
+                dueAt = dueAt,
+            ),
+        )
     }
 
     /**

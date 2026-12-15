@@ -47,13 +47,17 @@ class GeometryTest {
         assertTrue(kotlin.math.abs(x - 250f) < 3f && kotlin.math.abs(y - 400f) < 3f, "($x, $y)")
     }
 
-    @Test fun targetSizeDownscalesLongEdge() {
-        assertEquals(576 to 1280, ScreenshotScaling.targetSize(1080, 2400))
-        assertEquals(1280 to 576, ScreenshotScaling.targetSize(2400, 1080))
-        assertEquals(960 to 1280, ScreenshotScaling.targetSize(1440, 1920))
+    @Test fun targetSizeKeepsWidthOnTallScreens() {
+        // 20:9 手机：长边封顶会把宽度压到 578，小控件就看不清了，所以按像素预算缩。
+        assertEquals(950 to 2105, ScreenshotScaling.targetSize(1264, 2800))
+        assertEquals(949 to 2108, ScreenshotScaling.targetSize(1080, 2400))
+        assertEquals(2108 to 949, ScreenshotScaling.targetSize(2400, 1080))
+        assertEquals(1225 to 1633, ScreenshotScaling.targetSize(1440, 1920))
+        // 预算内原样返回。
         assertEquals(720 to 1280, ScreenshotScaling.targetSize(720, 1280))
         assertEquals(400 to 800, ScreenshotScaling.targetSize(400, 800))
-        assertEquals(1 to 1280, ScreenshotScaling.targetSize(1, 100_000))
+        // 极端长宽比仍受长边硬上限约束。
+        assertEquals(1 to 4096, ScreenshotScaling.targetSize(1, 100_000))
     }
 
     @Test fun allBlackDetection() {

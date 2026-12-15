@@ -1,8 +1,8 @@
 package dev.lily.app.heart
+import dev.lily.app.diagnostics.FailureLog
 
 import dev.lily.api.ChatMessage
 import dev.lily.api.ChatRequest
-import dev.lily.api.ModelRole
 import dev.lily.app.settings.ModelTuning
 import dev.lily.app.settings.RoleSettings
 import dev.lily.llm.LlmClientFactory
@@ -31,7 +31,7 @@ class LlmHeartJudge(
         val runtime = settings().runtime
         if (!runtime.chat().available) return null
         val client = llm.create(
-            runtime.chatModel(ModelRole.CHAT).copy(
+            runtime.backgroundModel().copy(
                 temperature = ModelTuning.MEMORY,
                 maxTokens = 120,
             ),
@@ -49,7 +49,7 @@ class LlmHeartJudge(
             HeartVerdictParser.parse(response.text)
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (e: Exception) { FailureLog.record("heart", e)
             // 判定失败就当这次没有结论；不编一个位移出来。
             null
         }

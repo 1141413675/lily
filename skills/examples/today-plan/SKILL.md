@@ -1,5 +1,6 @@
 ---
 name: today-plan
+title: 今日安排
 description: 用户说出今天要做的几件事、或说“帮我排今天”时，排出今日开工卡（最多 3 件），同意后给第一件设提醒
 channel: chat
 ---

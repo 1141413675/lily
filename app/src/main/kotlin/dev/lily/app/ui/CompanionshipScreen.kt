@@ -1,5 +1,8 @@
 package dev.lily.app.ui
+import androidx.compose.ui.res.stringResource
+import dev.lily.app.R
 
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -90,7 +93,7 @@ internal fun CompanionshipScreen(
                             .fillMaxWidth()
                             .padding(top = Space.lg)
                             .height(2.dp)
-                            .clip(RoundedCornerShape(1.dp))
+                            .clip(CircleShape)
                             .background(palette.surface3),
                     ) {
                         Box(
@@ -177,22 +180,22 @@ private fun QuietHoursDialog(
             TextButton(
                 enabled = valid,
                 onClick = { onSave(startDraft.trim(), endDraft.trim()) },
-            ) { Text("保存") }
+            ) { Text(stringResource(R.string.ui_auto_fadf24dbc5)) }
         },
-        dismiss = { TextButton(onClick = onDismiss) { Text("取消") } },
+        dismiss = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.ui_auto_4d0b4688c7)) } },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(Space.lg)) {
             LilyTextField(
                 value = startDraft,
                 onValueChange = { startDraft = it },
-                label = { Text("开始") },
+                label = { Text(stringResource(R.string.ui_auto_79cc871ca9)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
             LilyTextField(
                 value = endDraft,
                 onValueChange = { endDraft = it },
-                label = { Text("结束") },
+                label = { Text(stringResource(R.string.ui_auto_76b9880829)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )

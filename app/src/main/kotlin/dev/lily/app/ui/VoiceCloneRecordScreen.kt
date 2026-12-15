@@ -77,13 +77,21 @@ internal fun VoiceCloneRecordScreen(
     val speaker = remember { Speaker(File(context.cacheDir, "voice").apply { mkdirs() }) }
     val recorder = remember { SampleRecorder(context) }
     val mic = rememberMicPermission()
-    val silicon = settings.tts.configOf(VoiceVendor.SILICONFLOW)
-    val volcano = settings.tts.configOf(VoiceVendor.DOUBAO3)
-    // 两家都能克隆；优先用已经配好的硅基，其次火山 3.0。
-    val vendor = when {
-        silicon.configured -> VoiceVendor.SILICONFLOW
-        volcano.apiKey.isNotBlank() -> VoiceVendor.DOUBAO3
-        else -> null
+    // 统一接入下语音密钥存在 runtime 里，不能只看 byVendor 的原始配置。
+    val currentTts = settings.runtime.tts(settings.persona.voice, settings.persona.gender)
+    val silicon = currentTts.takeIf { it.vendor == VoiceVendor.SILICONFLOW }
+        ?: settings.tts.configOf(VoiceVendor.SILICONFLOW)
+    val volcano = currentTts.takeIf { it.vendor == VoiceVendor.DOUBAO3 }
+        ?: settings.tts.configOf(VoiceVendor.DOUBAO3)
+    // 优先跟随当前朗读引擎；没配才在两家支持复刻的引擎里找一家。
+    val vendor = when (settings.runtime.voiceVendor) {
+        VoiceVendor.DOUBAO3 -> VoiceVendor.DOUBAO3.takeIf { volcano.apiKey.isNotBlank() }
+        VoiceVendor.SILICONFLOW -> VoiceVendor.SILICONFLOW.takeIf { silicon.configured }
+        else -> when {
+            volcano.apiKey.isNotBlank() -> VoiceVendor.DOUBAO3
+            silicon.configured -> VoiceVendor.SILICONFLOW
+            else -> null
+        }
     }
 
     var segments by remember { mutableStateOf<List<Segment?>>(List(SEGMENT_COUNT) { null }) }
@@ -154,6 +162,21 @@ internal fun VoiceCloneRecordScreen(
 
     fun submit() {
         if (!allRecorded || vendor == null) return
+        val chosen = vendor
+        val total = segments.sumOf { it?.ms ?: 0L }
+        val minMs = if (chosen == VoiceVendor.DOUBAO3) 10_000L else 8_000L
+        val maxMs = if (chosen == VoiceVendor.DOUBAO3) 60_000L else 30_000L
+        if (total < minMs || total > maxMs) {
+            error = context.getString(
+                R.string.voice_record_length,
+                (total / 1000).toInt(),
+                chosen.displayName,
+                (minMs / 1000).toInt(),
+                (maxMs / 1000).toInt(),
+            )
+            return
+        }
+        error = null
         consent = false
         consentOpen = true
     }
@@ -170,10 +193,12 @@ internal fun VoiceCloneRecordScreen(
             try {
                 merged = withContext(Dispatchers.IO) { concatWav(files) }
                     ?: throw IllegalStateException(generateFailed)
+                var cloneDemoUrl = ""
                 val uri = if (chosen == VoiceVendor.DOUBAO3) {
                     val first = withContext(Dispatchers.IO) {
-                        DoubaoTts3.cloneVoice(volcano, merged.readBytes(), sentence)
+                        DoubaoTts3.cloneVoice(volcano, merged.readBytes(), List(SEGMENT_COUNT) { sentence }.joinToString(""))
                     }
+                    cloneDemoUrl = first.demoAudioUrl.orEmpty()
                     if (first.ready) {
                         first.speakerId
                     } else {
@@ -184,7 +209,12 @@ internal fun VoiceCloneRecordScreen(
                     withContext(Dispatchers.IO) { api.cloneVoice(silicon, name, sentence, merged) }
                 }
                 withContext(Dispatchers.Main) {
-                    graph.clones.add(uri, "我的声音 ${graph.clones.voices.value.size + 1}", vendor = chosen)
+                    graph.clones.add(
+                        uri,
+                        "我的声音 ${graph.clones.voices.value.size + 1}",
+                        vendor = chosen,
+                        demoUrl = cloneDemoUrl,
+                    )
                     uploading = false
                     files.forEach { it.deleteSafely() }
                     segments = List(SEGMENT_COUNT) { null }

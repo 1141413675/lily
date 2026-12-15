@@ -81,6 +81,35 @@ class ChatThreadTest {
         assertNull(thread.react(id, null), "没有变化就不该再写盘")
     }
 
+    @Test
+    fun `new rows are stamped once and keep their time across a restart`() = runBlocking {
+        val file = tempFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val before = System.currentTimeMillis()
+        val thread = ChatThread(scope, file, 500)
+        val id = thread.nextId()
+        thread.add(ChatItem.User(id, "在吗"))
+        val added = thread.items.value.single()
+        assertTrue(added.at >= before, "新消息应该带上发出时刻")
+        awaitSaved(file) { rows -> rows.isNotEmpty() }
+
+        val restored = ChatThread(scope, file, 500)
+        assertEquals(added.at, restored.items.value.single().at, "时间要能跟着历史一起读回来")
+    }
+
+    @Test
+    fun `replacing a row keeps the original time`() = runBlocking {
+        val file = tempFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val thread = ChatThread(scope, file, 500)
+        val id = thread.nextId()
+        val sentAt = 1_700_000_000_000L
+        thread.add(ChatItem.Assistant(id, "", at = sentAt))
+        // 流式输出结束会把空行换成整句；这条消息的时间不该因此变成“现在”。
+        thread.replace(id, ChatItem.Assistant(id, "整句"))
+        assertEquals(sentAt, thread.items.value.single().at)
+    }
+
     private fun awaitSaved(file: File, predicate: (List<ChatItem>) -> Boolean) {
         val deadline = System.currentTimeMillis() + 3_000
         while (System.currentTimeMillis() < deadline) {

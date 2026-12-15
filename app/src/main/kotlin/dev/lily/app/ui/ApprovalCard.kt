@@ -1,4 +1,6 @@
 package dev.lily.app.ui
+import androidx.compose.ui.res.stringResource
+import dev.lily.app.R
 
 import android.app.Activity
 import android.content.Context
@@ -40,21 +42,21 @@ internal fun ApprovalCard(pending: PendingApproval, session: AgentSession) {
     Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.large,
         modifier = Modifier.fillMaxWidth().padding(Space.lg).semantics { liveRegion = LiveRegionMode.Assertive }) {
         Column(Modifier.padding(Space.xl), verticalArrangement = Arrangement.spacedBy(Space.lg)) {
-            Text("要我继续吗？", style = MaterialTheme.typography.headlineMedium)
+            Text(stringResource(R.string.ui_auto_969133a39c), style = MaterialTheme.typography.headlineMedium)
             Text(pending.request.prompt, style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.heightIn(max = 110.dp).verticalScroll(rememberScrollState()))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.lg)) {
                 OutlinedButton(onClick = { responding = true; session.answerApproval(ApprovalAnswer(false), pending.id) },
-                    enabled = !responding, modifier = Modifier.weight(1f)) { Text("先别") }
-                Button(onClick = { approve(ApprovalScope.ONCE) }, enabled = !responding, modifier = Modifier.weight(1f)) { Text("可以") }
+                    enabled = !responding, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.ui_auto_17021988c2)) }
+                Button(onClick = { approve(ApprovalScope.ONCE) }, enabled = !responding, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.ui_auto_79176103e6)) }
             }
             if (more) {
                 TextButton(onClick = { approve(ApprovalScope.TASK) }, enabled = !responding) {
-                    Text("这一趟都别再问我", style = MaterialTheme.typography.labelMedium)
+                    Text(stringResource(R.string.ui_auto_ba7053429f), style = MaterialTheme.typography.labelMedium)
                 }
             } else {
                 TextButton(onClick = { more = true }, enabled = !responding, contentPadding = PaddingValues(0.dp)) {
-                    Text("更多选择", style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.ui_auto_2bd99cb35b), style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }

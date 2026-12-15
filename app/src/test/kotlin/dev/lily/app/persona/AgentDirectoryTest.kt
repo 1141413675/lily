@@ -14,7 +14,6 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -23,13 +22,9 @@ class AgentDirectoryTest {
     @get:Rule
     val temporary = TemporaryFolder()
 
-    @Test fun `added roles round trip independently while getting model credentials only at runtime`() {
+    @Test fun `primary profile round trips independently while getting model credentials only at runtime`() {
         val file = File(temporary.root, "agents.json")
         val directory = AgentDirectory(file)
-        val added = assertNotNull(directory.create(PersonaSettings(nickname = " 小海 ")))
-        val other = assertNotNull(directory.create(PersonaSettings(nickname = "小海")))
-        assertNotEquals(added.id, other.id)
-        assertEquals("小海", added.persona.nickname)
 
         val defaults = AppSettings()
         val secret = "key-kept-in-shared-settings"
@@ -39,14 +34,15 @@ class AgentDirectoryTest {
             personaVoiceNotice = true,
         )
         val cloneVoice = "speech:role-only"
-        val persona = added.persona.copy(
+        val persona = directory.primaryState().persona.copy(
+            nickname = "小海",
             gender = Gender.MALE, bio = "陈述事实", voice = cloneVoice, voiceChosen = true,
             birthdayYear = 1990, birthdayMonth = 10, birthdayDay = 7, hometown = "青岛", education = "本科",
             relationshipStatus = "有伴侣", appearance = "短发", personality = "爱观察", speechStyle = "直爽",
             lifestyle = "散步", background = "写过诗",
         )
         val life = LifeSettings(city = "杭州", doing = "写作")
-        assertTrue(directory.update(added.id) {
+        assertTrue(directory.update(AgentDirectory.PRIMARY_ID) {
             it.copy(
                 persona = persona,
                 life = life,
@@ -54,15 +50,13 @@ class AgentDirectoryTest {
                 speechSpeed = 1.2f,
             )
         })
-        // 主角色也是一条普通档案，但不能从索引里摘掉。
-        assertNotNull(directory.find(AgentDirectory.PRIMARY_ID))
+        // 主角色也不能从索引里摘掉。
         assertFalse(directory.remove(AgentDirectory.PRIMARY_ID))
         assertFalse(secret in file.readText())
 
         val restored = AgentDirectory(file)
-        assertEquals(listOf(added.id, other.id), restored.agents.value.map { it.id })
-        assertEquals(other, restored.find(other.id))
-        val effective = assertNotNull(restored.find(added.id)).effective(shared)
+        assertEquals(1, restored.profiles.value.size)
+        val effective = assertNotNull(restored.find(AgentDirectory.PRIMARY_ID)).effective(shared)
         assertEquals(persona, effective.persona)
         assertEquals(life, effective.life)
         assertEquals(EmojiStyle.RICH, effective.emojiStyle)
@@ -74,26 +68,25 @@ class AgentDirectoryTest {
         // 实时通道的音色是全局基础设施，角色档案不再改写它。
         assertEquals(shared.realtime, effective.realtime)
         assertEquals(shared.chat, effective.chat)
-        assertFalse(effective.personaVoiceNotice)
+        assertTrue(effective.personaVoiceNotice, "音色迁移提示只属于主角色")
     }
 
-    @Test fun `broken snapshots are preserved and never replaced by new roles`() {
+    @Test fun `broken snapshots are preserved and never replaced`() {
         val file = temporary.newFile("agents.json")
         val invalid = """[{"id":"../outside","persona":{"nickname":"unsafe"}}]"""
         file.writeText(invalid)
         val directory = AgentDirectory(file)
 
-        assertTrue(directory.agents.value.isEmpty())
-        assertNull(directory.create(PersonaSettings(nickname = "新角色")))
+        assertTrue(directory.profiles.value.isEmpty())
         assertEquals(invalid, file.readText())
     }
 
-    @Test fun `failed writes do not publish a role`() {
+    @Test fun `failed writes do not publish a change`() {
         val blocker = temporary.newFile("blocked")
         val directory = AgentDirectory(File(blocker, "agents.json"))
 
-        assertNull(directory.create(PersonaSettings(nickname = "新角色")))
-        assertTrue(directory.agents.value.isEmpty())
+        assertFalse(directory.update(AgentDirectory.PRIMARY_ID) { it.copy(starred = true) })
+        assertFalse(directory.starred(AgentDirectory.PRIMARY_ID))
     }
 
     @Test fun `primary trash restore and block survive a reload`() {
@@ -111,17 +104,17 @@ class AgentDirectoryTest {
         assertTrue(AgentDirectory(file).primaryState().blocked)
     }
 
-    @Test fun `legacy roles default to proactive and keep their own relation after profile edits`() {
+    @Test fun `legacy multi-role files still load and keep their own relation`() {
         val file = temporary.newFile("agents.json")
         val oldId = "99571761-a3b7-4f5c-afc0-89bc643766ca"
-        file.writeText("""[{"id":"$oldId","persona":{"nickname":"旧角色","birthdayYear":2000,"birthdayMonth":2}}]""")
+        file.writeText("""[{"id":"primary","persona":{"nickname":"她"}},{"id":"$oldId","persona":{"nickname":"旧角色","birthdayYear":2000,"birthdayMonth":2}}]""")
         val directory = AgentDirectory(file)
         val legacy = assertNotNull(directory.find(oldId))
         assertNull(legacy.persona.birthdayDay)
         // 新默认是全开：旧角色档案里没有 relation 字段，也按主动开启算。
         assertTrue(legacy.relation.proactive)
-        val second = assertNotNull(directory.create(PersonaSettings(nickname = "新角色")))
-        assertTrue(second.relation.proactive)
+        // 主角色始终只有一条，迁移会清掉多余条目。
+        assertEquals("primary", directory.primaryState().id)
 
         val shared = AppSettings()
         val staleEditor = legacy.effective(shared)
@@ -131,20 +124,17 @@ class AgentDirectoryTest {
         assertTrue(directory.update(oldId) { it.copy(persona = it.persona.copy(background = "编辑后的经历")) })
         val restored = AgentDirectory(file)
         assertEquals(optedIn, assertNotNull(restored.find(oldId)).effective(shared).relation)
-        // 另一个角色仍用自己的默认值，没有被上面那次关系修改带走。
-        assertEquals(RelationSettings(), assertNotNull(restored.find(second.id)).effective(shared).relation)
+        // 主角色不受旧角色关系修改影响。
+        assertEquals(RelationSettings(), restored.primaryState().effective(shared).relation)
     }
 
-    @Test fun `two agents keep their own voices and fall back by gender after switching engines`() {
+    @Test fun `voice follows the persona and falls back by gender after switching engines`() {
         val directory = AgentDirectory(File(temporary.root, "agents.json"))
         val firstVoice = Voices.DOUBAO_FEMALE[0].id
-        val secondVoice = Voices.DOUBAO_FEMALE[1].id
-        val first = assertNotNull(
-            directory.create(PersonaSettings(nickname = "甲", gender = Gender.FEMALE, voice = firstVoice, voiceChosen = true)),
-        )
-        val second = assertNotNull(
-            directory.create(PersonaSettings(nickname = "乙", gender = Gender.MALE, voice = secondVoice, voiceChosen = true)),
-        )
+        assertTrue(directory.update(AgentDirectory.PRIMARY_ID) {
+            it.copy(persona = it.persona.copy(gender = Gender.FEMALE, voice = firstVoice, voiceChosen = true))
+        })
+        val female = directory.primaryState()
 
         val doubao = AppSettings(
             tts = TtsSettings(
@@ -159,35 +149,36 @@ class AgentDirectoryTest {
                 ),
             ),
         )
-        assertEquals(firstVoice, first.effective(doubao).ttsRequest.voice)
-        assertEquals(secondVoice, second.effective(doubao).ttsRequest.voice)
+        assertEquals(firstVoice, female.effective(doubao).ttsRequest.voice)
 
-        // 全局里放一把别的音色，不影响已经选过的角色；没选过的按性别取默认。
-        val blank = assertNotNull(directory.create(PersonaSettings(nickname = "丙", gender = Gender.MALE)))
+        // 没选过音色时按性别取默认。
+        assertTrue(directory.update(AgentDirectory.PRIMARY_ID) {
+            it.copy(persona = it.persona.copy(gender = Gender.MALE, voice = "", voiceChosen = false))
+        })
+        val blank = directory.primaryState()
         assertEquals(Voices.doubaoDefault(Gender.MALE), blank.effective(doubao).ttsRequest.voice)
 
-        // 切到硅基：两个 Agent 的豆包音色都不通用，各自按性别回退，互不影响。
+        // 切到硅基：豆包音色不通用，按性别回退。
         val silicon = AppSettings(tts = TtsSettings(vendor = VoiceVendor.SILICONFLOW))
-        assertEquals(Voices.defaultVoice(Gender.FEMALE), first.effective(silicon).ttsRequest.voice)
-        assertEquals(Voices.defaultVoice(Gender.MALE), second.effective(silicon).ttsRequest.voice)
+        assertEquals(Voices.defaultVoice(Gender.FEMALE), female.effective(silicon).ttsRequest.voice)
+        assertEquals(Voices.defaultVoice(Gender.MALE), blank.effective(silicon).ttsRequest.voice)
     }
 
     @Test fun `failed archive write keeps the old profile and can retry`() {
         Persistence.clearForTest()
         val file = File(temporary.root, "agents.json")
         val directory = AgentDirectory(file)
-        val added = assertNotNull(directory.create(PersonaSettings(nickname = "小满")))
 
         // 把目标路径换成目录，下一次保存必然失败。
         assertTrue(file.delete())
         assertTrue(file.mkdirs())
-        assertFalse(directory.update(added.id) { it.copy(starred = true) })
-        assertFalse(assertNotNull(directory.find(added.id)).starred, "内存保持旧档案")
+        assertFalse(directory.update(AgentDirectory.PRIMARY_ID) { it.copy(starred = true) })
+        assertFalse(directory.primaryState().starred, "内存保持旧档案")
         assertEquals("角色档案保存", Persistence.current?.label)
 
         assertTrue(file.delete())
         Persistence.retryAll()
-        assertTrue(assertNotNull(directory.find(added.id)).starred, "重试把同一份快照写进去")
+        assertTrue(directory.primaryState().starred, "重试把同一份快照写进去")
         assertNull(Persistence.current)
         Persistence.clearForTest()
     }

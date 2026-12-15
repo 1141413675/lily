@@ -56,6 +56,12 @@ internal class ChatTools(
     private val external: ToolProvider?,
     private val phoneTasks: Boolean = true,
     private val phoneTask: suspend (goal: String, skill: String?) -> AgentEvent.PhoneTaskFinished,
+    /**
+     * 专注锁；null 表示这台设备没有这项能力（工具不会出现在清单里）。
+     *
+     * 参数依次是 action、允许的应用、分钟数、退回目标。
+     */
+    private val focusLock: (suspend (action: String, apps: List<String>, minutes: Int, returnTo: String?) -> String)? = null,
     /** 生成并发出一张图；null 表示这台设备没有这项能力（工具不会出现在清单里）。 */
     private val sendImage: (suspend (description: String, selfie: Boolean?) -> String)? = null,
     /** 发一条动态；null 表示这台设备没有这项能力。 */
@@ -133,6 +139,8 @@ internal class ChatTools(
             AgentTools.LIST_SKILLS -> listSkills()
             AgentTools.REMINDER_SET -> reminder(args)
             AgentTools.PHONE_TASK -> if (phoneTasks) phone(args) else error("这里不能操作手机，请用其他工具或告诉用户自己操作")
+            AgentTools.FOCUS_LOCK -> focusLock?.let { focus(args, it) }
+                ?: error("这台设备现在锁不了手机，请告诉用户这件事你做不到")
             AgentTools.SEND_IMAGE -> sendImage?.let { image(args, it) }
                 ?: error("这里发不出图片，请告诉用户你现在没法发图")
             AgentTools.POST_DYNAMIC -> postDynamic?.let { dynamic(args, it) }
@@ -374,6 +382,26 @@ internal class ChatTools(
         val result = external?.call(taskId, call.name, call.argumentsJson) ?: return error("未知工具 ${call.name}")
         emit(AgentEvent.ToolCalled(taskId, call.name, result.ok, result.summary))
         return result.text
+    }
+
+    private suspend fun focus(
+        args: JsonObject,
+        run: suspend (String, List<String>, Int, String?) -> String,
+    ): String {
+        val action = JsonText.string(args, "action")?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: "start"
+        if (action !in setOf("start", "stop", "status")) {
+            return "action 只认 start、stop、status，收到的是「$action」。"
+        }
+        val apps = JsonText.string(args, "apps")
+            ?.split(',', '，', ';', ' ', '、')
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
+        // 模型偶尔把数字写成字符串，两种都收。
+        val minutes = (JsonText.string(args, "minutes") ?: args["minutes"]?.toString()?.trim('"'))
+            ?.toIntOrNull() ?: 30
+        val returnTo = JsonText.string(args, "return_to")?.trim()?.takeIf { it.isNotEmpty() }
+        return run(action, apps, minutes, returnTo)
     }
 
     private suspend fun phone(args: JsonObject): String {

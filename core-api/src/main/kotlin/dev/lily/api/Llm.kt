@@ -120,6 +120,12 @@ data class ChatRequest(
     val imageDetail: ImageDetail = ImageDetail.AUTO,
     /** 同一会话固定的缓存路由键；不支持缓存键的厂商会忽略它。 */
     val cacheKey: String? = null,
+    /**
+     * 第一条 system 消息里「稳定前缀」的字符数（人设 / 技能 / 规则）。
+     * 支持显式前缀缓存的厂商（Anthropic）在这里下缓存断点；其余厂商忽略。
+     * 0 表示不声明边界。
+     */
+    val cachePrefixChars: Int = 0,
 )
 
 /** 流式输出的两种事件：增量文本，以及最终完整的响应（含 usage 与工具调用）。 */

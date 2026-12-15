@@ -27,6 +27,13 @@ data class ProactiveState(
     val retryAt: Long = 0,
     /** 已经处理过的那次「冷战台阶」；同一个 moodAt 不反复提。 */
     val handledMakeUpMoodAt: Long = 0,
+    /**
+     * 她最近几次主动开口的原话。
+     *
+     * 主动开口是单轮生成，看不到自己说过什么；同一段日程（比如「草坪上有风」）会让她反复说出同一句。
+     * 把原话留在这里，下次拼提示词时一并给她，让她换个说法或换件事。
+     */
+    val recentSaid: List<String> = emptyList(),
 ) {
     /**
      * 这次没主动找他（SILENT 或 WAIT）：连续沉默 +1，当天次数也 +1。
@@ -43,8 +50,24 @@ data class ProactiveState(
     fun afterWait(today: String, retryAt: Long): ProactiveState =
         afterSilence(today).copy(retryAt = retryAt)
 
-    /** 真正开口了：连续沉默归零，等待中的复查也取消。 */
-    fun afterSpoke(): ProactiveState = copy(silentStreak = 0, retryAt = 0)
+    /** 真正开口了：连续沉默归零，等待中的复查也取消，并记住这句原话。 */
+    fun afterSpoke(said: String? = null): ProactiveState {
+        val text = said?.trim().orEmpty()
+        val kept = if (text.isEmpty() || recentSaid.lastOrNull() == text) recentSaid
+        else (recentSaid + text).takeLast(MAX_RECENT_SAID)
+        return copy(silentStreak = 0, retryAt = 0, recentSaid = kept)
+    }
+
+    companion object {
+        /**
+         * 留最近几条，够模型看出自己一直在说同一件事。
+         *
+         * 原来是 6 条，一天最多两条，等于只挡住三天。而她的日程是按周循环的：
+         * 今天在草坪上，后天还在草坪上——第四天「风有点大」就又爬回来了。
+         * 十个刚好盖住一周（一天两条 × 五天），再长就成了给模型读她的小作文。
+         */
+        const val MAX_RECENT_SAID = 10
+    }
 }
 
 class ProactiveStateStore(private val file: File) {

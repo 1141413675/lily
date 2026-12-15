@@ -1,5 +1,6 @@
 ---
 name: ai-news-brief
+title: AI 热点速览
 description: 用户问“今天有什么 AI 热点/资讯”时，调用 AI 热点服务取当天新闻，按用户偏好只挑 3 条，每条说明和他的关系并附来源
 channel: chat
 ---

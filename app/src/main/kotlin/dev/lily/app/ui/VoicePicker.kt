@@ -1,4 +1,6 @@
 package dev.lily.app.ui
+import androidx.compose.ui.res.stringResource
+import dev.lily.app.R
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -18,7 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.VolumeUp
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -140,7 +142,7 @@ internal fun VoicePicker(
                         )
                     } else {
                         Icon(
-                            Icons.Outlined.VolumeUp,
+                            Icons.AutoMirrored.Outlined.VolumeUp,
                             contentDescription = "试听当前音色",
                             tint = palette.accentInk,
                             modifier = Modifier.size(IconSize.lg),
@@ -154,7 +156,7 @@ internal fun VoicePicker(
             value = query,
             onValueChange = { query = it },
             modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("搜索音色，比如「御姐」", style = MaterialTheme.typography.bodyMedium) },
+            placeholder = { Text(stringResource(R.string.ui_auto_ff0c199843), style = MaterialTheme.typography.bodyMedium) },
             singleLine = true,
             textStyle = MaterialTheme.typography.bodyMedium,
         )
@@ -285,7 +287,7 @@ private fun VoiceTile(
                     )
                 } else {
                     Icon(
-                        Icons.Outlined.VolumeUp,
+                        Icons.AutoMirrored.Outlined.VolumeUp,
                         contentDescription = "试听 ${voice.name}",
                         tint = palette.ink2,
                         modifier = Modifier.size(IconSize.sm),

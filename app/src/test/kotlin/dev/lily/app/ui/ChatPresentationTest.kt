@@ -19,7 +19,6 @@ class ChatPresentationTest {
         val restored = rows.flatMap { when (it) {
             is TimelineRow.Message -> listOf(it.item)
             is TimelineRow.Process -> it.entries
-            is TimelineRow.Money -> emptyList()
         } }
         assertEquals(original, restored)
     }

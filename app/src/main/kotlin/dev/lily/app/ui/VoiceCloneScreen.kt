@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -51,7 +53,10 @@ internal fun VoiceCloneScreen(
     onBack: () -> Unit,
     onOpenRecord: () -> Unit,
 ) {
-    val clones by graph.clones.voices.collectAsStateWithLifecycle()
+    val allClones by graph.clones.voices.collectAsStateWithLifecycle()
+    val provider = settings.runtime.voiceVendor
+    // 只列当前朗读引擎能用的克隆音色；跨代音色选了也会被运行层忽略。
+    val clones = allClones.filter { it.vendor == provider }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val api = remember { VoiceApi() }
@@ -59,8 +64,32 @@ internal fun VoiceCloneScreen(
     val tts = settings.tts.configOf(VoiceVendor.SILICONFLOW)
     val currentVoice = Voices.effective(settings.persona.voice, settings.persona.gender)
     var deleting by remember { mutableStateOf<ClonedVoiceStore.ClonedVoice?>(null) }
+    var demoPlaying by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+
+    fun playDemo(clone: ClonedVoiceStore.ClonedVoice) {
+        if (demoPlaying == clone.id) {
+            speaker.stop()
+            demoPlaying = null
+            return
+        }
+        if (clone.demoUrl.isBlank()) return
+        demoPlaying = clone.id
+        scope.launch {
+            try {
+                val bytes = withContext(Dispatchers.IO) {
+                    java.net.URL(clone.demoUrl).openStream().use { it.readBytes() }
+                }
+                withContext(Dispatchers.Main) {
+                    speaker.play(bytes) { demoPlaying = null }
+                }
+            } catch (e: Exception) {
+                demoPlaying = null
+                error = "试听失败：${e.message ?: "链接可能已过期，重新选一个音色试听"}"
+            }
+        }
+    }
 
     fun setDefault(uri: String) {
         notice = if (onSaveSettings(settings.copy(persona = settings.persona.copy(voice = uri, voiceChosen = true)))) {
@@ -94,6 +123,14 @@ internal fun VoiceCloneScreen(
                             value = stringResource(R.string.voice_clone_current).takeIf { clone.uri == currentVoice },
                             onClick = { setDefault(clone.uri) },
                             trailing = {
+                                if (clone.demoUrl.isNotBlank()) {
+                                    LilyIconButton(
+                                        icon = if (demoPlaying == clone.id) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
+                                        contentDescription = "试听克隆音色",
+                                        onClick = { playDemo(clone) },
+                                        tone = IconButtonTone.GHOST,
+                                    )
+                                }
                                 LilyIconButton(
                                     icon = Icons.Outlined.DeleteOutline,
                                     contentDescription = stringResource(R.string.voice_clone_delete),
@@ -124,7 +161,10 @@ internal fun VoiceCloneScreen(
                 modifier = Modifier.padding(start = Space.page, end = Space.page, top = Space.sm),
             )
         }
-        VoiceDesignCard(graph, settings, onSetDefault = ::setDefault)
+        // 文字设计只有豆包 3.0 有；硅基用户看不到这一块，避免造出选不了的音色。
+        if (provider == VoiceVendor.DOUBAO3) {
+            VoiceDesignCard(graph, settings, onSetDefault = ::setDefault)
+        }
         Spacer(Modifier.height(Space.group))
     }
 
@@ -139,7 +179,7 @@ internal fun VoiceCloneScreen(
             confirmLabel = stringResource(R.string.voice_clone_delete),
             onConfirm = {
                 if (isVoiceUsedElsewhere(clone.uri)) {
-                    notice = "其他角色正在使用这个音色，请先为这些角色更换音色"
+                    notice = "这个音色正在使用中，请先换一个音色再删"
                 } else {
                     scope.launch {
                         try {
@@ -189,7 +229,9 @@ private fun VoiceDesignCard(
 ) {
     val palette = LocalLilyPalette.current
     val scope = rememberCoroutineScope()
-    val volcano = settings.tts.configOf(VoiceVendor.DOUBAO3)
+    val volcano = settings.runtime.tts(settings.persona.voice, settings.persona.gender)
+        .takeIf { it.vendor == VoiceVendor.DOUBAO3 }
+        ?: settings.tts.configOf(VoiceVendor.DOUBAO3)
     var speakerId by remember { mutableStateOf("") }
     var prompt by remember { mutableStateOf("") }
     var designText by remember { mutableStateOf("") }
@@ -218,24 +260,24 @@ private fun VoiceDesignCard(
                     value = speakerId,
                     onValueChange = { speakerId = it },
                     // 原始 id 是工程术语，用户只需要「编号」这一个说法。
-                    label = { Text("预付费音色编号") },
-                    placeholder = { Text("S_xxxxx") },
+                    label = { Text(stringResource(R.string.ui_auto_9dd304e851)) },
+                    placeholder = { Text(stringResource(R.string.ui_auto_5935d41a07)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 LilyTextField(
                     value = prompt,
-                    onValueChange = { prompt = it },
-                    label = { Text("想要的音色") },
-                    placeholder = { Text("女性，语速中等偏快，语调低沉有力") },
+                    onValueChange = { prompt = it.take(200) },
+                    label = { Text(stringResource(R.string.ui_auto_174b4143dd)) },
+                    placeholder = { Text(stringResource(R.string.ui_auto_2bd76e23c3)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 LilyTextField(
                     value = designText,
-                    onValueChange = { designText = it },
-                    label = { Text("试听文本") },
-                    placeholder = { Text("用这段话试一下声音") },
+                    onValueChange = { designText = it.take(300) },
+                    label = { Text(stringResource(R.string.ui_auto_19d3a96c91)) },
+                    placeholder = { Text(stringResource(R.string.ui_auto_c559e354f3)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -265,6 +307,7 @@ private fun VoiceDesignCard(
                                                 r.speakerId,
                                                 prompt.trim().take(12),
                                                 vendor = VoiceVendor.DOUBAO3,
+                                                demoUrl = r.demoAudioUrl.orEmpty(),
                                             )
                                             created = saved
                                             message = "音色设计好了，已加进上面的列表。"
@@ -285,7 +328,7 @@ private fun VoiceDesignCard(
                                 description = "正在设计音色",
                             )
                         } else {
-                            Text("设计音色")
+                            Text(stringResource(R.string.ui_auto_cf5edb3483))
                         }
                     }
                 }

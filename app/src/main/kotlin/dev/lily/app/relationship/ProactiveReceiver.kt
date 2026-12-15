@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import dev.lily.app.LilyApp
+import dev.lily.app.checkProactiveAgents
 
 /** 情境复查：醒来先看她有没有由头，再按新的处境排下一次。 */
 class ProactiveReceiver : BroadcastReceiver() {

@@ -1,5 +1,8 @@
 package dev.lily.app.ui
+import dev.lily.app.generateAppearanceRefs
+import dev.lily.app.appearanceRefCostLabel
 
+import androidx.activity.compose.BackHandler
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -522,7 +525,7 @@ private fun AppearanceRefsBlock(
     if (confirming) {
         AlertDialog(
             onDismissRequest = { confirming = false },
-            title = { Text("生成标准参考图") },
+            title = { Text(stringResource(R.string.ui_auto_7727926c0a)) },
             text = {
                 Text(
                     "会生成 $refCount 张：正脸特写、半身、全身、侧脸。" +
@@ -535,10 +538,10 @@ private fun AppearanceRefsBlock(
                 TextButton(onClick = {
                     confirming = false
                     launchGenerate()
-                }) { Text("生成") }
+                }) { Text(stringResource(R.string.ui_auto_4aa2306395)) }
             },
             dismissButton = {
-                TextButton(onClick = { confirming = false }) { Text("取消") }
+                TextButton(onClick = { confirming = false }) { Text(stringResource(R.string.ui_auto_4d0b4688c7)) }
             },
         )
     }
@@ -552,7 +555,7 @@ private fun RoleThumb(path: String, modifier: Modifier = Modifier, onClick: (() 
     val painterState by painter.state.collectAsStateWithLifecycle()
     Box(
         modifier
-            .clip(RoundedCornerShape(4.dp))
+            .clip(RoundedCornerShape(Radius.xs))
             .background(LocalLilyPalette.current.surface2)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
     ) {
@@ -570,6 +573,7 @@ private fun RoleThumb(path: String, modifier: Modifier = Modifier, onClick: (() 
 /** 点开一张照片看大图。 */
 @Composable
 private fun RolePhotoViewer(path: String, onBack: () -> Unit) {
+    BackHandler(onBack = onBack)
     val painter = rememberAsyncImagePainter(model = File(path))
     val painterState by painter.state.collectAsStateWithLifecycle()
     Box(

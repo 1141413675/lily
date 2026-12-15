@@ -1,4 +1,9 @@
 package dev.lily.app.ui
+import dev.lily.app.purgeExpiredAgents
+import dev.lily.app.restoreAgent
+import dev.lily.app.trashAgent
+import dev.lily.app.setAgentBlocked
+import dev.lily.app.session.removeItem
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
@@ -13,6 +18,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -40,6 +50,8 @@ import androidx.compose.material.icons.filled.DynamicFeed
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.DynamicFeed
 import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.outlined.Spa
+import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -77,11 +89,15 @@ import dev.lily.app.R
 import dev.lily.app.chat.Unread
 import dev.lily.app.persona.AgentDirectory
 import dev.lily.app.storage.Persistence
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 
 /** 内部路由。底栏只展示聊天 / 动态 / 我的；小家属于角色，从该角色聊天页进入。 */
 enum class Tab(@StringRes val label: Int, val icon: ImageVector) {
+    TODAY(R.string.nav_today, Icons.Outlined.WbSunny),
     CHAT(R.string.nav_chat, Icons.AutoMirrored.Outlined.Chat),
-    FEED(R.string.nav_feed, Icons.Outlined.DynamicFeed),
+    LIFE(R.string.nav_life, Icons.Outlined.Spa),
     ME(R.string.nav_me, Icons.Outlined.Person),
 }
 
@@ -94,16 +110,13 @@ private enum class AgentEditorPage {
 @Composable
 fun LilyRoot(graph: AppGraph) {
     // 聊天列表是主页面，单独保存会话详情的导航和草稿。
-    var tab by rememberSaveable { mutableStateOf(Tab.CHAT) }
+    var tab by rememberSaveable { mutableStateOf(Tab.TODAY) }
     var conversationId by rememberSaveable { mutableStateOf<String?>(null) }
     /** 聊天页右上「···」进入的聊天信息页；只对当前打开的对话有效。 */
     var chatInfoOpen by rememberSaveable { mutableStateOf(false) }
     /** 新角色：创建页是否打开。 */
-    var creatingAgent by rememberSaveable { mutableStateOf(false) }
     /** 角色主页：为哪个角色打开。 */
     var roleHomeFor by rememberSaveable { mutableStateOf<String?>(null) }
-    /** 3D 小家：为哪个角色打开；只从该角色的聊天页进入，各角色独立一套。 */
-    var homeRoomFor by rememberSaveable { mutableStateOf<String?>(null) }
     var editorId by rememberSaveable { mutableStateOf<String?>(null) }
     var editorPage by rememberSaveable { mutableStateOf(AgentEditorPage.PERSONA) }
     /** 二级页之间的返回目标；null 表示返回就离开编辑态。 */
@@ -120,11 +133,17 @@ fun LilyRoot(graph: AppGraph) {
     var memoryFocus by rememberSaveable { mutableStateOf<String?>(null) }
     // 发布动态时铺满内容区并收起底栏，避免写到一半切走。
     var feedEditing by remember { mutableStateOf(false) }
+    var lifeFeed by rememberSaveable { mutableStateOf(false) }
+    var lifeHealth by rememberSaveable { mutableStateOf(false) }
+    var lifeDevice by rememberSaveable { mutableStateOf(false) }
+    var lifeMcp by rememberSaveable { mutableStateOf(false) }
+    var lifeSkills by rememberSaveable { mutableStateOf(false) }
     // 二级页（记忆/模型/人设等）打开时收起底栏。
     var settingsSubpage by remember { mutableStateOf(false) }
     var viewing by remember { mutableStateOf<Pair<AppGraph.Conversation, ViewingImage>?>(null) }
     val conversation = conversationId?.let(graph::conversation)
     val editor = editorId?.let(graph::conversation)
+    val primaryState by graph.agentDirectory.primary.collectAsStateWithLifecycle()
     // 底栏聊天 tab 的未读红点：打开着的对话已经标过已读，不算在内。
     val chatUnread = rememberChatUnread(graph)
     // 打开着的对话不算未读：进来先清一次，期间角色再说的话也随到随标。
@@ -140,7 +159,7 @@ fun LilyRoot(graph: AppGraph) {
     // 用页面身份做 key：换页时 pageIn 直接重建为 0，新页第一帧就是透明，
     // 不会先画一帧完整内容再 snapTo(0) 造成闪白。
     val pageKeys = listOf(
-        tab, conversationId, editorId, editorPage, roleHomeFor, homeRoomFor,
+        tab, conversationId, editorId, editorPage, roleHomeFor,
     )
     val pageIn = remember(pageKeys) { Animatable(0f) }
     val density = LocalDensity.current
@@ -155,7 +174,7 @@ fun LilyRoot(graph: AppGraph) {
                 AgentEditorPage.DREAM, AgentEditorPage.MY_PERSONA_EDIT -> 3
                 else -> 2
             }
-            conversation != null -> if (roleHomeFor != null || homeRoomFor != null) 2 else 1
+            conversation != null -> if (roleHomeFor != null) 2 else 1
             else -> 0
         }
         val next = if (depth >= pageDepth) 1 else -1
@@ -164,14 +183,25 @@ fun LilyRoot(graph: AppGraph) {
         pageIn.animateTo(1f, if (next > 0) enterSpec else exitSpec)
     }
 
+    // 单角色：聊天 tab 直接进她，不再经过只有一行的会话列表。
+    LaunchedEffect(tab, primaryState.deletedAt) {
+        if (tab == Tab.CHAT && conversationId == null && primaryState.deletedAt == null) {
+            conversationId = AgentDirectory.PRIMARY_ID
+        }
+    }
+
     // 每次启动清一次「最近删除」里过了保留期的角色；调用是幂等的，没有到期的就什么都不做。
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { graph.purgeExpiredAgents(TRASH_KEEP_DAYS) } }
 
     fun openContent(next: Tab) {
         conversationId = null
+        lifeFeed = false
+        lifeHealth = false
+        lifeDevice = false
+        lifeMcp = false
+        lifeSkills = false
         editorId = null
         editorBack = null
-        homeRoomFor = null
         memoryFocus = null
         tab = next
     }
@@ -181,7 +211,6 @@ fun LilyRoot(graph: AppGraph) {
         conversationId = id
         editorId = null
         editorBack = null
-        homeRoomFor = null
         memoryFocus = null
         chatInfoOpen = false
     }
@@ -276,50 +305,16 @@ fun LilyRoot(graph: AppGraph) {
         )
         return
     }
-    if (creatingAgent) {
-        val appName = stringResource(R.string.app_name)
-        val primaryProfile by graph.agentDirectory.primary.collectAsStateWithLifecycle()
-        val directory by graph.agentDirectory.agents.collectAsStateWithLifecycle()
-        val existingNames = buildList {
-            add(primaryProfile.persona.nameOr(appName))
-            directory.filter { it.deletedAt == null }.forEach { add(it.persona.nameOr(appName)) }
-        }
-        CreateAgentScreen(
-            graph = graph,
-            existingNames = existingNames,
-            onBack = { creatingAgent = false },
-            onCreate = { persona, avatar ->
-                val created = graph.agentDirectory.create(persona)
-                if (created != null) {
-                    if (avatar != null) graph.conversation(created.id)?.portrait?.saveAvatar(avatar)
-                    creatingAgent = false
-                    // 建完直接进聊天，不再落到设置长页。
-                    openConversation(created.id)
-                }
-                created != null
-            },
-        )
-        return
-    }
     Box(Modifier.fillMaxSize()) {
         Scaffold(
-            bottomBar = {
-                // 单独对话和二级页收起底栏。
-                // 底栏用 180/140ms 淡入淡出 + 8dp 滑落，键盘弹起时内容不再瞬间跳一格。
-                AnimatedVisibility(
-                    visible = conversation == null && editor == null && !keyboardOpen &&
-                        !(tab == Tab.FEED && feedEditing) && !(tab == Tab.ME && settingsSubpage),
-                    enter = fadeIn(enterTween()) + slideInVertically(slideTween()) { it / 3 },
-                    exit = fadeOut(exitTween()) + slideOutVertically(exitSlideTween()) { it / 3 },
-                ) {
-                    BottomBar(current = tab, onSelect = ::openContent, chatUnread = chatUnread)
-                }
-            },
         ) { padding ->
-            Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
+            BoxWithConstraints(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
+                // 平板、横屏、折叠屏展开时不再把一页拉满整屏：正文收在一条阅读宽度里居中，
+                // 手机（宽度不到断点）走的还是原来的整屏，观感一点不变。
+                val pageWidth = if (maxWidth >= LayoutBreakpoints.wide) LayoutBreakpoints.page else maxWidth
                 val shift = with(density) { pageDirection * (1f - pageIn.value) * 12.dp.toPx() }
                 Box(
-                    Modifier.fillMaxSize().graphicsLayer {
+                    Modifier.width(pageWidth).fillMaxHeight().align(Alignment.TopCenter).graphicsLayer {
                         alpha = pageIn.value
                         translationX = shift
                     },
@@ -327,7 +322,6 @@ fun LilyRoot(graph: AppGraph) {
                     val screenKey = when {
                         editor != null && editorPage == AgentEditorPage.PERSONA -> "agent-editor-${editor.id}"
                         editor != null -> "agent-${editor.id}-${editorPage.name}"
-                        homeRoomFor != null -> "home3d-$homeRoomFor"
                         conversation?.isPrimary == true -> Tab.CHAT.name
                         conversation != null -> "chat-${conversation.id}"
                         tab == Tab.CHAT -> "chat-list"
@@ -397,7 +391,7 @@ fun LilyRoot(graph: AppGraph) {
                                 )
                                 AgentEditorPage.MEMORY -> MemoryScreen(
                                     conversation = editor,
-                                    focusPermalink = memoryFocus.takeIf { tab == Tab.FEED && editor.isPrimary },
+                                    focusPermalink = memoryFocus.takeIf { editor.isPrimary },
                                     onFocusConsumed = { memoryFocus = null },
                                     onBack = {
                                         memoryFocus = null
@@ -483,12 +477,7 @@ fun LilyRoot(graph: AppGraph) {
                             }
                         } else when (tab) {
                             Tab.CHAT -> if (conversation != null) {
-                                if (homeRoomFor != null) {
-                                    HomeRoomPage(
-                                        roleId = homeRoomFor!!,
-                                        onBack = { homeRoomFor = null },
-                                    )
-                                } else if (roleHomeFor != null) {
+                                if (roleHomeFor != null) {
                                     RoleHomeScreen(
                                         graph,
                                         conversationId = roleHomeFor!!,
@@ -522,12 +511,12 @@ fun LilyRoot(graph: AppGraph) {
                                 ChatScreen(
                                     graph,
                                     conversation = conversation,
-                                    onBack = { openContent(Tab.CHAT) },
+                                    // 聊天是全屏页；给一个明确的返回落点，避免只能靠系统返回退出 App。
+                                    onBack = { openContent(Tab.TODAY) },
                                     onOpenSettings = { openContent(Tab.ME) },
                                     onOpenAgentSettings = { openEditor(conversation.id) },
                                     onOpenCompanionship = { openEditor(conversation.id, AgentEditorPage.COMPANIONSHIP) },
                                     onOpenHome = { roleHomeFor = conversation.id },
-                                    onOpenHomeRoom = { homeRoomFor = conversation.id },
                                     onVoiceCall = { openVoiceCall(conversation.id) },
                                     onVideoCall = { openVideoCall(conversation.id) },
                                     onOpenChatInfo = { chatInfoOpen = true },
@@ -535,12 +524,8 @@ fun LilyRoot(graph: AppGraph) {
                                 )
                                 }
                             } else {
-                                val primarySettings by graph.settings.settings.collectAsStateWithLifecycle()
-                                val addedAgents by graph.agentDirectory.agents.collectAsStateWithLifecycle()
-                                val primaryState by graph.agentDirectory.primary.collectAsStateWithLifecycle()
                                 val appName = stringResource(R.string.app_name)
                                 val roster = buildList {
-                                    // 默认角色也会被删、被拉黑，列表里角色和别人一样要讲道理。
                                     if (primaryState.deletedAt == null) {
                                         graph.conversation(AgentDirectory.PRIMARY_ID)?.let { primary ->
                                             add(ConversationListEntry(
@@ -549,42 +534,71 @@ fun LilyRoot(graph: AppGraph) {
                                             ))
                                         }
                                     }
-                                    addedAgents.filter { it.deletedAt == null }.forEach { profile ->
-                                        val role = checkNotNull(graph.conversation(profile.id))
-                                        add(ConversationListEntry(
-                                            role.id, profile.persona.nameOr(appName), role.portrait, role.session,
-                                            starred = profile.starred,
-                                        ))
-                                    }
                                 }
-                                // 收藏的排在最前面，其余保持原来的顺序。
-                                .let { list -> list.sortedByDescending { it.starred } }
                                 ConversationListScreen(
                                     graph,
                                     conversations = roster,
-                                    onStartCreate = { creatingAgent = true },
                                     onOpenConversation = ::openConversation,
                                 )
                             }
-                            Tab.FEED -> FeedScreen(
-                                graph,
-                                focusPostId = feedFocus,
-                                onFocusConsumed = { feedFocus = null },
-                                onEditingChange = { feedEditing = it },
-                                onOpenMemory = { permalink ->
-                                    if (graph.isAgentAvailable(AgentDirectory.PRIMARY_ID)) {
-                                        memoryFocus = permalink
-                                        openEditor(AgentDirectory.PRIMARY_ID, AgentEditorPage.MEMORY)
-                                    }
-                                },
-                                onOpenChat = {
+                            Tab.TODAY -> TodayScreen(
+                                graph = graph,
+                                onOpenChat = { openConversation(AgentDirectory.PRIMARY_ID) },
+                                onOpenHome = {
                                     if (graph.isAgentAvailable(AgentDirectory.PRIMARY_ID)) {
                                         openConversation(AgentDirectory.PRIMARY_ID)
-                                    } else {
-                                        openContent(Tab.CHAT)
+                                        roleHomeFor = AgentDirectory.PRIMARY_ID
                                     }
                                 },
+                                onOpenFeed = { tab = Tab.LIFE; lifeFeed = true },
+                                onOpenHealth = { tab = Tab.LIFE; lifeHealth = true },
+                                onOpenCalls = { openEditor(AgentDirectory.PRIMARY_ID, AgentEditorPage.CALL_RECORDS) },
                             )
+                            Tab.LIFE -> when {
+                                lifeFeed -> FeedScreen(
+                                    graph,
+                                    focusPostId = feedFocus,
+                                    onFocusConsumed = { feedFocus = null },
+                                    onEditingChange = { feedEditing = it },
+                                    onOpenMemory = { permalink ->
+                                        if (graph.isAgentAvailable(AgentDirectory.PRIMARY_ID)) {
+                                            memoryFocus = permalink
+                                            openEditor(AgentDirectory.PRIMARY_ID, AgentEditorPage.MEMORY)
+                                        }
+                                    },
+                                    onOpenChat = {
+                                        if (graph.isAgentAvailable(AgentDirectory.PRIMARY_ID)) {
+                                            openConversation(AgentDirectory.PRIMARY_ID)
+                                        } else {
+                                            openContent(Tab.CHAT)
+                                        }
+                                    },
+                                    onBack = { lifeFeed = false },
+                                )
+                                lifeHealth -> HealthScreen(graph, onBack = { lifeHealth = false })
+                                lifeDevice -> DeviceSettingsScreen(graph, onBack = { lifeDevice = false })
+                                lifeMcp -> McpScreen(graph, onBack = { lifeMcp = false })
+                                lifeSkills -> SkillsScreen(graph, onBack = { lifeSkills = false })
+                                else -> LifeScreen(
+                                    graph = graph,
+                                    onOpenFeed = { lifeFeed = true },
+                                    onOpenHome = {
+                                        if (graph.isAgentAvailable(AgentDirectory.PRIMARY_ID)) {
+                                            openConversation(AgentDirectory.PRIMARY_ID)
+                                            roleHomeFor = AgentDirectory.PRIMARY_ID
+                                        }
+                                    },
+                                    onOpenMemory = { openEditor(AgentDirectory.PRIMARY_ID, AgentEditorPage.MEMORY) },
+                                    onOpenRelationship = { openEditor(AgentDirectory.PRIMARY_ID, AgentEditorPage.RELATION) },
+                                    onOpenHealth = { lifeHealth = true },
+                                    onOpenCalls = { openEditor(AgentDirectory.PRIMARY_ID, AgentEditorPage.CALL_RECORDS) },
+                                    onOpenDream = { openEditor(AgentDirectory.PRIMARY_ID, AgentEditorPage.DREAM) },
+                                    onOpenDevice = { lifeDevice = true },
+                                    onOpenMcp = { lifeMcp = true },
+                                    onOpenSkills = { lifeSkills = true },
+                                    onOpenSettings = { openContent(Tab.ME) },
+                                )
+                            }
                             Tab.ME -> SettingsScreen(
                                 graph,
                                 onSubpageChange = { settingsSubpage = it },
@@ -593,6 +607,18 @@ fun LilyRoot(graph: AppGraph) {
                     }
                 }
             }
+        }
+        // 底栏浮在内容之上，不再占 Scaffold 的 bottomBar 位：
+        // 占位的话内容会被硬切在栏上方，半透明的面背后永远是空白，就透不出东西。
+        AnimatedVisibility(
+            visible = conversation == null && editor == null && !keyboardOpen &&
+                !(tab == Tab.LIFE && (lifeFeed || lifeHealth || lifeDevice || lifeMcp || lifeSkills)) &&
+                !(tab == Tab.LIFE && feedEditing) && !(tab == Tab.ME && settingsSubpage),
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = fadeIn(enterTween()) + slideInVertically(slideTween()) { it / 3 },
+            exit = fadeOut(exitTween()) + slideOutVertically(exitSlideTween()) { it / 3 },
+        ) {
+            BottomBar(current = tab, onSelect = ::openContent, chatUnread = chatUnread)
         }
         // 通话收起后在别的页面逛：右上角一个小气泡，点一下回通话页。
         val activeCall by graph.activeCall.collectAsStateWithLifecycle()
@@ -661,67 +687,46 @@ private fun PersistenceBanner(modifier: Modifier = Modifier) {
                         Text(detail, style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                TextButton(onClick = { Persistence.retryAll() }) { Text("重试") }
-                TextButton(onClick = { Persistence.dismiss(issue.key) }) { Text("关闭") }
+                TextButton(onClick = { Persistence.retryAll() }) { Text(stringResource(R.string.ui_auto_e2d53a6d3a)) }
+                TextButton(onClick = { Persistence.dismiss(issue.key) }) { Text(stringResource(R.string.ui_auto_6c14bd7f6f)) }
             }
         }
     }
 }
 
-/** 3D 小家整页：每个角色按自己的 roleId 创建独立的房间 ViewModel。 */
-@Composable
-private fun HomeRoomPage(roleId: String, onBack: () -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    // 显式传 scope——这里不是通过 ViewModelProvider 拿的 ViewModel，viewModelScope 不存在。
-    val viewModel = remember(roleId) {
-        dev.lily.app.home.HomeRoomViewModel(
-            roleId = roleId,
-            store = dev.lily.app.home.HomeRoomStore(context.filesDir),
-            scope = scope,
-        )
-    }
-    DisposableEffect(roleId) {
-        onDispose { viewModel.onClearedRoom() }
-    }
-    BackHandler(onBack = onBack)
-    Home3dScreen(viewModel = viewModel, onBack = onBack, embeddedInLilyRoot = false)
-}
-
-/** 聊天、动态、我的共用主导航：只有图标，选中态是图标下方的 4dp 墨点。 */
+/** 聊天、动态、我的共用主导航：图标加一行文字，选中态由颜色表达。 */
 @Composable
 internal fun BottomBar(current: Tab, onSelect: (Tab) -> Unit, chatUnread: Boolean = false) {
     val palette = LocalLilyPalette.current
-    Column(
-        Modifier.fillMaxWidth().background(palette.surface).navigationBarsPadding(),
-    ) {
-        HorizontalDivider(color = palette.line)
-        Row(
-            Modifier.fillMaxWidth().height(SizeTokens.navHeight).selectableGroup(),
+    // 分层靠色阶，不靠透明。这套界面底色就是白（或近黑）的文字列表，
+    // 半透明后面没有图也没有色块可透，只会得到「更灰的白 + 一圈描边」，观感是脏不是高级；
+    // 真模糊纯 Compose 也做不到（Modifier.blur 模糊的是自己），得每帧离屏重绘，滚动掉帧。
+    // 所以底栏比页面底色高一档，加一条顶线，层级照样读得出来。
+    val glass = palette.surface2
+    // 底色铺满整宽（两侧不留色差），三个入口跟正文一样收在阅读宽度里居中。
+    Box(Modifier.fillMaxWidth().background(glass), contentAlignment = Alignment.TopCenter) {
+        Column(
+            // 这台机器上 navigationBarsPadding 拿不到手势条高度；
+            // 没有文字以后图标自己就居中在 56dp 里，底下再留太多会把整条栏的重心顶高，所以只补 8dp 余量。
+            Modifier.widthIn(max = LayoutBreakpoints.page).fillMaxWidth()
+                .background(glass).navigationBarsPadding().padding(bottom = 8.dp),
         ) {
-            val itemSize = Modifier.weight(1f).fillMaxHeight()
-            BarItem(
-                icon = Tab.CHAT.icon,
-                label = stringResource(Tab.CHAT.label),
-                modifier = itemSize,
-                isSelected = current == Tab.CHAT,
-                showDot = chatUnread,
-                onClick = { onSelect(Tab.CHAT) },
-            )
-            BarItem(
-                icon = Tab.FEED.icon,
-                label = stringResource(Tab.FEED.label),
-                modifier = itemSize,
-                isSelected = current == Tab.FEED,
-                onClick = { onSelect(Tab.FEED) },
-            )
-            BarItem(
-                icon = Tab.ME.icon,
-                label = stringResource(Tab.ME.label),
-                modifier = itemSize,
-                isSelected = current == Tab.ME,
-                onClick = { onSelect(Tab.ME) },
-            )
+            HorizontalDivider(thickness = 1.dp, color = palette.line.copy(alpha = 0.7f))
+            Row(
+                Modifier.fillMaxWidth().height(SizeTokens.navHeight).selectableGroup(),
+            ) {
+                val itemSize = Modifier.weight(1f).fillMaxHeight()
+                Tab.entries.forEach { tab ->
+                    BarItem(
+                        icon = tab.icon,
+                        label = stringResource(tab.label),
+                        modifier = itemSize,
+                        isSelected = current == tab,
+                        showDot = tab == Tab.CHAT && chatUnread,
+                        onClick = { onSelect(tab) },
+                    )
+                }
+            }
         }
     }
 }
@@ -736,37 +741,74 @@ private fun BarItem(
     showDot: Boolean = false,
 ) {
     val palette = LocalLilyPalette.current
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.96f else 1f,
+        animationSpec = pressTween(),
+        label = "barPress",
+    )
+    // 按下态只落在胶囊上，不铺满整个 item。
+    // 默认 ripple 会从按下点扩散到填满整块可见矩形：底栏是浅灰的，那一块就成了直角灰方块，
+    // 也就是看上去的「黑块」。导航栏按 M3 也只在图标底下那一层做 state layer。
+    val pillColor = when {
+        pressed && isSelected -> palette.ink.copy(alpha = 0.16f)
+        pressed -> palette.ink.copy(alpha = 0.10f)
+        isSelected -> palette.ink.copy(alpha = 0.08f)
+        else -> Color.Transparent
+    }
     Box(
         modifier.semantics {
             contentDescription = label
             role = Role.Tab
             selected = isSelected
-        }.pressClick(pressedScale = 0.96f, onClick = onClick),
+        }.graphicsLayer { scaleX = scale; scaleY = scale }
+            .clickable(
+                interactionSource = source,
+                indication = null,
+                role = Role.Tab,
+                onClick = onClick,
+            ),
         contentAlignment = Alignment.Center,
     ) {
+        // M3 导航栏的形态：图标在上、标签常显，选中那枚垫 64×32 的胶囊。
+        // 标签不是装饰——三个入口里「动态」的图标是两个叠方块，没字认不出来。
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(5.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Box {
+            Box(contentAlignment = Alignment.Center) {
+            // 选中的那枚垫一层浅胶囊：三个入口都在同一块浅底上，
+            // 只靠 ink/ink3 的灰阶差，扫一眼分不出选中的是哪个。
+            Box(
+                Modifier.size(width = 64.dp, height = 32.dp)
+                    .clip(CircleShape)
+                    .background(pillColor),
+                contentAlignment = Alignment.Center,
+            ) {
                 Icon(
                     icon,
                     contentDescription = null,
                     tint = if (isSelected) palette.ink else palette.ink3,
                     modifier = Modifier.size(IconSize.nav),
                 )
+            }
                 if (showDot) {
-                    // 未读：图标右上角 8dp 红点。
+                    // 未读：贴在图标右上角。胶囊有 64dp 宽，不能拿它当参照，
+                    // 否则红点会飘到整块胶囊的外沿上。
                     Box(
-                        Modifier.align(Alignment.TopEnd)
-                            .offset(x = 3.dp, y = (-3).dp)
+                        Modifier.align(Alignment.Center)
+                            .offset(x = 11.dp, y = (-11).dp)
                             .size(SizeTokens.unreadDot)
                             .background(palette.danger, CircleShape),
                     )
                 }
             }
-            Box(
-                Modifier.size(4.dp).background(if (isSelected) palette.ink else Color.Transparent, CircleShape),
+            Text(
+                label,
+                color = if (isSelected) palette.ink else palette.ink3,
+                fontSize = TypeScale.caption.size,
+                lineHeight = TypeScale.caption.line,
             )
         }
     }

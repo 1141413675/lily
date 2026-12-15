@@ -92,9 +92,10 @@ class ChatHistoryTest {
         while (System.currentTimeMillis() < deadline) {
             val saved = ChatHistoryStore(file).load()
             if (saved.any { it is ChatItem.CallRecord }) {
+                // 普通聊天那条会被打上发出时刻，比较时只看它说了什么。
                 assertEquals(
-                    listOf(ChatItem.User(1, "普通聊天"), saved.last()),
-                    saved,
+                    listOf("普通聊天", saved.last()),
+                    saved.map { if (it is ChatItem.User) it.text else it },
                     "逐句通话内容不能落盘，只留一条通话事件",
                 )
                 return@runBlocking

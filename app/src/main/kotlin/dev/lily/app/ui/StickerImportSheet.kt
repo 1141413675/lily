@@ -1,4 +1,6 @@
 package dev.lily.app.ui
+import androidx.compose.ui.res.stringResource
+import dev.lily.app.R
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -80,7 +82,7 @@ internal fun StickerImportSheet(
                     LilyTextField(
                         value = item.name,
                         onValueChange = { onChange(index, it.take(10), item.meaning) },
-                        placeholder = { Text("名字", color = palette.ink3, fontSize = TypeScale.body.size) },
+                        placeholder = { Text(stringResource(R.string.ui_auto_364bd1bf05), color = palette.ink3, fontSize = TypeScale.body.size) },
                         singleLine = true,
                         textStyle = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.fillMaxWidth(),
@@ -88,7 +90,7 @@ internal fun StickerImportSheet(
                     LilyTextField(
                         value = item.meaning,
                         onValueChange = { onChange(index, item.name, it.take(StickerStore.MAX_MEANING)) },
-                        placeholder = { Text("含义，比如 被夸的时候用", color = palette.ink3, fontSize = TypeScale.caption.size) },
+                        placeholder = { Text(stringResource(R.string.ui_auto_b7ef8493bc), color = palette.ink3, fontSize = TypeScale.caption.size) },
                         singleLine = true,
                         textStyle = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.fillMaxWidth(),
@@ -125,7 +127,7 @@ internal fun StickerThumb(path: String, modifier: Modifier = Modifier) {
             modifier = Modifier.fillMaxWidth().padding(Space.sm),
             loading = {},
             error = {
-                Text("表情已删除", color = palette.ink3, fontSize = TypeScale.label.size)
+                Text(stringResource(R.string.ui_auto_8e4e2b2fef), color = palette.ink3, fontSize = TypeScale.label.size)
             },
         )
     }

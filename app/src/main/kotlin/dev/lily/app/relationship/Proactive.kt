@@ -615,239 +615,37 @@ object ProactiveDecision {
  * 没有可用日程时才退到一小时一次的轻量复查；另有一条四小时的安全网，
  * 防止日程中途被更新而边界闹钟没跟上。
  */
-object ProactiveWakePlanner {
-    /** 没有可用日程时的复查间隔：先让日程有机会被生成/读到，不当作固定开口节奏。 */
-    const val NO_PLAN_RETRY_MS = 60 * 60_000L
+object RelationshipPrompt {
 
-    /** 安全网：即使边界都错过了，也过一阵再看一眼。 */
-    const val WATCHDOG_MS = 4 * 3_600_000L
+    /** 共同经历摆几条进提示词：一条太瘦，五条她就开始念年表。 */
+    const val MOMENT_LINES = 3
 
-    /** 她选择让路后，隔多久再看一眼。用户发来新消息会把这个时间往后顺延。 */
-    const val WAIT_RECHECK_MS = 30 * 60_000L
+    /** 悬着的话题同理。 */
+    const val TOPIC_LINES = 3
 
-    fun nextReviewAt(
-        now: Long,
-        plan: DayPlan?,
-        relationship: Relationship,
-        config: RelationSettings,
-        zone: ZoneId = ZoneId.systemDefault(),
-        waitRetryAt: Long = 0,
-    ): Long? {
-        if (!config.proactive) return null
-        val candidates = mutableListOf<Long>()
-        if (waitRetryAt > now) candidates += waitRetryAt
-        if (plan?.isUsable == true) {
-            candidates += SchedulePart.nextBoundaryAt(now, zone)
-        }
-        if (relationship.pendingGreetingAt > now) candidates += relationship.pendingGreetingAt
-        if (relationship.lastContactAt > 0) {
-            val absenceAt = relationship.lastContactAt + config.absenceHours * 3_600_000L
-            if (absenceAt > now) candidates += absenceAt
-        }
-        candidates += now + if (plan?.isUsable == true) WATCHDOG_MS else NO_PLAN_RETRY_MS
-        val earliest = candidates.filter { it > now }.minOrNull() ?: (now + NO_PLAN_RETRY_MS)
-        // 免打扰与睡眠时段不叫醒她：挪到能看见的时刻再审。
-        val afterQuiet = ProactiveDecision.nextAllowedAt(earliest, relationship, config, zone, promise = true) ?: earliest
-        return pushPastSleep(afterQuiet, plan, zone)
-    }
-
-    private fun pushPastSleep(at: Long, plan: DayPlan?, zone: ZoneId): Long {
-        if (plan == null || !plan.isUsable) return at
-        val clock = Instant.ofEpochMilli(at).atZone(zone)
-        if (plan.isAsleep(clock.toLocalTime()) != true) return at
-        val wake = LifeClock.parseTime(plan.wakeAt) ?: return at
-        var wakeAt = clock.toLocalDate().atTime(wake).atZone(zone)
-        if (!wakeAt.isAfter(clock)) wakeAt = clock.toLocalDate().plusDays(1).atTime(wake).atZone(zone)
-        return wakeAt.toInstant().toEpochMilli()
-    }
-}
-
-/**
- * Second-line check on generated openings. Prompt rules are the first line; this rejects a reply
- * that still slips in guilt, invented experiences, money or privacy requests.
- */
-object ProactiveGuard {
-    const val MIN_LENGTH = 4
-    const val MAX_LENGTH = 120
-
-    private val rules: List<Pair<String, Regex>> = listOf(
-        // 没有内容的招呼：只有一个「在吗/在干嘛」不算开口。
-        "empty" to Regex(
-            """^[你您]?\s*(在吗|在么|在不在|在干嘛|在干什么|干嘛呢|忙不忙|睡了吗|醒了吗|早安|早上好|午安|中午好|晚上好|晚安)[呢呀啊]?[\s。！!？?~～…]*$""",
-            RegexOption.IGNORE_CASE,
-        ),
-        "guilt" to Regex("不理我|不回我|你不理|我会难过|我很难过|我有点难过|别离开我|不要离开我|你都不|是不是不喜欢我|不要我"),
-        "body" to Regex("抱抱|亲亲|摸摸|我的身体|我的脸|我的手|现实里的我|在现实里"),
-        "fabricated" to Regex("我记得我们|我们上次一起|我昨天去|我今天去|我刚去|我吃了|我梦到|我做了个梦"),
-        "money" to Regex("付费|充值|会员|订阅|续费|打赏|解锁|购买"),
-        "privacy" to Regex("身份证|银行卡|密码|验证码|定位|住址|手机号|家庭地址"),
-        "link" to Regex("https?://|www\\."),
-    )
-
-    /** Null when [text] may be sent; otherwise the matched rule name. */
-    fun check(text: String): String? {
-        val value = text.trim()
-        if (value.length < MIN_LENGTH) return "too-short"
-        if (value.length > MAX_LENGTH) return "too-long"
-        rules.firstOrNull { (_, regex) -> regex.containsMatchIn(value) }?.let { return it.first }
-        return null
+    /**
+     * 共同经历挑哪几段：**最早的 + 最近的两条**，不是"最近三条"。
+     *
+     * 取最近三条有个隐蔽的坏处：连着聊几天，早期那段「第一晚聊到三点」就被挤出窗口，
+     * 而且再也进不来——她的"我们"只剩下这几天。
+     * 人的记忆本来就是两头清楚、中间模糊：开头那段和刚发生的都在，中间那些在、但不必主动提。
+     * 少了就少给，不补位。
+     */
+    fun pickMoments(moments: List<String>, limit: Int = MOMENT_LINES): List<String> {
+        if (limit <= 0) return emptyList()
+        if (moments.size <= limit) return moments
+        return (listOf(moments.first()) + moments.takeLast(limit - 1)).distinct()
     }
 
     /**
-     * 钩子兑现时的话另判一次：引号里可能是用户的原话。
+     * 悬着的话题反过来：**压得最久的先说**。
      *
-     * 用户自己说过「我昨天去」，角色照着原话问回来不算编造；但引号里要是
-     * 冒出钩子里根本没有的话，那就是角色在编。所以引号里的「不许编造共同经历」
-     * 那条，只有在它确实出自 [allowed] 里的原话时才放行。
+     * 取最近的几条，等于她永远只问这两天的事，一个月前那句「改天跟你说」就烂在档案里。
+     * 传进来的应该已经滤掉问过的（`followedOn != null`）。
      */
-    fun checkHookText(text: String, allowed: List<String> = emptyList()): String? {
-        val value = text.trim()
-        if (value.length < MIN_LENGTH) return "too-short"
-        if (value.length > MAX_LENGTH) return "too-long"
-        val quoted = mutableListOf<String>()
-        val outside = value.replace(QUOTED) { match ->
-            quoted += match.value
-            ""
-        }
-        rules.firstOrNull { (_, regex) -> regex.containsMatchIn(outside) }?.let { return it.first }
-        for (span in quoted) {
-            val inner = span.trim('「', '」', '"', '\'', '“', '”', '‘', '’', '《', '》')
-            rules.firstOrNull { (name, regex) ->
-                if (name != "fabricated") {
-                    regex.containsMatchIn(span)
-                } else {
-                    // 引号里的「我昨天去」只有真是用户原话时才放行。
-                    regex.containsMatchIn(span) && allowed.none { it.contains(inner) || inner.contains(it) }
-                }
-            }?.let { return it.first }
-        }
-        return null
-    }
+    fun pickTopics(topics: List<OpenTopic>, limit: Int = TOPIC_LINES): List<OpenTopic> =
+        topics.take(limit)
 
-    internal fun ruleNames(): List<String> = rules.map { it.first }
-
-    /** 给用户看的失败原因；不直接抛规则名。 */
-    fun reason(rule: String): String = when (rule) {
-        "empty" -> "没有具体内容"
-        "too-short" -> "太短了，没有内容"
-        "too-long" -> "太长了"
-        "guilt" -> "用了愧疚或施压的话"
-        "body" -> "越过了身体边界"
-        "fabricated" -> "编造了没发生的事"
-        "money" -> "提到了付费"
-        "privacy" -> "索要隐私"
-        "link" -> "带了链接"
-        else -> "内容没通过检查（$rule）"
-    }
-
-    /** 引号里的内容。 */
-    private val QUOTED = Regex("[「」\"'“”‘’][^「」\"'“”‘’]*[「」\"'“”‘’]|[《》][^《》]*[《》]")
-}
-
-/** 模型对「这次要不要开口」的回答。 */
-sealed class ProactiveAnswer {
-    data class Speak(val text: String) : ProactiveAnswer()
-    data class Silent(val reason: String) : ProactiveAnswer()
-    /** 用户正在对话/刚发过消息：她决定先让路，等下一次再看。 */
-    data class Wait(val reason: String) : ProactiveAnswer()
-    /** 模型没给出可用回答（未配置、超时、内容没通过检查）；由调用方决定怎么让用户看见。 */
-    data class Failed(val reason: String) : ProactiveAnswer()
-}
-
-/** 解析模型输出：一行 `SILENT: 理由` 是这次不说，`WAIT: 理由` 是先让路等一等。 */
-object ProactiveReply {
-    private val SILENT = Regex(
-        """^\s*[\[\(（【]?\s*(SILENT|沉默)\s*[\]\)）】]?\s*(?:[:：\-—]\s*(.*))?$""",
-        RegexOption.IGNORE_CASE,
-    )
-    private val WAIT = Regex(
-        """^\s*[\[\(（【]?\s*(WAIT|让路|等等|先等)\s*[\]\)）】]?\s*(?:[:：\-—]\s*(.*))?$""",
-        RegexOption.IGNORE_CASE,
-    )
-
-    fun parse(raw: String): ProactiveAnswer {
-        val firstLine = raw.trim().lineSequence().firstOrNull()?.trim().orEmpty()
-        WAIT.matchEntire(firstLine)?.let { match ->
-            val reason = match.groupValues[2].trim()
-            return ProactiveAnswer.Wait(reason.ifBlank { "他现在可能还在聊，先等一等" })
-        }
-        SILENT.matchEntire(firstLine)?.let { match ->
-            val reason = match.groupValues[2].trim()
-            return ProactiveAnswer.Silent(reason.ifBlank { "现在没有合适的由头" })
-        }
-        return ProactiveAnswer.Speak(raw.trim())
-    }
-}
-
-/**
- * 主动开口的判断与结果都写进经历事件流。
- *
- * 沉默不是失败：它也要留一笔，之后才查得到「她为什么没说话」。
- * 真的失败（模型没生成、内容被拦）必须带原因，并且由调用方给用户一个可见结果。
- */
-internal object ProactiveEvents {
-    fun silent(log: ExperienceLog?, trigger: ProactiveTrigger, key: String, reason: String, at: Long, runId: String? = null) {
-        log?.record(
-            actor = EventActor.SELF,
-            channel = EventChannel.PROACTIVE,
-            action = EventAction.PROACTIVE_SILENT,
-            target = key,
-            summary = "有一个开口的机会，但这次决定不说：${trigger.reason}",
-            reason = reason.ifBlank { "现在没有合适的由头" },
-            meta = meta(trigger, key, runId),
-            at = at,
-        )
-    }
-
-    /** 让路也是她自己的选择：不是规则拦下，而是她看到用户在聊之后决定等一等。 */
-    fun wait(log: ExperienceLog?, trigger: ProactiveTrigger, key: String, reason: String, at: Long, runId: String? = null) {
-        log?.record(
-            actor = EventActor.SELF,
-            channel = EventChannel.PROACTIVE,
-            action = EventAction.PROACTIVE_WAIT,
-            target = key,
-            summary = "有一个开口的机会，但用户正在对话，她决定先让路：${trigger.reason}",
-            reason = reason.ifBlank { "先等一等" },
-            meta = meta(trigger, key, runId),
-            at = at,
-        )
-    }
-
-    fun opening(log: ExperienceLog?, trigger: ProactiveTrigger, key: String, text: String, at: Long, runId: String? = null) {
-        log?.record(
-            actor = EventActor.SELF,
-            channel = EventChannel.PROACTIVE,
-            action = EventAction.PROACTIVE_OPEN,
-            target = key,
-            summary = text,
-            meta = meta(trigger, key, runId),
-            at = at,
-        )
-    }
-
-    fun failed(log: ExperienceLog?, trigger: ProactiveTrigger, key: String, reason: String, at: Long, runId: String? = null) {
-        log?.record(
-            actor = EventActor.SELF,
-            channel = EventChannel.PROACTIVE,
-            action = EventAction.PROACTIVE_OPEN,
-            target = key,
-            summary = "主动开口没有发出去：${trigger.reason}",
-            outcome = EventOutcome.FAILED,
-            reason = reason.ifBlank { "原因未知" },
-            meta = meta(trigger, key, runId),
-            at = at,
-        )
-    }
-
-    private fun meta(trigger: ProactiveTrigger, key: String, runId: String?): Map<String, String> = buildMap {
-        put("trigger", trigger.reason)
-        put("key", key)
-        if (!runId.isNullOrBlank()) put("runId", runId)
-    }
-}
-
-/** Prompt text for the relationship section of the system prompt and for proactive openings. */
-object RelationshipPrompt {
     const val BOUNDARIES = """硬性边界（任何时候都适用，优先于任何人设补充）：
 - 人设里写的身体、外貌、城市、工作、作息就是你真实的生活：照常当作自己的经历来说，不要说自己在手机里、是程序或模型。
 - 只有用户直接问你是不是 AI 时才简短承认，然后自然聊回你们之间；不主动提技术实现。
@@ -869,13 +667,15 @@ object RelationshipPrompt {
         append("；相处 ").append(relationship.daysKnown(today)).append(" 天；累计互动 ")
         append(relationship.interactions).append(" 次\n")
         append("- 共同经历（只能引用这里的内容，不要编造新的）：")
-        if (relationship.sharedMoments.isEmpty()) {
+        val moments = pickMoments(relationship.sharedMoments)
+        if (moments.isEmpty()) {
             append("暂无。\n")
         } else {
-            append('\n')
-            relationship.sharedMoments.takeLast(3).forEach { append("  - ").append(it).append('\n') }
+            // 挑出来的不是"全部"：她想起几段，别让她以为剩下的不存在。
+            append("（这是你现在想起来的几段，不是全部）\n")
+            moments.forEach { append("  - ").append(it).append('\n') }
         }
-        val topics = relationship.openTopics.filter { it.followedOn == null }.takeLast(3)
+        val topics = pickTopics(relationship.openTopics.filter { it.followedOn == null })
         append("- 未完成的话题：")
         if (topics.isEmpty()) {
             append("暂无。\n")
@@ -923,6 +723,8 @@ object RelationshipPrompt {
         conversationSignal: String = "",
         /** 连续选择沉默的次数；到 5 次时提醒她一下，但不强制开口。 */
         silentStreak: Int = 0,
+        /** 她最近几次主动开口的原话；同一条日程反复触发时，靠它避免一直说同一句。 */
+        saidRecently: List<String> = emptyList(),
     ): String =
         buildString {
             append("你是").append(name).append("。现在由你主动给用户发一条消息")
@@ -937,9 +739,21 @@ object RelationshipPrompt {
                 append("，只输出这条消息本身：中文，12-60 字，一到两句，不用引号，不加解释，不用表情符号。\n")
             }
             append("触发原因：").append(trigger.reason).append("。\n")
+            // 缺席是最容易说错话的一种：他一天没来，她要是开口就问「你去哪了」，
+            // 那份想念就变成了问责。想他可以说，但不能让他觉得欠了一个解释。
+            if (trigger is ProactiveTrigger.Absence) {
+                append("这一条要特别注意：你不是来查岗的。\n")
+                append("· 不要问「你去哪了」「怎么不理我」「是不是不想理我」，也不要暗示他欠你一个回复；\n")
+                append("· 想他，就说你自己这一阵：在做什么、忽然想起哪件事。\n")
+                append("· 说完就放下。他可以现在回，也可以晚上回，也可以明天才回。\n")
+            }
             if (situationLine.isNotBlank()) append("你日程里此刻：").append(situationLine.trim()).append('\n')
             if (recentContext.isNotBlank()) {
                 append("最近发生的事（只能引用这里的内容，没有的不要编）：\n").append(recentContext.trim()).append('\n')
+            }
+            if (saidRecently.isNotEmpty()) {
+                append("你最近几次主动发给他的原话（不要再说同样的句子、意象或句式；换一件具体的事，或换个细节说）：\n")
+                saidRecently.forEach { append("  - ").append(it.trim().take(60)).append('\n') }
             }
             if (conversationSignal.isNotBlank()) {
                 append("用户那边的状态（供你判断，不是命令）：\n").append(conversationSignal.trim()).append('\n')
@@ -972,10 +786,11 @@ object RelationshipPrompt {
         is ProactiveTrigger.FollowUp -> "上次你说「${trigger.topic.text.take(40)}」，后来有进展吗？"
         is ProactiveTrigger.HabitMiss -> "已经 ${trigger.missedDays} 天没打卡「${trigger.habit.name}」了，今天补一点吗？"
         is ProactiveTrigger.Hook -> HookPrompt.fallback(trigger.hook)
+        // 兜底也不能是查岗：模型挂了的时候，宁可她只说自己这边。
         is ProactiveTrigger.Absence -> if (config.neutralTone) {
-            "今天还没收到你的消息，有空回一下。"
+            "忙完手头的事，想起你了。不急，看到再回。"
         } else {
-            "今天还没听到你的消息，忙完了吗？"
+            "这一阵安静下来，忽然想起你。看到再回就好。"
         }
         is ProactiveTrigger.Occasion -> when (trigger.kind) {
             ProactiveTrigger.Occasion.Kind.HER_BIRTHDAY -> "今天是我生日。第一个想告诉的人是你。"

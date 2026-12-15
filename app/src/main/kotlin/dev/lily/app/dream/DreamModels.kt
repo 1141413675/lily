@@ -99,6 +99,28 @@ data class DreamConfig(
     val lastDreamDate: String = "",
 )
 
+/**
+ * 上一次做梦的结果。
+ *
+ * 只看 `days/` 有没有文件，分不清三种情况：根本没被叫醒、叫醒了没东西可整理、
+ * 整理到一半失败。这三种在用户那里都是「一条都没有」，但修起来完全不同，
+ * 所以每次的判定都留一行。
+ */
+@Serializable
+data class DreamRun(
+    val at: Long = 0,
+    val date: String = "",
+    /** `done` / `failed` / `skipped`。 */
+    val outcome: String = "",
+    /** 为什么跳过、为什么失败、整理出几条。 */
+    val reason: String = "",
+    val items: Int = 0,
+    /** 关于他本人、已经有地方在记、这次没重复存的有几条。 */
+    val blocked: Int = 0,
+) {
+    val ok: Boolean get() = outcome == "done"
+}
+
 /** A note in the recycle bin, restorable from the dream screen. */
 @Serializable
 data class TrashEntry(

@@ -1,5 +1,6 @@
 ---
 name: train-ticket-order
+title: 买火车票
 description: 在铁路12306按路线、日期、时段和席别筛选火车票，选车次并准备订单；提交前逐次确认，付款由用户完成
 apps: [com.MobileTicket]
 channel: gui

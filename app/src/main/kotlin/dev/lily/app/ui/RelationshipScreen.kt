@@ -54,6 +54,7 @@ import dev.lily.app.feed.FeedStore
 import dev.lily.app.life.FeedTexts
 import dev.lily.app.life.LifeSettings
 import dev.lily.app.relationship.Habit
+import dev.lily.app.relationship.HabitRules
 import dev.lily.app.relationship.Milestones
 import dev.lily.app.relationship.OpenTopic
 import dev.lily.app.relationship.ProactiveDecision
@@ -61,6 +62,7 @@ import dev.lily.app.relationship.Relationship
 import dev.lily.app.relationship.RelationshipTiers
 import dev.lily.app.settings.RelationSettings
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
@@ -72,8 +74,17 @@ private class RelationshipViewModel(private val conversation: AppGraph.Conversat
     private val store = conversation.relationship
     val saveFailed = MutableStateFlow(false)
 
+    /** 「你们的小习惯」那一节要建议的一条；没有就是 null。 */
+    val habitSuggestion = MutableStateFlow<String?>(null)
+
     init {
         viewModelScope.launch { runCatching { store.load() } }
+        // 他的作息变了、或者习惯已经加过了，建议就跟着变——不缓存、不另外存一份。
+        viewModelScope.launch {
+            combine(conversation.facts.facts, store.state) { _, relation ->
+                HabitRules.suggest(conversation.facts.routines(), relation.habits)
+            }.collect { habitSuggestion.value = it }
+        }
     }
 
     fun setAddress(text: String) = viewModelScope.launch { runCatching { store.setAddress(text) } }
@@ -271,7 +282,7 @@ private fun SharedCard(relationship: Relationship, vm: RelationshipViewModel) {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        AddRow(draft, { draft = it }, stringResource(R.string.relation_shared_hint)) {
+        AddRow(draft, { draft = it }, stringResource(R.string.relation_shared_add)) {
             vm.addMoment(draft)
             draft = ""
         }
@@ -338,7 +349,29 @@ private fun TopicCard(relationship: Relationship, vm: RelationshipViewModel) {
 @Composable
 private fun HabitCard(relationship: Relationship, vm: RelationshipViewModel) {
     var draft by remember { mutableStateOf("") }
+    // 只看这一页：点过「先不」这次就不提了，下次进来还会在（那说明他确实还没决定）。
+    var dismissed by remember { mutableStateOf(false) }
+    val suggestion by vm.habitSuggestion.collectAsStateWithLifecycle()
     SectionCard(stringResource(R.string.relation_habits)) {
+        val suggestionText = suggestion
+        if (suggestionText != null && !dismissed) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(suggestionText, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        stringResource(R.string.relation_habit_suggest),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                TextButton(onClick = { vm.addHabit(suggestionText) }) {
+                    Text(stringResource(R.string.relation_habit_suggest_yes))
+                }
+                TextButton(onClick = { dismissed = true }) {
+                    Text(stringResource(R.string.relation_habit_suggest_no))
+                }
+            }
+        }
         AddRow(draft, { draft = it }, stringResource(R.string.relation_habit_hint)) {
             vm.addHabit(draft)
             draft = ""

@@ -14,6 +14,10 @@
     </queries>
 
     <application>
+        <!-- 专注锁的「结束」按钮：通知上直接解开，不必先进 App。 -->
+        <receiver
+            android:name="dev.lily.hands.FocusGuardReceiver"
+            android:exported="false" />
         <!-- Must be exported so the system can bind it; only holders of BIND_ACCESSIBILITY_SERVICE (the system) can. -->
         <service
             android:name="dev.lily.hands.LilyAccessibilityService"

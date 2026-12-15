@@ -24,6 +24,21 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
       - name: 单元测试并构建 debug APK
         run: ./gradlew test :app:assembleDebug
+      - name: Android Lint（新增问题失败，存量见 app/lint-baseline.xml）
+        run: ./gradlew lint
+      - name: 构建 release（R8 / 资源裁剪回归，无正式签名时用 debug 签名）
+        run: ./gradlew :app:assembleRelease
+      - name: 检查 release APK 体积
+        run: |
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -f "$APK"
+          SIZE=$(stat -c%s "$APK")
+          LIMIT=$((24 * 1024 * 1024))
+          echo "release APK: $((SIZE / 1024 / 1024)) MB（上限 $((LIMIT / 1024 / 1024)) MB）"
+          if [ "$SIZE" -gt "$LIMIT" ]; then
+            echo "::error::release APK 超过 24 MB 上限，请检查新增资源或依赖。"
+            exit 1
+          fi
       - uses: actions/setup-python@v7
         with:
           python-version: "3.x"
@@ -35,6 +50,16 @@ jobs:
         with:
           name: lily-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: 依赖漏洞审查（高危阻断）
+        uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high
 
   release:
     # tag push 或手动触发才出 release 包；PR 与 main 分支 push 不跑。

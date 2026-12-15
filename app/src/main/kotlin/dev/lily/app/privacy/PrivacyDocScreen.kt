@@ -1,5 +1,6 @@
 package dev.lily.app.privacy
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
@@ -21,6 +22,7 @@ import dev.lily.app.ui.Space
  */
 @Composable
 internal fun PrivacyDocScreen(onBack: () -> Unit) {
+    BackHandler(onBack = onBack)
     SettingsSubpage("隐私说明", onBack) {
         SettingsNote("这份说明讲实际发生的事，不用法律套话。")
 
@@ -61,9 +63,26 @@ internal fun PrivacyDocScreen(onBack: () -> Unit) {
             SettingsNote("要分清一件事：聊天记录本身存在本机，但聊天时上面说的那部分内容会被发给模型服务商。所以「存在本机」不等于「从不出手机」。")
         }
 
-        SettingsGroup("怎么导出") {
-            SettingsNote("去「我的 → 使用与陪伴 → 导出交互数据」。会把文字类数据打成一份 JSON，再打开系统分享，存到你选的位置。")
-            SettingsNote("图片和语音只记下文件名和大小，不打包原文件，所以导出文件里这部分打不开；技能包和调试记录不导出。")
+        SettingsGroup("怎么备份与导出") {
+            SettingsNote("去「我的 → 使用与陪伴 → 完整备份（含图片语音）」。会把聊天、记忆、照片、语音、角色资料和设置打成一个包，可选择设置密码加密，再用系统分享保存。")
+            SettingsNote("换机后选「导入 / 恢复数据」就能读回；API Key 是加密凭据，不导出，换机后需要重新填写。")
+            SettingsNote("「导出交互数据」另外提供一份文字 JSON，方便自己查看；图片和语音只登记，不打包。")
+        }
+
+        SettingsGroup("权限说明") {
+            DocList(
+                listOf(
+                    "麦克风：只在按住说话、语音通话和音色复刻时使用；不录音时不会采集。",
+                    "相机：只在通话里你主动「给她看」或拍一张照片时使用。",
+                    "通知：用于她的主动消息、提醒和通话常驻通知；不授权不影响聊天。",
+                    "日历：授只读权限后，近期日程会作为聊天背景；不授权就不读。",
+                    "健康数据：Health Connect 授权后读取步数、心率、睡眠等，用于聊天背景；可随时在系统里撤销。",
+                    "悬浮窗：只在通话切到后台时显示悬浮胶囊；不授权就退回普通通知。",
+                    "安装 APK：只在应用内更新时使用，安装前仍会由系统确认。",
+                    "闹钟/提醒：用于角色替你设置的提醒，不读取你的其他闹钟。",
+                ),
+            )
+            SettingsNote("权限都在功能真正用到时才申请；拒绝某项只会让对应功能不可用，不会影响聊天本身。")
         }
 
         SettingsGroup("怎么彻底删除") {

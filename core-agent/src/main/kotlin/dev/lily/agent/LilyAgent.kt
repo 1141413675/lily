@@ -78,6 +78,8 @@ class LilyAgent(
     private val externalTools: ToolProvider? = null,
     /** 生成并发出一张图；null 表示这台设备发不了图。 */
     private val sendImage: (suspend (description: String, selfie: Boolean?) -> String)? = null,
+    /** 专注锁；null 表示这台设备锁不了手机，工具不会出现在清单里。 */
+    private val focusLock: (suspend (action: String, apps: List<String>, minutes: Int, returnTo: String?) -> String)? = null,
     /** 发一条动态；null 表示这台设备发不了动态。 */
     private val postDynamic: (suspend (text: String, photo: DynamicPhoto?) -> String)? = null,
     /** 看动态页；null 表示这台设备没有动态。 */
@@ -237,6 +239,7 @@ class LilyAgent(
             noteFollowUp = noteFollowUp,
             currentUser = userMessage,
             phoneTask = { goal, skill -> runPhoneTask(goal, skill, listener, stop) },
+            focusLock = focusLock,
             effects = chatMemory.effectsFor(userMessage, reuse = retry, turnKey = turnKey),
         )
         try {
@@ -244,14 +247,18 @@ class LilyAgent(
             val toolSpecs = builtIn + externalSpecs()
             // 历史与滚动摘要一起取，保证同一轮看到的窗口一致。
             val (past, earlierSummary) = chatMemory.snapshot()
+            val rawSystem = systemPrompt(
+                userMessage,
+                hasExternalTools = toolSpecs.size > builtIn.size,
+                earlier = earlierSummary,
+                care = care,
+                wake = wake,
+            )
+            // 稳定段与易变段的边界只用于厂商缓存断点，不发给模型。
+            val breakAt = rawSystem.indexOf(CACHE_BREAK)
+            val cachePrefixChars = breakAt.coerceAtLeast(0)
             val system = ChatMessage.system(
-                systemPrompt(
-                    userMessage,
-                    hasExternalTools = toolSpecs.size > builtIn.size,
-                    earlier = earlierSummary,
-                    care = care,
-                    wake = wake,
-                ),
+                if (breakAt >= 0) rawSystem.removeRange(breakAt, breakAt + CACHE_BREAK.length) else rawSystem,
             )
             // 少样本在最前面：它们就是「角色平时怎么说话」的示范，
             // 放在真实历史之前，模型才会先照着示例的语气起头。
@@ -280,6 +287,7 @@ class LilyAgent(
                         thinking = config.chatThinking,
                         imageDetail = config.chatImageDetail,
                         cacheKey = cacheKey,
+                        cachePrefixChars = cachePrefixChars,
                     ),
                     taskId,
                     listener,
@@ -414,6 +422,7 @@ class LilyAgent(
     private fun builtInSpecs(): List<ToolSpec> = AgentTools.specs.filter { spec ->
         when (spec.name) {
             AgentTools.PHONE_TASK -> config.phoneTasks
+            AgentTools.FOCUS_LOCK -> focusLock != null
             // 这两项是「角色的身体」：设备给不了就不出现在清单里，角色也就不会假装能做。
             AgentTools.SEND_IMAGE -> sendImage != null
             AgentTools.POST_DYNAMIC -> postDynamic != null
@@ -519,6 +528,8 @@ class LilyAgent(
             learned.forEach { append("- ").append(it.second).append('\n') }
         }
 
+        // 边界标记：之前是稳定段（可精确命中厂商前缀缓存），之后每轮都可能变。
+        append(CACHE_BREAK)
         // —— 易变段：以下内容每轮都可能不同，放在稳定段之后，不破坏前缀缓存 ——
         val context = quietly("") { contextNotes() }.trim()
         if (context.isNotEmpty()) append("\n\n").append(context)
@@ -595,12 +606,35 @@ class LilyAgent(
     }
 
     /**
-     * 粗略 token 估算：中文按一字一 token 算，英文也按字符计。
-     * 宁可高估、少带一点历史，也不要在真实窗口里被截断。
+     * 保守估算：CJK 一字一 token，其余按 4 字符一 token（英文 / 代码 / JSON），
+     * 补充平面字符（emoji）按一个 token 算。仍然偏高，但不再把英文按字符数放大四倍。
      */
     private fun estimateTokens(message: ChatMessage): Int {
         val images = message.parts.count { it is ContentPart.ImagePng || it is ContentPart.ImageJpeg }
-        return message.text.length + images * IMAGE_TOKEN_ESTIMATE + 8
+        return estimateTextTokens(message.text) + images * IMAGE_TOKEN_ESTIMATE + 8
+    }
+
+    private fun estimateTextTokens(text: String): Int {
+        var dense = 0
+        var other = 0
+        var index = 0
+        while (index < text.length) {
+            val codePoint = text.codePointAt(index)
+            if (codePoint > 0xFFFF || isCjk(codePoint)) dense++ else other++
+            index += Character.charCount(codePoint)
+        }
+        return dense + (other + 3) / 4
+    }
+
+    private fun isCjk(codePoint: Int): Boolean = when (codePoint) {
+        in 0x3000..0x303F, // CJK 标点
+        in 0x3040..0x30FF, // 假名
+        in 0x3400..0x4DBF, // 扩展 A
+        in 0x4E00..0x9FFF, // 基本区
+        in 0xAC00..0xD7AF, // 韩文
+        in 0xF900..0xFAFF, // 兼容区
+        in 0xFF00..0xFFEF -> true // 全角符号
+        else -> false
     }
 
     /**
@@ -798,6 +832,8 @@ class LilyAgent(
         /** 留给 tokenizer 估算误差与协议开销。 */
         private const val CONTEXT_SAFETY_TOKENS = 512
         private const val IMAGE_TOKEN_ESTIMATE = 400
+        /** 稳定段与易变段的分界；发出前删掉，Anthropic 用它下 cache_control 断点。 */
+        private const val CACHE_BREAK = "\u0000lily-cache-break\u0000"
 
         fun howtoPermalink(key: String) = "howto/$key"
     }

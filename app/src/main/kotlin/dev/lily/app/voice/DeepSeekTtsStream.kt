@@ -30,7 +30,7 @@ import java.util.concurrent.TimeUnit
  */
 internal object DeepSeekTtsStream {
 
-    /** 连接后迟迟没有第一段音频，就当这次失败，交给豆包兜底。 */
+    /** 连接后迟迟没有第一段音频，就当这次失败；不换服务方。 */
     private const val FIRST_AUDIO_TIMEOUT_MS = 15_000L
 
     /** 整条回复的上限；正常一条回复远小于这个数。 */

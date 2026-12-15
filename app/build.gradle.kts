@@ -80,7 +80,13 @@ android {
     }
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8：压缩代码 + 混淆 + 资源裁剪。规则见 app/proguard-rules.pro。
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             // 有正式 keystore 就用正式签名；没有就退回 debug，只用于本地验证。
             signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")
@@ -96,6 +102,15 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+    lint {
+        // 存量问题放进基线，新增问题直接失败；改完存量后可以把对应条目从基线里删掉。
+        baseline = file("lint-baseline.xml")
+        abortOnError = true
+        checkReleaseBuilds = true
+        warningsAsErrors = false
+        // 这些检查在 Compose / 无障碍场景里误报多，先关掉。
+        disable += setOf("UnusedResources", "GradleDependency")
     }
     testOptions { unitTests.isIncludeAndroidResources = true }
     packaging { resources.excludes += setOf("META-INF/{AL2.0,LGPL2.1}", "META-INF/versions/9/previous-compilation-data.bin") }

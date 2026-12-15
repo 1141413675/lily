@@ -1,5 +1,6 @@
 package dev.lily.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -25,6 +26,7 @@ internal fun AgentBackgroundScreen(
     conversationId: String,
     onBack: () -> Unit,
 ) {
+    BackHandler(onBack = onBack)
     val override = graph.agentDirectory.find(conversationId)?.chatBackground
     val global = graph.settings.current.appearance.background
 
@@ -57,5 +59,5 @@ internal fun AgentBackgroundScreen(
 /** 选中标记：一个小圆点，不用打勾图标以免和别的行的箭头混淆。 */
 @Composable
 private fun FollowMark() {
-    Text("●", color = androidx.compose.material3.MaterialTheme.colorScheme.primary)
+    Text(stringResource(R.string.ui_auto_02b4ebd4e3), color = androidx.compose.material3.MaterialTheme.colorScheme.primary)
 }

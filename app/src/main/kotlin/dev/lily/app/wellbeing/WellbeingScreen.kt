@@ -27,10 +27,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.lily.app.AppGraph
 import dev.lily.app.ui.ConfirmDangerDialog
+import dev.lily.app.ui.LilyInputDialog
 import dev.lily.app.ui.LilySwitch
 import dev.lily.app.ui.LocalLilyPalette
 import dev.lily.app.ui.Radius
@@ -42,6 +45,10 @@ import dev.lily.app.ui.SizeTokens
 import dev.lily.app.ui.Space
 import dev.lily.app.ui.SubpageEnter
 import dev.lily.app.ui.pressClick
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.compose.runtime.rememberCoroutineScope
 
 /**
  * 使用与陪伴：时长概览、两条提醒开关、未成年人模式、数据导出与彻底删除。
@@ -66,6 +73,8 @@ internal fun WellbeingScreen(graph: AppGraph, onBack: () -> Unit) {
     var message by remember { mutableStateOf<String?>(null) }
     var confirmWipe by remember { mutableStateOf(false) }
     var importPage by remember { mutableStateOf(false) }
+    var backupPassword by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     if (importPage) {
         SubpageEnter { DataImportScreen(graph = graph, onBack = { importPage = false }) }
@@ -74,6 +83,31 @@ internal fun WellbeingScreen(graph: AppGraph, onBack: () -> Unit) {
 
     val totalMinutes = (state.day.totalMs / 60_000L).toInt()
     val sessionMinutes = (state.sessionMs / 60_000L).toInt()
+
+    fun startBackup(password: String?) {
+        backupPassword = false
+        val chars = password?.takeIf { it.isNotEmpty() }?.toCharArray()
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { DataExporter.exportBackup(context, chars) }
+            }
+            result.onSuccess { backup ->
+                message = "已备份 ${backup.entries} 个文件（${backup.file.name}）"
+                runCatching {
+                    context.startActivity(
+                        Intent.createChooser(
+                            DataExporter.backupShareIntent(context, backup.file),
+                            "完整备份",
+                        ),
+                    )
+                }.onFailure {
+                    message = "已备份到 ${backup.file.name}，但没有可用的分享应用"
+                }
+            }.onFailure { error ->
+                message = "备份失败：${error.message ?: "未知原因"}"
+            }
+        }
+    }
 
     SettingsSubpage("使用与陪伴", onBack) {
         SettingsGroup("今天") {
@@ -162,30 +196,38 @@ internal fun WellbeingScreen(graph: AppGraph, onBack: () -> Unit) {
         SettingsGroup("数据") {
             SettingsRow(
                 title = "导入 / 恢复数据",
-                description = "从导出的 JSON 或原始 tar/tar.gz 备份恢复聊天、记忆、角色和图片语音。",
+                description = "从完整备份（.tar.gz）或 JSON 恢复聊天、记忆、角色和图片语音。",
                 onClick = { importPage = true },
+            )
+            SettingsRow(
+                title = "完整备份（含图片语音）",
+                description = "聊天、记忆、照片、语音和设置打成一个包；可设密码加密。API Key 不导出，换机后重新填写。",
+                onClick = { backupPassword = true },
             )
             SettingsRow(
                 title = "导出交互数据",
                 description = "聊天记录、记忆、动态、资料和用量打成一份 JSON，用系统分享保存。",
                 onClick = {
-                    runCatching { DataExporter.export(context) }
-                        .onSuccess { result ->
-                            message = "已导出 ${result.entries} 个文件（${result.file.name}）"
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching { DataExporter.export(context) }
+                        }
+                        result.onSuccess { exported ->
+                            message = "已导出 ${exported.entries} 个文件（${exported.file.name}）"
                             runCatching {
                                 context.startActivity(
                                     Intent.createChooser(
-                                        DataExporter.shareIntent(context, result.file),
+                                        DataExporter.shareIntent(context, exported.file),
                                         "导出交互数据",
                                     ),
                                 )
                             }.onFailure {
-                                message = "已导出到 ${result.file.name}，但没有可用的分享应用"
+                                message = "已导出到 ${exported.file.name}，但没有可用的分享应用"
                             }
-                        }
-                        .onFailure { error ->
+                        }.onFailure { error ->
                             message = "导出失败：${error.message ?: "未知原因"}"
                         }
+                    }
                 },
             )
             if (message != null) SettingsNote(message.orEmpty())
@@ -202,6 +244,21 @@ internal fun WellbeingScreen(graph: AppGraph, onBack: () -> Unit) {
                 },
             )
         }
+    }
+
+    if (backupPassword) {
+        LilyInputDialog(
+            title = "设置备份密码",
+            initial = "",
+            hint = "至少 6 位；留空则不加密",
+            note = "密码不会保存在 App 里，忘记后这份备份将无法恢复。",
+            keyboardType = KeyboardType.Password,
+            visualTransformation = PasswordVisualTransformation(),
+            confirmLabel = "开始备份",
+            onDismiss = { backupPassword = false },
+            validate = { if (it.isNotEmpty() && it.length < 6) "至少 6 位" else null },
+            onConfirm = { startBackup(it) },
+        )
     }
 
     if (confirmWipe) {

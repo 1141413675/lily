@@ -93,7 +93,7 @@ class SkillMdTest(LintTestCase):
         msgs = [m for _, _, m in self.messages(info)]
         self.assertEqual(msgs[0], "duplicate key 'name'")
         info = lint_skill(self.skill("b", "---\nname: b\ndescription: d\nversion: 2\n---\n"))
-        self.assertEqual(self.messages(info)[0][1:], (4, "unknown key 'version'; expected one of name, "
+        self.assertEqual(self.messages(info)[0][1:], (4, "unknown key 'version'; expected one of name, title, "
                                                          "description, apps, channel, confirm_before, memory, deeplinks"))
 
     def test_channel(self):

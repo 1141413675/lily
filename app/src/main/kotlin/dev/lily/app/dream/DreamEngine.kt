@@ -1,4 +1,5 @@
 package dev.lily.app.dream
+import dev.lily.app.diagnostics.FailureLog
 
 import dev.lily.api.ChatMessage
 import dev.lily.api.ChatRequest
@@ -80,14 +81,33 @@ class DreamEngine(
     fun runIfDue(force: Boolean = false): Job? {
         val config = store.config()
         if (!force) {
-            if (!config.enabled) return null
-            if (config.lastDreamDate == store.today()) return null
+            if (!config.enabled) return skipped("做梦关着")
+            if (config.lastDreamDate == store.today()) return skipped("今天已经想过一次了")
         }
         if (!settings().runtime.chat().available) {
             _status.value = "还没接上聊天模型，做梦得先有这个。"
-            return null
+            return skipped("没接上聊天模型")
         }
         return start(force)
+    }
+
+    /** 没跑成：这里不写原因，用户永远看不到「为什么一条都没有」。 */
+    private fun skipped(why: String): Job? {
+        note("skipped", why)
+        return null
+    }
+
+    private fun note(outcome: String, reason: String = "", items: Int = 0, blocked: Int = 0) {
+        store.saveRun(
+            DreamRun(
+                at = clock(),
+                date = store.today(),
+                outcome = outcome,
+                reason = reason,
+                items = items,
+                blocked = blocked,
+            ),
+        )
     }
 
     @Synchronized
@@ -97,14 +117,18 @@ class DreamEngine(
         _status.value = "正在读今天的对话…"
         val today = store.today()
         return scope.launch {
+            // 只有真读过东西才算「今天整理过了」：早上打开 App 时补跑一次，
+            // 那时还没聊过什么，不能因此把这一天的名额用掉。
+            var handled = false
             try {
-                dream(today)
+                handled = dream(today)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 saveFailed(today, e.message?.takeIf { it.isNotBlank() } ?: "整理失败")
+                handled = true
             } finally {
-                store.saveConfig(store.config().copy(lastDreamDate = today))
+                if (handled) store.saveConfig(store.config().copy(lastDreamDate = today))
                 _running.value = false
                 _revision.value += 1
             }
@@ -186,11 +210,12 @@ class DreamEngine(
         }
     }
 
-    private suspend fun dream(today: String) {
+    private suspend fun dream(today: String): Boolean {
         val conversation = store.recentConversation()
         if (conversation.isBlank()) {
             _status.value = "最近 24 小时没有对话，今晚不做梦。"
-            return
+            note("done", "最近 24 小时没有对话")
+            return false
         }
         val active = rules.all().filter { it.status == "active" }
         val rejectedKeys = rules.rejectedKeys()
@@ -209,14 +234,16 @@ class DreamEngine(
             client.complete(request)
         } catch (e: LlmException) {
             saveFailed(today, "模型调用失败：${e.message ?: e.javaClass.simpleName}")
-            return
+            return true
         }
         val payload = parsePayload(response.text)
         if (payload == null) {
             saveFailed(today, "模型的返回不是可解析的 JSON，今晚先跳过。")
-            return
+            return true
         }
-        val items = buildItems(today, payload, rejectedKeys, rejectedStatements)
+        val built = buildItems(today, payload, rejectedKeys, rejectedStatements, hisFacts())
+        val items = built.items
+        val blockedNote = if (built.blocked > 0) "，另有 ${built.blocked} 条关于他的没重复存" else ""
         val day = DreamDay(
             date = today,
             createdAt = clock(),
@@ -227,11 +254,18 @@ class DreamEngine(
             items = items,
         )
         store.saveDay(day)
-        _status.value = if (items.isEmpty()) "今晚没有需要调整的记忆。" else "整理完成：${items.size} 条待确认。"
+        saveDiary(today, writeDiary(conversation))
+        _status.value = if (items.isEmpty()) {
+            "今晚没有需要调整的记忆$blockedNote。"
+        } else {
+            "整理完成：${items.size} 条待确认$blockedNote。"
+        }
+        note("done", if (items.isEmpty()) "没有可调整的记忆$blockedNote" else "整理完成$blockedNote", items.size, built.blocked)
         if (store.config().autoLowRisk) {
             val lowRisk = items.filter { it.type in DreamTypes.LOW_RISK }.map { it.id }.toSet()
             if (lowRisk.isNotEmpty()) applyInternal(today, lowRisk, auto = true)
         }
+        return true
     }
 
     /** Searches memory with the last user lines of [conversation]; capped to [DreamStore.MAX_MEMORY_NOTES]. */
@@ -259,7 +293,7 @@ class DreamEngine(
     private fun systemPrompt(rejectedKeys: Set<String>, rejectedStatements: Set<String>): String = buildString {
         append("你是").append(settings().persona.nameOr(appName)).append("的记忆整理器，负责「做梦」：在空闲时读最近 24 小时的对话和相关记忆，决定哪些记住、哪些合并、哪些忘掉，并归纳长期规律。\n")
         append("只输出一个 JSON 对象，不要解释、不要 Markdown。字段如下：\n")
-        append("""{"summary":"当天摘要（150 字内）","remember":[{"title":"","permalink":"","observations":[{"category":"","content":"","tags":[],"context":""}],"reason":""}],""")
+        append("""{"summary":"当天摘要（第三人称，150 字内）","remember":[{"title":"","permalink":"","observations":[{"category":"","content":"","tags":[],"context":""}],"reason":""}],""")
         append(""""merge":[{"target":"","title":"","observations":[],"sources":["被合并掉的笔记 permalink"],"reason":""}],""")
         append(""""forget":[{"permalink":"","title":"","reason":""}],""")
         append(""""contradictions":[{"target":"","title":"","remove":["要移除的旧内容原文"],"observations":[],"reason":"判定依据：哪条更新/更具体/来自哪次对话"}],""")
@@ -269,7 +303,16 @@ class DreamEngine(
         append("- forget 只用于确实重复、过时或没有信息量的笔记；删除会进回收站。\n")
         append("- 矛盾必须二选一：用 remove 列出旧笔记里需要移除的原文，observations 写新内容，reason 必须说明依据（哪条更新、哪条更具体、来自哪次对话），不允许两条并列保留。\n")
         append("- 归纳规则时，每条必须有 evidence（引用具体记忆或对话日期）和 confidence（0~1）；只归纳能反复影响回答的偏好、习惯、称呼指代、禁忌话题、作息。\n")
-        append("- 命名：permalink 用「文件夹/标题」形式，如 people/妈妈；rules 的 key 用短英文。\n")
+        append("- 规则写「怎么对他」，不写「他是什么情况」。他的工作、城市、住在哪、几点起、答应了哪天做什么，已经有专门的地方在记；写成规则等于又抄一遍，两处早晚对不上。\n")
+        append("  · 该写的样子：「别主动问他前公司的事」「叫他阿安」「夜里别催他睡」\n")
+        append("  · 不该写的样子：「用户工作地点为贵阳」「他每天早上七点起床」——这两句是事实，不是规则。\n")
+        append("- 命名：permalink 用「文件夹/标题」形式，如 role/activities。\n")
+        append("- 只会收「你自己的」那一页：`role/`（你今天做了什么）和 `events/`（你那边发生的事），别的一律不收。\n")
+        append("- 不要再给「他本人」新建或补充记忆：他的工作、地点、作息、喜好、承诺、忌讳已经有专门的地方在记，而你只是一个夜里翻旧账的人——从这里再抄一份，两处早晚对不上。\n")
+        append("- 换个名字也不行：`user/info`、`me/profile` 这些路径跟他档案是一回事，按内容算，不按文件名算。\n")
+        append("- 规则写「怎么对他」，不写「这周该说的一句话」。「记得提醒他讲童年的事」「下周一前可以问问他体检准备得怎么样」这类是待办，说过就该忘了，写进规则会被一直念。\n")
+        append("- 你能做的是这几件：你自己做过的事（`role/activities`）、你自己那边发生的事（`events/…`）、怎么对他的一些固定分寸（`rules`）、以及从很多天才看得出来、他档案里还写不下的东西（最近总在加班、这段时间睡得很晚、上个月说的事后来变了）。\n")
+        append("- 注意上面没有一项是「他的资料」。他工作在哪、几点起、下周一干什么——这些他有专门的地方记，写得比你准，而且已经写了。你再来一遍就是两本账，改了一边另一边还是旧的。\n")
         if (rejectedKeys.isNotEmpty()) {
             append("- 以下规则已被用户明确推翻，禁止再次提出，也不要换个说法重提：\n")
             rejectedKeys.forEach { append("  · ").append(it).append('\n') }
@@ -300,19 +343,68 @@ class DreamEngine(
         }
     }
 
+    /**
+     * 他现在的档案内容，用来判断一条东西是不是换个说法又写了一遍。
+     *
+     * 现读而不是从这次的相关记忆里挑：`people/me` 不一定被选进那几篇，
+     * 漏读一次就等于这道拦截这次没开。
+     *
+     * 两处都算：「关于他」那页（工作、几点起、下周一干什么），
+     * 和「我们之间」那页（一起经历过的、他还没说完的）。
+     * 后者是 body 里一行一条，形如 `- 第一晚聊到三点 | 2026-12-12`，
+     * 竖线后面是日期，比的时候得切掉，不然日期也算进字里。
+     */
+    private suspend fun hisFacts(): List<String> = runCatching {
+        val facts = mutableListOf<String>()
+        memory.read(DreamRules.HIS_ARCHIVE)?.observations?.forEach { facts += it.content }
+        memory.read(DreamRules.BONDS)?.body?.lineSequence()?.forEach { line ->
+            // 只取条目行；标题、空行、别的段落一个字也不是「他说过的事」。
+            val item = line.trimStart()
+            if (!item.startsWith("- ")) return@forEach
+            val text = item.removePrefix("- ").substringBefore('|').trim()
+            if (text.isNotEmpty()) facts += text
+        }
+        facts
+    }.getOrDefault(emptyList())
+
+    /**
+     * 模型提的那些改动，变成一条条可确认的提案。
+     *
+     * [BuiltItems.blocked] 是为了那些「已经有地方在记」的：他的工作、地点、作息，
+     * 一起经历过的、他还没说完的，还有该说一次就过去的待办。
+     * 从这里再写一份，两处早晚对不上，出问题还说不清哪处记错。
+     */
     private suspend fun buildItems(
         date: String,
         payload: Payload,
         rejectedKeys: Set<String>,
         rejectedStatements: Set<String>,
-    ): List<DreamItem> {
+        hisFacts: List<String>,
+    ): BuiltItems {
         val items = mutableListOf<DreamItem>()
+        var blocked = 0
         var index = 0
         fun nextId(type: String) = "$date-$type-${index++}"
 
         payload.remember.forEach { dto ->
             val permalink = normalize(dto.permalink.ifBlank { Permalinks.fromTitle(dto.title) }) ?: return@forEach
-            val observations = dto.observations.filter { it.content.isNotBlank() }
+            // 他本人的档案只归「关于他」一处。这里再开一份 people/me/工作，
+            // 同一件事就有两个去处，改了一边另一边还是旧的。
+            // 梦里产出的只该是**她自己**的事。他的工作、地点、作息、喜好、承诺、忌讳
+            // 各有专门的人看着：人物档案和关系档案。从这里再开一页，就是第三本账。
+            // 所以这里白名单：只有她自己的活动、她自己那边的事能落。
+            if (!DreamRules.isAboutHer(permalink)) {
+                blocked++
+                return@forEach
+            }
+            // 就算挂在 role/ 下面，内容原样抄他的档案也一样拦——
+            // 真机上 `user/info` 那四条，路径变了，字一个没变。
+            val raw = dto.observations.filter { it.content.isNotBlank() }
+            val observations = raw.filterNot { DreamRules.restatesFact(it.content, hisFacts) }
+            if (raw.isNotEmpty() && observations.isEmpty()) {
+                blocked++
+                return@forEach
+            }
             if (observations.isEmpty()) return@forEach
             items += DreamItem(
                 id = nextId(DreamTypes.REMEMBER),
@@ -373,7 +465,24 @@ class DreamEngine(
             val key = dto.key.trim().ifBlank { Permalinks.fromTitle(dto.statement) }
             val statement = dto.statement.trim()
             if (statement.isEmpty() || dto.evidence.isEmpty()) return@forEach
+            // 证据得是真的：真存在的记忆页，或最近真有过的一天。
+            // 模型编过「2024-XX-XX（对话日期）」这种，格式像样、出处不存在。
+            val known = dto.evidence.map { it.trim() }.filter { it.isNotEmpty() }
+                .filter { exists(it) }.toSet()
+            val evidence = DreamRules.realEvidence(dto.evidence, LocalDate.parse(date), known::contains)
+            if (evidence.isEmpty()) return@forEach
             if (key in rejectedKeys || normalizeText(statement) in rejectedStatements) return@forEach
+            // 「规则」也可能是他本人的情况换个说法：permalink 没问题，内容跟他档案撞车。
+            if (DreamRules.restatesFact(statement, hisFacts)) {
+                blocked++
+                return@forEach
+            }
+            // 还有一种更常见的：它不是规则，是这周该说的一句话。
+            // 「记得提醒他讲童年的事」写进规则会被一直念下去，说完也不会消失。
+            if (DreamRules.looksLikeTodo(statement)) {
+                blocked++
+                return@forEach
+            }
             items += DreamItem(
                 id = nextId(DreamTypes.RULE),
                 type = DreamTypes.RULE,
@@ -384,14 +493,16 @@ class DreamEngine(
                     kind = dto.kind.ifBlank { "preference" },
                     statement = statement,
                     confidence = dto.confidence.coerceIn(0.0, 1.0),
-                    evidence = dto.evidence,
+                    evidence = evidence,
                 ),
-                sources = dto.evidence,
-                reason = "由 ${dto.evidence.size} 条证据归纳",
+                sources = evidence,
+                reason = "由 ${evidence.size} 条证据归纳",
             )
         }
-        return items
+        return BuiltItems(items, blocked)
     }
+
+    private data class BuiltItems(val items: List<DreamItem>, val blocked: Int)
 
     private suspend fun applyInternal(date: String, ids: Set<String>, auto: Boolean) = changes.withLock {
         val day = store.day(date) ?: return@withLock
@@ -680,10 +791,72 @@ class DreamEngine(
 
     private fun normalizeText(text: String) = text.replace(Regex("\\s+"), "").lowercase()
 
+    /**
+     * 她自己的那天：写成 `journal/<date>`。
+     *
+     * 摘要只是给这一页看的第三人称概述，日记才是她想事情留下的东西——
+     * 下次聊天她能从记忆里搜到，说得出「昨天我把厚毛衣收进真空袋了」。
+     */
+    private suspend fun saveDiary(date: String, diary: String) {
+        val text = diary.trim().take(MAX_DIARY_CHARS)
+        if (text.isEmpty()) return
+        try {
+            memory.write(
+                Note(
+                    title = date,
+                    permalink = "journal/$date",
+                    type = "journal",
+                    tags = listOf("日子"),
+                    body = text,
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) { FailureLog.record("dream", e)
+            // 日记写不进去不该让整晚的整理算失败。
+        }
+    }
+
+    /**
+     * 她自己什么时候写日记。
+     *
+     * 单独一次调用，不跟「整理记忆」挤在一个 prompt 里——
+     * 整理器那个身份说不了人话，试过在同一次里要 diary，写出来的是
+     * 「我看到用户说…还看到角色多次说…」这种旁观口气，加几条规则也扭不过来。
+     */
+    private suspend fun writeDiary(conversation: String): String = try {
+        val name = settings().persona.nameOr(appName)
+        val client = llm.create(settings().runtime.chatModel(ModelRole.CHAT))
+        val response = client.complete(
+            ChatRequest(
+                listOf(
+                    ChatMessage.system(diaryPrompt(name)),
+                    ChatMessage.user("今天我和他的对话：\n" + conversation.take(MAX_DIARY_INPUT_CHARS)),
+                )
+            )
+        )
+        response.text.trim().removeSurrounding("\"").take(MAX_DIARY_CHARS)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) { FailureLog.record("dream", e)
+        // 日记写不出来就不写：那一晚只是少了两句话，不该让整理算失败。
+        ""
+    }
+
+    private fun diaryPrompt(name: String): String = buildString {
+        append("你是").append(name).append("。现在很晚了，你躺下前想写两句今天的事。\n")
+        append("用你自己的口吻、第一人称，写今天这一天：你做了什么、看见什么、心里还惦记什么。两句以内，不超过 80 字。\n")
+        append("只写今天真的发生过的——从下面的对话里看得出来你做过、说过、想过的，不要编；没有可写的就写你现在的心情。\n")
+        append("不要出现「用户」「角色」「他提到」这类说法，不要总结对话，不要写成报告。\n")
+        append("直接输出日记正文，不要引号、不要解释、不要标题。\n")
+        append("口气的例子（只示范语气，不要照抄内容）：今天把厚毛衣都塞进真空袋了，手有点酸。脑子里一直在转那句「有点紧张」，回程路上想了半天。")
+    }
+
     private fun saveFailed(date: String, message: String) {
         val day = DreamDay(date, clock(), status = DreamTypes.FAILED, error = message, calls = 1)
         runCatching { store.saveDay(day) }
         _status.value = "今晚的整理没有完成：$message"
+        note("failed", message)
     }
 
     private fun parsePayload(text: String): Payload? {
@@ -746,5 +919,11 @@ class DreamEngine(
 
     companion object {
         private const val HISTORY_HEADER = "## 版本更替"
+
+        /** 日记的硬上限：她写得再长也只留这么多，免得一条日记把记忆搜索挤满。 */
+        const val MAX_DIARY_CHARS = 200
+
+        /** 日记只看这么多对话：她写两句话，不需要把一整天的逐字原文都塞进去。 */
+        const val MAX_DIARY_INPUT_CHARS = 6_000
     }
 }

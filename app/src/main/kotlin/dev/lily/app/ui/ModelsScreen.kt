@@ -176,6 +176,30 @@ fun ModelsScreen(graph: AppGraph, onBack: () -> Unit) {
             SettingsGroup(stringResource(R.string.models_usage_title)) {
                 UsageSection(graph.usageStore, settings.unified)
             }
+            // 「发图」的行为开关原来单独占一个页面，和这里重复；现在归到模型这一页。
+            SettingsGroup("发图") {
+                SettingsRow(
+                    title = stringResource(R.string.settings_image_default_title),
+                    description = stringResource(R.string.settings_image_default_desc),
+                    trailing = {
+                        LilySwitch(checked = form.image.enabled) {
+                            form = form.copy(image = form.image.copy(enabled = it))
+                            saved = false
+                        }
+                    },
+                )
+                SettingsRow(
+                    title = "生成自拍",
+                    description = "用你设的头像做参考，保持长相一致；没设头像时只发生活场景。",
+                    trailing = {
+                        LilySwitch(checked = form.image.includeSelfie) {
+                            form = form.copy(image = form.image.copy(includeSelfie = it))
+                            saved = false
+                        }
+                    },
+                )
+                SettingsNote("每个角色能不能发图，在角色的聊天信息里单独设；这里是新建角色时的默认值。")
+            }
             if (form.provisioning == dev.lily.app.settings.ProvisioningMode.CUSTOM) {
                 SettingsGroup(stringResource(R.string.settings_chat_model)) {
                     KeyHint(stringResource(R.string.models_vendor_key_hint))
@@ -237,6 +261,31 @@ fun ModelsScreen(graph: AppGraph, onBack: () -> Unit) {
                         },
                         colors = ButtonDefaults.textButtonColors(contentColor = palette.ink2),
                     ) { Text(stringResource(R.string.settings_copy_chat)) }
+                }
+
+                SettingsGroup(stringResource(R.string.settings_background_model)) {
+                    SettingsNote(stringResource(R.string.models_background_hint))
+                    ModelSection(
+                        model = form.background,
+                        purpose = dev.lily.app.settings.ModelPurpose.CHAT,
+                        onChange = {
+                            form = form.copy(background = it)
+                            saved = false
+                        },
+                        onVendor = {
+                            form = form.withBackgroundVendor(it)
+                            saved = false
+                        },
+                        modelRequest = form.modelRequest,
+                        onModelRequest = {
+                            form = form.copy(modelRequest = it)
+                            saved = false
+                        },
+                        directory = graph.modelDirectory,
+                        refreshDirectory = { baseUrl, key ->
+                            graph.modelDirectory.refreshIfDue(baseUrl, key, force = true)
+                        },
+                    )
                 }
 
                 SettingsGroup(stringResource(R.string.models_embedding_title)) {
@@ -406,7 +455,7 @@ private fun MemoryEmbeddingSection(
         value = value.baseUrl,
         onValueChange = { if (it.length <= MemoryEmbeddingSettings.MAX_BASE_URL) onChange(value.copy(baseUrl = it)) },
         label = { Text(stringResource(R.string.models_embedding_base_url)) },
-        placeholder = { Text("https://api.example.com/v1") },
+        placeholder = { Text(stringResource(R.string.ui_auto_e7a2ce195d)) },
         supportingText = { Text(stringResource(R.string.models_embedding_base_hint)) },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
         isError = urlError,

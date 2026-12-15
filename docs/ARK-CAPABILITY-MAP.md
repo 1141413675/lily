@@ -51,7 +51,7 @@
 |---|---|---|
 | `Memories_*`（增删改查、批量） | 记忆档案 `memory/relationship/profile.md` | 本地 Markdown + 本地向量索引 |
 | `MemoryStores_*` | 语义索引 `PersistentVectorIndex` | 本地 |
-| `Sessions_*` / `Sessions_threads_*` | 会话、群聊 `AgentSession` | 本地 |
+| `Sessions_*` / `Sessions_threads_*` | 会话 `AgentSession` | 本地 |
 | `Sessions_events_send` | 主动发消息（`ProactiveEngine`） | 本地 + 定时器 |
 | `Dreams_*` | 梦境 `DreamEngine` | 本地定时任务 |
 | `Environments_*` | 手机操作环境 | **本地无障碍**（比云端环境更贴近真实手机） |

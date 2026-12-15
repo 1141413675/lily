@@ -15,6 +15,12 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     testOptions { unitTests.isIncludeAndroidResources = true }
+    lint {
+        // 无障碍层直接调用系统 API，权限检查类告警按基线处理；新增问题仍会失败。
+        baseline = file("lint-baseline.xml")
+        abortOnError = true
+        warningsAsErrors = false
+    }
 }
 
 kotlin { jvmToolchain(17) }

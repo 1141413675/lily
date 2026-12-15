@@ -1,5 +1,6 @@
 ---
 name: set-alarm
+title: 定个闹钟
 description: 用手机自带的时钟 App 新建一个闹钟，时间由用户指定（只新增，不改动已有闹钟）
 apps: [com.android.deskclock, com.google.android.deskclock, com.android.BBKClock]
 channel: gui

@@ -9,6 +9,14 @@ import dev.lily.app.MessageSource
 sealed class ChatItem {
     abstract val id: Long
 
+    /**
+     * 这条消息发出的时刻（epoch ms）；0 表示不知道（旧数据没有记）。
+     *
+     * 会话页用它插日期分隔与时间戳。早期版本没存，读回来是 0，界面上就不显示时间——
+     * 宁可空着，也不要按加载时刻编一个。
+     */
+    open val at: Long get() = 0
+
     /** 被回复那条消息的摘要；[fromMe] 决定引用块用谁的颜色。 */
     data class Quote(val fromMe: Boolean, val text: String)
 
@@ -25,6 +33,8 @@ sealed class ChatItem {
         val edited: Boolean = false,
         /** 所属的连续输入批次；旧消息为 null，按单条回合处理。 */
         val turnId: String? = null,
+        /** 发出时刻；见 [ChatItem.at]。 */
+        override val at: Long = 0,
     ) : ChatItem()
 
     /** 用户从表情库发来的表情：无底色、不套文字气泡，[file] 为本地图片路径。 */
@@ -41,6 +51,8 @@ sealed class ChatItem {
         val reaction: String? = null,
         val turnId: String? = null,
         val quote: Quote? = null,
+        /** 发出时刻；见 [ChatItem.at]。 */
+        override val at: Long = 0,
     ) : ChatItem()
 
     /** 用户从相册或相机发来的照片：按最长边 190dp、最高 240dp 等比裁切显示，点开可看大图。 */
@@ -55,6 +67,8 @@ sealed class ChatItem {
         val quote: Quote? = null,
         /** 模型回合失败时与同批消息一起显示重试；图片识别失败本身不算发送失败。 */
         val failed: Boolean = false,
+        /** 发出时刻；见 [ChatItem.at]。 */
+        override val at: Long = 0,
     ) : ChatItem()
 
     /** 转发到聊天里的动态：保留原作者、正文与图片，按帖子卡片展示，不退化成一句文字。 */
@@ -65,7 +79,7 @@ sealed class ChatItem {
         val authorIsMe: Boolean,
         val text: String,
         val images: List<String>,
-        val at: Long,
+        override val at: Long,
         val reaction: String? = null,
     ) : ChatItem()
 
@@ -79,6 +93,8 @@ sealed class ChatItem {
         val source: MessageSource = MessageSource.REPLY,
         /** 还在逐字输出、没有收到完整回复：落盘后若进程被杀，重启时按「没说完」处理。 */
         val streaming: Boolean = false,
+        /** 发出时刻；见 [ChatItem.at]。 */
+        override val at: Long = 0,
     ) : ChatItem()
 
     /** 角色分享的生活/景区图：左对齐，与用户照片同一套尺寸与看图流程。 */
@@ -87,6 +103,8 @@ sealed class ChatItem {
         val file: String,
         /** 用户给这张图贴的反应。 */
         val reaction: String? = null,
+        /** 发出时刻；见 [ChatItem.at]。 */
+        override val at: Long = 0,
     ) : ChatItem()
 
     /** 角色发来的表情：与用户表情同一尺寸，无气泡；[from] 只在群聊里用来标是谁发的。 */
@@ -96,6 +114,8 @@ sealed class ChatItem {
         val from: String? = null,
         /** 用户给这条表情贴的反应。 */
         val reaction: String? = null,
+        /** 发出时刻；见 [ChatItem.at]。 */
+        override val at: Long = 0,
     ) : ChatItem()
 
     /**
@@ -116,6 +136,8 @@ sealed class ChatItem {
         val quote: Quote? = null,
         /** 除转写失败外，模型回合失败也会显示重试；重试时重新使用已识别文本。 */
         val failed: Boolean = false,
+        /** 发出时刻；见 [ChatItem.at]。 */
+        override val at: Long = 0,
     ) : ChatItem()
 
     /**
@@ -130,6 +152,8 @@ sealed class ChatItem {
         val songEmotion: String? = null,
         val spokenText: String? = null,
         val reaction: String? = null,
+        /** 发出时刻；见 [ChatItem.at]。 */
+        override val at: Long = 0,
     ) : ChatItem()
 
     /** Compact progress line: steps, skill chosen, memory updated, task result. */

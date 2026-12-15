@@ -165,7 +165,7 @@ data class VendorCapabilityPack(
                     transport = CapabilityTransport.DEEPSEEK_VOICE,
                     baseUrl = ModelVendor.DEEPSEEK.baseUrl,
                     provider = "DeepSeek",
-                    note = "朗读与识别也用 DeepSeek；音色在人设页选，失败时回退豆包。",
+                    note = "朗读与识别只用 DeepSeek；音色在人设页选，失败不会换服务方。",
                 ),
                 VendorCapability.IMAGE to CapabilityBinding(
                     capability = VendorCapability.IMAGE,
@@ -229,7 +229,7 @@ data class VendorCapabilityPack(
                     transport = CapabilityTransport.DOUBAO_VOICE,
                     baseUrl = VoiceSettings.DOUBAO3_BASE_URL,
                     provider = "豆包语音",
-                    note = "语音默认走豆包 3.0（失败自动回落 2.0）；方舟的 ark- 密钥调不了，需要另填语音密钥。",
+                    note = "语音默认走豆包 3.0；方舟的 ark- 密钥调不了，需要另填语音密钥。",
                 ),
                 VendorCapability.IMAGE to CapabilityBinding(
                     capability = VendorCapability.IMAGE,

@@ -1,5 +1,6 @@
 package dev.lily.app.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -54,6 +55,7 @@ internal fun CallRecordsScreen(
     onBack: () -> Unit,
     onCallBack: () -> Unit,
 ) {
+    BackHandler(onBack = onBack)
     val palette = LocalLilyPalette.current
     val settings by conversation.effectiveSettings.collectAsStateWithLifecycle()
     val herName = settings.persona.nameOr(stringResource(R.string.app_name))

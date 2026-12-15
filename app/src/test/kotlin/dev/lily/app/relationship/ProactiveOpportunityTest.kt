@@ -175,6 +175,30 @@ class ProactiveOpportunityTest {
     }
 
     @Test
+    fun `speaking remembers the exact sentence so the next opening can avoid repeating it`() {
+        var state = ProactiveState()
+        state = state.afterSpoke("草坪上今天有风，躺下会很舒服。")
+        state = state.afterSpoke("草坪上今天有风，躺下会很舒服。")
+
+        assertEquals(
+            listOf("草坪上今天有风，躺下会很舒服。"),
+            state.recentSaid,
+            "连说两句一样的话只留一条，不然提示词里一屏都是同一句",
+        )
+
+        state = state.afterSpoke("刚才走到你旁边站了一会儿。")
+        assertEquals(2, state.recentSaid.size)
+
+        repeat(10) { state = state.afterSpoke("第 $it 句") }
+        assertEquals(
+            ProactiveState.MAX_RECENT_SAID,
+            state.recentSaid.size,
+            "只留最近几条，避免状态文件无限长",
+        )
+        assertEquals("第 9 句", state.recentSaid.last())
+    }
+
+    @Test
     fun `conversation signals are advisory not a hard block`() {
         val now = at(12)
         val previous = situation(SchedulePart.MORNING, "在改方案")

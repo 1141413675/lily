@@ -171,6 +171,12 @@ internal fun VoiceVendorPickerSheet(
                     }
                 }
             }
+            Text(
+                stringResource(R.string.models_voice_sheet_no_fallback),
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.ink3,
+                modifier = Modifier.padding(top = Space.lg, bottom = Space.xl),
+            )
         }
     }
 }
@@ -246,7 +252,7 @@ internal fun VoiceVendorEntry(
                 color = palette.ink2,
             )
         }
-        Text("›", style = MaterialTheme.typography.headlineMedium, color = palette.ink2)
+        Text(stringResource(R.string.ui_auto_60ecbc7f40), style = MaterialTheme.typography.headlineMedium, color = palette.ink2)
     }
 }
 

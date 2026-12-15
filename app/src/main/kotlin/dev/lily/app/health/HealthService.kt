@@ -21,6 +21,9 @@ class HealthService(private val context: Context) {
     private val sensor = SensorHealthProvider(context)
     private val connect = HealthConnectProvider(context)
 
+    /** 设备上是否装了可用的 Health Connect（不看授权）。 */
+    suspend fun connectInstalled(): Boolean = connect.installed()
+
     /** 系统健康数据这一路是否可用（装了 Health Connect 且用户授了权）。 */
     suspend fun connectAvailable(): Boolean = connect.available()
 

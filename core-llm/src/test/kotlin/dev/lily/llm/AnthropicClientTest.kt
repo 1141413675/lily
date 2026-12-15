@@ -218,4 +218,46 @@ class AnthropicClientTest {
         assertEquals(9, done.usage?.promptTokens)
         assertEquals(2, done.usage?.completionTokens)
     }
+
+    @Test
+    fun `stable prefix gets an explicit cache breakpoint`() = runTest {
+        server.enqueue(ok("""{"content":[{"type":"text","text":"好"}],"stop_reason":"end_turn"}"""))
+        val stable = "人设与技能。".repeat(200)
+        val volatile = "\n\n关系：今天有点想你。"
+        val prefixChars = stable.length
+        client().complete(
+            ChatRequest(
+                listOf(ChatMessage.system(stable + volatile), ChatMessage.user("hi")),
+                cachePrefixChars = prefixChars,
+            ),
+        )
+        val body = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        val blocks = body["system"]!!.jsonArray
+        assertEquals(2, blocks.size)
+        assertEquals(stable, blocks[0].jsonObject["text"]!!.jsonPrimitive.content)
+        assertEquals("ephemeral", blocks[0].jsonObject["cache_control"]!!.jsonObject["type"]!!.jsonPrimitive.content)
+        assertEquals(volatile.trim(), blocks[1].jsonObject["text"]!!.jsonPrimitive.content)
+        assertFalse("cache_control" in blocks[1].jsonObject)
+    }
+
+    @Test
+    fun `endpoint rejecting cache_control falls back to a plain system string`() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(400).setBody(
+                """{"type":"error","error":{"type":"invalid_request_error","message":"cache_control is not supported"}}""",
+            ),
+        )
+        server.enqueue(ok("""{"content":[{"type":"text","text":"好"}],"stop_reason":"end_turn"}"""))
+        val stable = "人设。".repeat(100)
+        client(maxRetries = 0).complete(
+            ChatRequest(
+                listOf(ChatMessage.system(stable + "\n\n易变段"), ChatMessage.user("hi")),
+                cachePrefixChars = stable.length,
+            ),
+        )
+        assertEquals(2, server.requestCount)
+        server.takeRequest() // 第一次带断点，被 400 拒掉。
+        val retried = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        assertEquals("人设。".repeat(100) + "\n\n易变段", retried["system"]!!.jsonPrimitive.content)
+    }
 }

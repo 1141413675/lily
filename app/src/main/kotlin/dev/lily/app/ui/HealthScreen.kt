@@ -34,6 +34,7 @@ internal fun HealthScreen(graph: AppGraph, onBack: () -> Unit) {
     val health = graph.health
     var snapshot by remember { mutableStateOf<HealthSnapshot?>(null) }
     var granted by remember { mutableStateOf<List<String>>(emptyList()) }
+    var systemInstalled by remember { mutableStateOf(false) }
     var systemAvailable by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var remembered by remember { mutableStateOf<String?>(null) }
@@ -50,6 +51,7 @@ internal fun HealthScreen(graph: AppGraph, onBack: () -> Unit) {
         contract = PermissionController.createRequestPermissionResultContract(),
     ) {
         scope.launch {
+            systemInstalled = health.connectInstalled()
             systemAvailable = health.connectAvailable()
             granted = health.grantedLabels()
             snapshot = runCatching { health.read() }.getOrNull()
@@ -57,6 +59,7 @@ internal fun HealthScreen(graph: AppGraph, onBack: () -> Unit) {
     }
 
     LaunchedEffect(Unit) {
+        systemInstalled = health.connectInstalled()
         systemAvailable = health.connectAvailable()
         granted = health.grantedLabels()
         snapshot = runCatching { health.read() }.getOrNull()
@@ -66,23 +69,32 @@ internal fun HealthScreen(graph: AppGraph, onBack: () -> Unit) {
         SettingsNote(stringResource(R.string.settings_health_intro))
 
         SettingsGroup(stringResource(R.string.settings_health_entry)) {
-            if (systemAvailable) {
-                SettingsNote(
-                    stringResource(R.string.settings_health_connected, granted.joinToString("、")),
-                )
-            } else {
-                SettingsNote(stringResource(R.string.settings_health_sensor_only))
-                SettingsNote(stringResource(R.string.settings_health_unavailable))
+            when {
+                !systemInstalled -> {
+                    SettingsNote(stringResource(R.string.settings_health_sensor_only))
+                    SettingsNote(stringResource(R.string.settings_health_unavailable))
+                }
+                systemAvailable -> {
+                    SettingsNote(
+                        stringResource(R.string.settings_health_connected, granted.joinToString("、")),
+                    )
+                }
+                else -> {
+                    SettingsNote(stringResource(R.string.settings_health_permission_needed))
+                }
             }
-            LilyTextButton(
-                onClick = {
-                    scope.launch {
-                        val permissions = health.requiredPermissions()
-                        if (permissions.isNotEmpty()) requestPermissions.launch(permissions)
-                    }
-                },
-                text = stringResource(R.string.settings_health_connect),
-            )
+            // 没装 Health Connect 时不要给一个点了没反应的按钮。
+            if (systemInstalled) {
+                LilyTextButton(
+                    onClick = {
+                        scope.launch {
+                            val permissions = health.requiredPermissions()
+                            if (permissions.isNotEmpty()) requestPermissions.launch(permissions)
+                        }
+                    },
+                    text = stringResource(R.string.settings_health_connect),
+                )
+            }
         }
 
         SettingsGroup(stringResource(R.string.settings_health_today)) {
@@ -91,7 +103,7 @@ internal fun HealthScreen(graph: AppGraph, onBack: () -> Unit) {
             if (steps > 0) {
                 SettingsNote(context.getString(R.string.settings_health_steps_today, steps))
             } else {
-                SettingsNote(stringResource(R.string.settings_health_sensor_only))
+                SettingsNote(stringResource(R.string.settings_health_no_steps))
             }
             today?.metrics?.forEach { metric ->
                 if (metric !is dev.lily.health.HealthMetric.Steps) {

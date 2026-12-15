@@ -17,6 +17,7 @@ object AgentTools {
     const val LIST_SKILLS = "list_skills"
     const val REMINDER_SET = "reminder_set"
     const val PHONE_TASK = "phone_task"
+    const val FOCUS_LOCK = "focus_lock"
     const val SEND_IMAGE = "send_image"
     const val POST_DYNAMIC = "post_dynamic"
     const val FEED_READ = "feed_read"
@@ -130,6 +131,18 @@ object AgentTools {
                 listOf("goal"),
                 "goal" to str("具体目标，包含关键参数，如 用高德打车回家（北京市海淀区某某路 1 号），选快车"),
                 "skill" to str("可选，使用的技能名"),
+            ),
+        ),
+        ToolSpec(
+            FOCUS_LOCK,
+            "把手机锁住一段时间：只允许用户用指定的应用，切到别处就自动退回。" +
+                "用户说「我要专心写东西」「别让我刷手机了」「陪我一起把这章看完」时用。",
+            schema(
+                listOf("minutes"),
+                "minutes" to str("锁多少分钟，1 到 480"),
+                "apps" to str("允许继续使用的应用名或包名，逗号分隔；留空表示只允许聊天"),
+                "action" to str("start 开始、stop 结束、status 查看，默认 start"),
+                "return_to" to str("拦住之后退回哪个应用，留空则回到对话"),
             ),
         ),
         ToolSpec(

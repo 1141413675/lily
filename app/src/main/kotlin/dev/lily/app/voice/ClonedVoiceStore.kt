@@ -22,6 +22,8 @@ class ClonedVoiceStore(private val dir: File) {
         val createdAt: Long,
         /** 是哪家做的克隆：音色只能用它那家的引擎。 */
         val vendor: dev.lily.app.settings.VoiceVendor = dev.lily.app.settings.VoiceVendor.SILICONFLOW,
+        /** 火山返回的试听地址（有效期 1 小时）；没有就为空。 */
+        val demoUrl: String = "",
     )
 
     private val indexFile = File(dir, "index.json")
@@ -41,6 +43,7 @@ class ClonedVoiceStore(private val dir: File) {
         name: String,
         now: Long = System.currentTimeMillis(),
         vendor: dev.lily.app.settings.VoiceVendor = dev.lily.app.settings.VoiceVendor.SILICONFLOW,
+        demoUrl: String = "",
     ): ClonedVoice {
         val clean = name.trim().take(12).ifBlank { "我的声音" }
         var unique = clean
@@ -49,7 +52,7 @@ class ClonedVoiceStore(private val dir: File) {
             unique = "$clean · $n"
             n += 1
         }
-        val voice = ClonedVoice("cv-" + UUID.randomUUID().toString().take(8), uri, unique, now, vendor)
+        val voice = ClonedVoice("cv-" + UUID.randomUUID().toString().take(8), uri, unique, now, vendor, demoUrl)
         _voices.value = _voices.value + voice
         persist()
         return voice
@@ -78,6 +81,7 @@ class ClonedVoiceStore(private val dir: File) {
                     vendor = o.optString("vendor")
                         ?.let { name -> dev.lily.app.settings.VoiceVendor.entries.firstOrNull { it.name == name } }
                         ?: dev.lily.app.settings.VoiceVendor.SILICONFLOW,
+                    demoUrl = o.optString("demoUrl").orEmpty(),
                 )
             }
         } catch (e: Exception) {
@@ -96,7 +100,8 @@ class ClonedVoiceStore(private val dir: File) {
                         .put("uri", v.uri)
                         .put("name", v.name)
                         .put("createdAt", v.createdAt)
-                        .put("vendor", v.vendor.name),
+                        .put("vendor", v.vendor.name)
+                        .put("demoUrl", v.demoUrl),
                 )
             }
             indexFile.writeText(JSONObject().put("voices", array).toString())

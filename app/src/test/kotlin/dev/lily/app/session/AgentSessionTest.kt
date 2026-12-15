@@ -363,17 +363,6 @@ class AgentSessionTest {
         }
     }
 
-    @Test fun `forwarded rows land in the target session with their type`() = runTest(UnconfinedTestDispatcher()) {
-        val target = session(null)
-        target.postForwardedText("这句转给你")
-        target.postForwardedSticker("/tmp/表情.png")
-        target.postForwardedFeed(ChatItem.UserFeedShare(1, "p", "她", false, "看", emptyList(), 1L))
-        assertEquals(3, target.items.value.size)
-        assertIs<ChatItem.User>(target.items.value[0])
-        assertIs<ChatItem.UserSticker>(target.items.value[1])
-        assertIs<ChatItem.UserFeedShare>(target.items.value[2])
-    }
-
     @Test fun `phone task failure is visible and typed`() = runTest(UnconfinedTestDispatcher()) {
         val s = session(null)
         val cases = listOf(

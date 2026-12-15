@@ -35,6 +35,18 @@ class HealthNarratorTest {
     }
 
     @Test
+    fun `睡眠阶段说成一行中文`() {
+        val text = HealthNarrator.describe(
+            HealthMetric.SleepStages(mapOf("浅睡" to 240, "深睡" to 90, "REM" to 60)),
+        )!!
+        assertTrue(text.contains("浅睡 240 分钟"))
+        assertTrue(text.contains("深睡 90 分钟"))
+        assertTrue(text.contains("REM 60 分钟"))
+        assertTrue(!text.contains("清醒 60 分钟"))
+        assertFalse(text.startsWith("睡眠阶段：睡眠阶段"))
+    }
+
+    @Test
     fun `没有数据时上下文是空的`() {
         assertEquals("", HealthNarrator.context(null))
         assertEquals("", HealthNarrator.context(day("2026-11-29")))

@@ -1,4 +1,5 @@
 package dev.lily.app.health
+import dev.lily.app.diagnostics.FailureLog
 
 import android.Manifest
 import android.app.Notification
@@ -202,7 +203,7 @@ class HealthStepService : android.app.Service() {
                 } else {
                     context.startService(intent)
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) { FailureLog.record("health-steps", e)
                 // 后台不让起服务就算了，不影响 App 其余部分。
                 android.util.Log.i("Lily", "health-step: 后台启动被系统拒绝，等用户进健康页时再开")
             }

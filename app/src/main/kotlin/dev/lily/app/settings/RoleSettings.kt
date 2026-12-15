@@ -82,30 +82,6 @@ class RoleSettings(
     /** 本次朗读要用的接口配置（含供应商、音色、Resource ID）。 */
     val ttsRequest: VoiceSettings get() = tts.request(persona.voice, persona.gender)
 
-    /**
-     * 朗读出错时的兜底。
-     *
-     * - 豆包 3.0 出错：先回 2.0（同一个声音尽量保住），2.0 也不行再退硅基；
-     * - 豆包 2.0 出错：硅基还配着就用它；
-     * - DeepSeek 出错或超时：先回豆包，豆包没配再退硅基，保证通话不会整段没声音。
-     */
-    val ttsFallback: VoiceSettings?
-        get() = when (tts.vendor) {
-            VoiceVendor.DOUBAO3 -> sequenceOf(
-                tts.doubao2Fallback(persona.voice, persona.gender),
-                tts.copy(vendor = VoiceVendor.SILICONFLOW)
-                    .request(persona.voice, persona.gender)
-                    .takeIf { it.configured },
-            ).firstOrNull { it != null }
-            VoiceVendor.DEEPSEEK -> sequenceOf(VoiceVendor.DOUBAO, VoiceVendor.SILICONFLOW)
-                .map { alt -> tts.copy(vendor = alt).request(persona.voice, persona.gender) }
-                .firstOrNull { it.configured }
-            VoiceVendor.DOUBAO -> tts.copy(vendor = VoiceVendor.SILICONFLOW)
-                .request(persona.voice, persona.gender)
-                .takeIf { it.configured }
-            else -> null
-        }
-
     val runtime: RuntimeCapabilities get() = RuntimeCapabilities(base, persona)
 
     /** 只改角色自己的那一份；全局基础设施原样带着。 */

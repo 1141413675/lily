@@ -120,6 +120,34 @@ class RelationshipStore(
 
     suspend fun removeTopic(topic: OpenTopic) = update { it.copy(openTopics = it.openTopics - topic) }
 
+    /**
+     * 她自己在聊天里挖到的一段共同经历。
+     *
+     * 跟 [addMoment] 的区别只有两条：判重按"说的还是那天那件事"（不要求字面一样），
+     * 并且有上限——档案是给人回头的，不是流水账。
+     */
+    suspend fun rememberMoment(text: String) {
+        val value = BondRules.clean(text) ?: return
+        update { current ->
+            if (current.sharedMoments.any { BondRules.same(it, value) }) current
+            else current.copy(sharedMoments = BondRules.keep(current.sharedMoments + value, BondRules.MAX_MOMENTS))
+        }
+    }
+
+    /**
+     * 他自己说"以后再说"的一件事。
+     *
+     * 判重只看还没问过的：同一件事他再提一次，等于又悬起来一次，该重新记。
+     */
+    suspend fun rememberTopic(text: String) {
+        val value = BondRules.clean(text) ?: return
+        update { current ->
+            val live = current.openTopics.any { it.followedOn == null && BondRules.same(it.text, value) }
+            if (live) current
+            else current.copy(openTopics = BondRules.keepTopics(current.openTopics + OpenTopic(value, nowDate())))
+        }
+    }
+
     suspend fun addHabit(name: String) {
         val value = name.trim()
         if (value.isEmpty()) return

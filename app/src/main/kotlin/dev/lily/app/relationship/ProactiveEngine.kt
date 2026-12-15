@@ -1,4 +1,5 @@
 package dev.lily.app.relationship
+import dev.lily.app.session.postAssistant
 
 import android.util.Log
 import dev.lily.api.ChatMessage
@@ -52,6 +53,12 @@ class ProactiveEngine(
     private val sendImage: (suspend (description: String, selfie: Boolean?) -> String)? = null,
     /** 主动开口时顺带发一条动态；null 表示这台设备发不了。配图由她在同一次调用里决定。 */
     private val postDynamic: (suspend (text: String, photo: dev.lily.agent.DynamicPhoto?) -> String)? = null,
+    /**
+     * 主动开口时替用户跑一次手机任务（到点该做的那件事）。
+     *
+     * null 表示这台设备不给这个角色开手：模型看不到 phone_task，也就不会自己决定去点手机。
+     */
+    private val phoneTask: (suspend (goal: String, skill: String?) -> dev.lily.api.AgentEvent.PhoneTaskFinished)? = null,
     /** 这个角色的钩子登记簿；null 表示这个角色不记钩子。 */
     private val hooks: HookStore? = null,
     /** 兑现钩子时回头重读当时那几句对话。 */
@@ -390,7 +397,7 @@ class ProactiveEngine(
                 run.stage("chat", "appended")
                 ProactiveEvents.opening(experience, trigger, key, text, now, run.runId)
                 markConsidered(
-                    situation, key, now, silent = false, spoke = true,
+                    situation, key, now, silent = false, spoke = true, said = text,
                     consumeMakeUpMoodAt = if (trigger is ProactiveTrigger.MakeUp) relationship.moodAt else 0L,
                 )
                 val shouldNotify = !uiVisible.value
@@ -444,13 +451,14 @@ class ProactiveEngine(
         now: Long,
         silent: Boolean,
         spoke: Boolean = false,
+        said: String? = null,
         consumeMakeUpMoodAt: Long = 0,
     ) {
         val today = Dates.text(now, zone())
         stateStore?.update { current ->
             val next = when {
                 silent -> current.afterSilence(today)
-                spoke -> current.afterSpoke()
+                spoke -> current.afterSpoke(said)
                 else -> current
             }
             next.copy(
@@ -624,7 +632,7 @@ class ProactiveEngine(
         // 兑现过了：这笔账结了，不用再问第二次。
         (trigger as? ProactiveTrigger.Hook)?.let { hooks?.markDone(it.hook.id) }
         // 和情境机会那条路保持一致：真正开口了就清零连续沉默，并取消等待中的复查。
-        stateStore?.update { it.afterSpoke() }
+        stateStore?.update { it.afterSpoke(text) }
         run.chatAppended = true
         run.stage("chat", "appended")
         val shouldNotify = !uiVisible.value
@@ -739,6 +747,7 @@ class ProactiveEngine(
                     recentContext = recentContext,
                     conversationSignal = conversationSignal,
                     silentStreak = silentStreak,
+                    saidRecently = stateStore?.read()?.recentSaid.orEmpty(),
                 )
             }
             val response = withTimeout(COMPOSE_TIMEOUT_MS) {
@@ -841,6 +850,17 @@ class ProactiveEngine(
                 ),
             )
         }
+        if (phoneTask != null) {
+            add(
+                dev.lily.api.ToolSpec(
+                    dev.lily.agent.AgentTools.PHONE_TASK,
+                    "在用户手机上替他完成一件该做的事（跑一个技能或一段操作）。" +
+                        "只在到点、确实该动手时用；用户正在用手机、或在做别的事时不要抢屏。",
+                    dev.lily.agent.AgentTools.specs
+                        .first { it.name == dev.lily.agent.AgentTools.PHONE_TASK }.parameters,
+                ),
+            )
+        }
     }
 
     /**
@@ -883,6 +903,29 @@ class ProactiveEngine(
                                     dev.lily.agent.DynamicPhoto(kind, description)
                                 }
                                 postDynamic?.invoke(text, photo) ?: "这台设备发不了动态。"
+                            }
+                        }
+                    }
+                    dev.lily.agent.AgentTools.PHONE_TASK -> {
+                        if (!used.add(call.name)) "这一轮已经跑过一件了。"
+                        else {
+                            val args = parseArgs(call.argumentsJson)
+                            val goal = args["goal"].orEmpty().trim()
+                            if (goal.isEmpty()) {
+                                "要做什么是空的，没动手。"
+                            } else {
+                                val run = phoneTask
+                                if (run == null) {
+                                    "这台设备现在没法操作手机。"
+                                } else {
+                                    val skill = args["skill"]?.trim()?.takeIf { it.isNotEmpty() }
+                                    val done = run(goal, skill)
+                                    if (done.success) {
+                                        "做完了：" + done.summary
+                                    } else {
+                                        "没做成：" + done.summary
+                                    }
+                                }
                             }
                         }
                     }

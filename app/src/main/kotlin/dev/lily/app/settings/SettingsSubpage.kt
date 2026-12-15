@@ -18,7 +18,6 @@ internal sealed interface SettingsSubpage {
     data object Health : SettingsSubpage
     data object Device : SettingsSubpage
     data object Appearance : SettingsSubpage
-    data object Image : SettingsSubpage
     data object Dialogue : SettingsSubpage
     data object Storage : SettingsSubpage
     data object Profile : SettingsSubpage
@@ -28,12 +27,11 @@ internal sealed interface SettingsSubpage {
     data object Privacy : SettingsSubpage
     data object Update : SettingsSubpage
 
-    /** [start] 是签到、钱包或商城等钱包容器的起跳页。 */
-    data class Money(val start: MoneyStart) : SettingsSubpage
-}
+    /** 「更多设置」：技能、外部服务、健康数据、存储等偏技术的项收在这里，不占一级页。 */
+    data object More : SettingsSubpage
 
-/** 设置首页可以直接进入的钱包起跳页；钱包内部的充值、商品页由 MoneyHub 继续管理。 */
-internal enum class MoneyStart { CHECKIN, WALLET, MALL }
+    /** [start] 是钱包或商城等钱包容器的起跳页。 */
+}
 
 /** 设置首页与子页之间唯一的页面状态来源。 */
 internal class SettingsRouter(initial: SettingsSubpage? = null) {

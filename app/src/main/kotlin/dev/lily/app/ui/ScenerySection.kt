@@ -1,4 +1,6 @@
 package dev.lily.app.ui
+import androidx.compose.ui.res.stringResource
+import dev.lily.app.R
 
 import android.net.Uri
 import android.widget.Toast
@@ -85,7 +87,7 @@ internal fun ScenerySection(store: dev.lily.app.media.SceneryStore, name: String
             Modifier.fillMaxWidth().tapTarget().clickable { open = !open },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("备用图库（可选）", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
+            Text(stringResource(R.string.ui_auto_eab52b3026), Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
             Text(
                 if (items.isEmpty()) "未使用" else "${items.size} 张",
                 style = MaterialTheme.typography.bodyMedium,
@@ -107,12 +109,12 @@ internal fun ScenerySection(store: dev.lily.app.media.SceneryStore, name: String
         LilyTextField(
             value = place,
             onValueChange = { place = it },
-            label = { Text("地点") },
+            label = { Text(stringResource(R.string.ui_auto_e9e0a3f4e5)) },
             singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Button(onClick = { importer.launch("image/*") }) { Text("选图片") }
+            Button(onClick = { importer.launch("image/*") }) { Text(stringResource(R.string.ui_auto_55d5580e8f)) }
             Text(
                 if (items.isEmpty()) "" else "${items.size} 张 · ${store.places().size} 个地点",
                 style = MaterialTheme.typography.bodyMedium,
@@ -123,7 +125,7 @@ internal fun ScenerySection(store: dev.lily.app.media.SceneryStore, name: String
         LilyTextField(
             value = city,
             onValueChange = { store.setCity(it) },
-            label = { Text("${name}在哪座城市（可选）") },
+            label = { Text(stringResource(R.string.city_label, name)) },
             singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
         )
@@ -200,7 +202,7 @@ internal fun ScenerySection(store: dev.lily.app.media.SceneryStore, name: String
                 TextButton(onClick = {
                     store.remove(s.id)
                     editing = null
-                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                }) { Text(stringResource(R.string.ui_auto_3755f56f2f), color = MaterialTheme.colorScheme.error) }
             },
         )
     }

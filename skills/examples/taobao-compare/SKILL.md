@@ -1,5 +1,6 @@
 ---
 name: taobao-compare
+title: 淘宝比价
 description: 在淘宝搜一个指定商品，比较搜索结果前 3 个商品的价格和销量，报出最便宜的一家并打开它的商品页（只比价：不加购、不下单，也不提议去下单）
 apps: [com.taobao.taobao]
 channel: deeplink-then-gui

@@ -88,8 +88,10 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
             putString(THINKING_OPERATOR, stored.modelRequest.operatorThinking.name)
             putString(IMAGE_DETAIL_CHAT, stored.modelRequest.chatImageDetail.name)
             putString(IMAGE_DETAIL_OPERATOR, stored.modelRequest.operatorImageDetail.name)
+            putModel(BACKGROUND, stored.background)
             putString(UNIFIED_CHAT_MODEL, stored.unified.chatModel)
             putString(UNIFIED_OPERATOR_MODEL, stored.unified.operatorModel)
+            putString(UNIFIED_BACKGROUND_MODEL, stored.unified.backgroundModel)
             putString(UNIFIED_IMAGE_MODEL, stored.unified.imageModel)
             putString(UNIFIED_VENDOR, stored.unified.vendor.name)
             putString(UNIFIED_TTS_VENDOR, stored.unified.ttsVendor.name)
@@ -99,6 +101,7 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
         }.getOrDefault(false)
         val secretSaved = runCatching {
             secret.edit().apply {
+            putString(BACKGROUND + API_KEY, stored.background.apiKey)
             putString(CHAT + API_KEY, stored.chat.apiKey)
             putString(OPERATOR + API_KEY, stored.operator.apiKey)
             putVendorKeys("chat", stored.chatVendors)
@@ -170,9 +173,11 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
         } ?: defaults.realtime.voice
         val chat = model(CHAT)
         val operator = model(OPERATOR)
+        val background = model(BACKGROUND)
         val settings = AppSettings(
             chat = chat,
             operator = operator,
+            background = background,
             // 档案里已有的其他厂商配置原样读回；当前这套以 chat / operator 为准。
             chatVendors = vendorProfiles("chat") + (chat.vendor to chat),
             operatorVendors = vendorProfiles("operator") + (operator.vendor to operator),
@@ -259,12 +264,13 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
                 voiceApiKey = secret.getString(ARK + VOICE_API_KEY, null).orEmpty(),
                 ttsVendor = plain.getString(UNIFIED_TTS_VENDOR, null)
                     ?.let { name -> VoiceVendor.entries.firstOrNull { it.name == name } }
-                    // 新装与老装都默认走 3.0：更便宜、音质更好，失败会自动回落 2.0。
+                    // 新装与老装都默认走 3.0：更便宜、音质更好；失败不自动换回 2.0。
                     ?: VoiceVendor.DOUBAO3,
                 chatModel = plain.getString(UNIFIED_CHAT_MODEL, null)?.trim()?.takeIf { it.isNotBlank() }
                     ?: plain.getString(ARK_CHAT_MODEL, null)?.trim().orEmpty(),
                 operatorModel = plain.getString(UNIFIED_OPERATOR_MODEL, null)?.trim()?.takeIf { it.isNotBlank() }
                     ?: plain.getString(ARK_OPERATOR_MODEL, null)?.trim().orEmpty(),
+                backgroundModel = plain.getString(UNIFIED_BACKGROUND_MODEL, null)?.trim().orEmpty(),
                 imageModel = plain.getString(UNIFIED_IMAGE_MODEL, null)?.trim()?.takeIf { it.isNotBlank() }
                     ?: plain.getString(ARK_IMAGE_MODEL, null)?.trim().orEmpty(),
                 accessKeyId = plain.getString(UNIFIED_ACCESS_KEY_ID, null)?.trim()?.takeIf { it.isNotBlank() }
@@ -455,7 +461,8 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
         val stored = plain.getString(prefix + BASE_URL, null) != null ||
             plain.getString(prefix + MODEL, null) != null ||
             secret.getString(prefix + API_KEY, null) != null ||
-            (legacy != null && plain.getString(legacy + BASE_URL, null) != null)
+            (legacy != null && plain.getString(legacy + BASE_URL, null) != null) ||
+            (legacy != null && secret.getString(legacy + API_KEY, null) != null)
         if (!stored) return null
         val baseUrl = plain.getString(prefix + BASE_URL, null)
             ?: legacy?.let { plain.getString(it + BASE_URL, null) }
@@ -465,7 +472,12 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
             model = plain.getString(prefix + MODEL, null)
                 ?: legacy?.let { plain.getString(it + MODEL, null) }
                 ?: "",
-            apiKey = secret.getString(prefix + API_KEY, null).orEmpty(),
+            // 旧安装的密钥只存在 legacy 前缀下（换新键时只搬了地址和模型），
+            // 回落一次，否则升级后这一家的密钥凭空消失、识别必然鉴权失败。
+            // 旧安装的密钥只存在于 legacy 前缀下（换新键时只搬了地址和模型），
+            // 回落一次，否则升级后这一家的密钥凭空消失、识别必然鉴权失败。
+            apiKey = (secret.getString(prefix + API_KEY, null)
+                ?: legacy?.let { secret.getString(it + API_KEY, null) }).orEmpty(),
             voice = plain.getString(prefix + VOICE, null).orEmpty(),
             speed = plain.getFloat(prefix + SPEED, 1.1f),
             vendor = vendor,
@@ -539,7 +551,9 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
             result[vendor] = ModelSettings(
                 baseUrl = plain.getString(prefix + BASE_URL, null) ?: vendor.baseUrl,
                 model = plain.getString(prefix + MODEL, null).orEmpty(),
-                apiKey = secret.getString(prefix + API_KEY, null).orEmpty(),
+                // 旧安装的密钥只存在 legacy 前缀下（换新键时只搬了地址和模型），
+            // 回落一次，否则升级后这一家的密钥凭空消失、识别必然鉴权失败。
+            apiKey = secret.getString(prefix + API_KEY, null).orEmpty(),
                 temperature = plain.getString(prefix + TEMPERATURE, null)?.toDoubleOrNull(),
                 vendor = vendor,
                 protocol = protocol,
@@ -555,6 +569,7 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
         private const val TAG = "Lily"
         private const val PLAIN_FILE = "settings"
         private const val SECRET_FILE = "settings-secrets"
+        private const val BACKGROUND = "background."
         private const val CHAT = "chat."
         private const val OPERATOR = "operator."
         private const val ASR = "asr."
@@ -586,6 +601,7 @@ class SettingsStore(private val plain: SharedPreferences, internal val secret: S
         private const val UNIFIED_VENDOR = "unified.vendor"
         private const val UNIFIED_CHAT_MODEL = "unified.chatModel"
         private const val UNIFIED_OPERATOR_MODEL = "unified.operatorModel"
+        private const val UNIFIED_BACKGROUND_MODEL = "unified.backgroundModel"
         private const val UNIFIED_IMAGE_MODEL = "unified.imageModel"
         private const val UNIFIED_ACCESS_KEY_ID = "unified.accessKeyId"
         private const val ARK_SECRET_ACCESS_KEY = "secretAccessKey"

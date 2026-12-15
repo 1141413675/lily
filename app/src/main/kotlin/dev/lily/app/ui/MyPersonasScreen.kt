@@ -1,4 +1,6 @@
 package dev.lily.app.ui
+import androidx.compose.ui.res.stringResource
+import dev.lily.app.R
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -187,28 +189,28 @@ fun MyPersonaEditScreen(personaId: String?, onBack: () -> Unit) {
                 LilyTextField(
                     value = persona?.name.orEmpty(),
                     onValueChange = { text -> edit { it.copy(name = text) } },
-                    label = { Text("名称") },
+                    label = { Text(stringResource(R.string.ui_auto_1be7ae4fc2)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 LilyTextField(
                     value = persona?.address.orEmpty(),
                     onValueChange = { text -> edit { it.copy(address = text) } },
-                    label = { Text("让角色怎么称呼你") },
+                    label = { Text(stringResource(R.string.ui_auto_e7ac991f82)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 LilyTextField(
                     value = persona?.personality.orEmpty(),
                     onValueChange = { text -> edit { it.copy(personality = text) } },
-                    label = { Text("性格") },
+                    label = { Text(stringResource(R.string.ui_auto_492e0da986)) },
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 LilyTextField(
                     value = persona?.tone.orEmpty(),
                     onValueChange = { text -> edit { it.copy(tone = text) } },
-                    label = { Text("语气") },
+                    label = { Text(stringResource(R.string.ui_auto_08208349b7)) },
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth(),
                 )

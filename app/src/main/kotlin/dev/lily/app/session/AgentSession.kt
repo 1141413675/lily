@@ -44,57 +44,6 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Texts the session adds to the chat itself; resolved from resources by the app. */
-data class SessionTexts(
-    val notConfigured: String = "还没有配置模型。",
-    val busy: String = "已有任务在运行。",
-    val stopped: String = "已停止",
-    val approvedOnce: (String) -> String = { "已允许：$it" },
-    val approvedTask: (String) -> String = { "本次任务都允许：$it" },
-    val denied: (String) -> String = { "已拒绝：$it" },
-    /** 进程在回复中途被杀：文本消息会给重试入口，语音/图片这类没有重试的退回一句提示。 */
-    val interrupted: String = "上次的回复中断了，请再发一次。",
-)
-
-/** 用户从表情库发出的一个表情：名字与标签会写成模型能接住的一句话。 */
-data class UserStickerInfo(
-    val id: String?,
-    val file: String,
-    val name: String,
-    val tags: List<String> = emptyList(),
-)
-
-/**
- * 手机任务结束时的失败类型。
- *
- * 原来只有「成功 / 失败 + 一段中文」，界面分不清是没这个能力、条件不满足、被安全策略拦下、
- * 用户自己停下，还是执行中出了错。类型先在这里定出来，界面照它给不同的话。
- */
-enum class PhoneTaskFailure {
-    /** 没有这个能力：模型没配、技能不存在、聊天技能不能当手机任务跑。 */
-    CAPABILITY,
-
-    /** 前置条件不满足：无障碍服务没开、要打开的应用没装。 */
-    PRECONDITION,
-
-    /** 被安全策略或系统拦截。 */
-    BLOCKED,
-
-    /** 用户主动停止或拒绝确认。 */
-    ABORTED,
-
-    /** 能力与条件都在，执行过程中失败（模型报错、卡住、超步数等）。 */
-    EXECUTION,
-}
-
-class PendingQuestion(val id: Long, val taskId: String, val question: String, val takeover: Boolean) {
-    internal val answer = CompletableDeferred<String>()
-}
-
-class PendingApproval(val id: Long, val request: ApprovalRequest) {
-    internal val answer = CompletableDeferred<ApprovalAnswer>()
-}
-
 /**
  * The one conversation with the agent: runs chat turns and phone tasks one at a time in [scope],
  * keeps the chat list, and is the agent's [UserChannel] (the next chat input answers a question)
@@ -106,24 +55,24 @@ class PendingApproval(val id: Long, val request: ApprovalRequest) {
  * configured, busy, crashed, cancelled) the session emits `Failed` + `PhoneTaskFinished` itself.
  */
 class AgentSession(
-    private val scope: CoroutineScope,
-    private val agent: () -> Agent?,
-    private val runIds: RunIds,
+    internal val scope: CoroutineScope,
+    internal val agent: () -> Agent?,
+    internal val runIds: RunIds,
     val stopSignal: MutableStopSignal,
     private val trace: AgentListener,
     private val onTaskEnd: (String) -> Unit = {},
-    private val texts: SessionTexts = SessionTexts(),
+    internal val texts: SessionTexts = SessionTexts(),
     private val ready: suspend () -> Unit = {},
     /** Local audit of hard refusals; the message layer refuses even before the agent is configured. */
-    private val safetyAudit: SafetyAudit = SafetyAudit.NONE,
+    internal val safetyAudit: SafetyAudit = SafetyAudit.NONE,
     /** 这个会话的聊天记录文件；null 表示不落盘。 */
     private val historyFile: File? = null,
     /** 表情库查询：模型写 `[[sticker:id]]` 时用它换成本地图片路径。 */
     private val stickerFile: (String) -> String? = { null },
     /** 角色经历事件流；null 表示不记录（旧装配与部分单测）。 */
-    private val experience: ExperienceLog? = null,
+    internal val experience: ExperienceLog? = null,
     /** 角色的心率；null 表示这个会话不跑心率（旧装配、群聊与单测）。 */
-    private val heart: HeartConversationListener? = null,
+    internal val heart: HeartConversationListener? = null,
     /**
      * 还没有落盘快照时，用恢复出来的聊天记录补齐模型上下文。
      *
@@ -135,18 +84,18 @@ class AgentSession(
      *
      * 私聊会话传自己的 ChatMemory；群聊有自己的上下文，不经过这里。
      */
-    private val rememberAssistant: ((String) -> Unit)? = null,
+    internal val rememberAssistant: ((String) -> Unit)? = null,
     /** 通话等非聊天回合产生的工具状态：只写模型上下文，不增加聊天气泡。 */
-    private val rememberToolStatus: ((String) -> Unit)? = null,
+    internal val rememberToolStatus: ((String) -> Unit)? = null,
 ) : UserChannel, ApprovalGateway {
 
-    private val running = AtomicBoolean(false)
+    internal val running = AtomicBoolean(false)
     /** 实际持有运行门的回合；释放时校验 token，避免旧回合误清新回合。 */
     private val turnOwner = java.util.concurrent.atomic.AtomicReference<String?>(null)
     private val ownerSequence = java.util.concurrent.atomic.AtomicLong(0)
 
     /** 消息线程：列表、id、落盘防抖与增删改撤回表情都在这里，和群聊共用。 */
-    private val thread = ChatThread(scope, historyFile, MAX_ITEMS) { _callItemIds.value }
+    internal val thread = ChatThread(scope, historyFile, MAX_ITEMS) { _callItemIds.value }
     val items: StateFlow<List<ChatItem>> = thread.items
 
     /** 通话期间产生的用户行、助手行与过程行；只在本进程内有效，不落盘。 */
@@ -167,19 +116,19 @@ class AgentSession(
      * 进程在流式回复中途被杀时，startTurn 的 finally 不会执行；下次启动据它把那条消息
      * 标成没发出去，界面照常给重试入口，而不是留下一条永远等不到回复的消息。
      */
-    private val turnMarker = historyFile?.let { File(it.parentFile, "${it.name}.turn") }
+    internal val turnMarker = historyFile?.let { File(it.parentFile, "${it.name}.turn") }
     /** 当前执行批次的 turnId；失败时整批标记，而不是只标第一条。 */
-    @Volatile private var turnBatchId: String? = null
+    @Volatile internal var turnBatchId: String? = null
 
-    private val _busy = MutableStateFlow(false)
+    internal val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
 
     /** 模型正在执行回合；等待合批的 1.5 秒不算“正在回复”，不能把发送键变成停止键。 */
-    private val _answering = MutableStateFlow(false)
+    internal val _answering = MutableStateFlow(false)
     internal val answering: StateFlow<Boolean> = _answering.asStateFlow()
 
     /** 已上屏但还没开始执行的输入；主动开口与调试任务仍应避开这段时间。 */
-    private val _inputPending = MutableStateFlow(false)
+    internal val _inputPending = MutableStateFlow(false)
     internal val inputPending: StateFlow<Boolean> = _inputPending.asStateFlow()
 
     /** 用户正在输入框里打字、草稿非空；主动开口判断时只作参考，不做硬拦截。 */
@@ -200,7 +149,7 @@ class AgentSession(
     /** Short text of the current step for the overlay and the notification. */
     val status: StateFlow<String?> = _status.asStateFlow()
 
-    private val _question = MutableStateFlow<PendingQuestion?>(null)
+    internal val _question = MutableStateFlow<PendingQuestion?>(null)
     val question: StateFlow<PendingQuestion?> = _question.asStateFlow()
 
     private val _approval = MutableStateFlow<PendingApproval?>(null)
@@ -214,13 +163,16 @@ class AgentSession(
     val effects: SharedFlow<ChatEffect> = _effects.asSharedFlow()
 
     /** Phone tasks started but without PhoneTaskFinished yet. */
-    private val openRuns = LinkedHashSet<String>()
+    internal val openRuns = LinkedHashSet<String>()
 
     /** 手机任务的元信息：目标、技能、最近一次失败原因，按 taskId 暂存到任务结束。 */
-    private val taskGoals = HashMap<String, String>()
-    private val taskSkills = HashMap<String, String?>()
-    private val taskFailures = HashMap<String, String>()
-    private val phoneTaskIds = HashSet<String>()
+    internal val taskGoals = HashMap<String, String>()
+    internal val taskSkills = HashMap<String, String?>()
+    internal val taskFailures = HashMap<String, String>()
+    internal val phoneTaskIds = HashSet<String>()
+
+    /** 主动开口这类调用者要拿到结果才能决定说什么：按 runId 等 PhoneTaskFinished。 */
+    internal val runWaiters = HashMap<String, kotlinx.coroutines.CompletableDeferred<AgentEvent.PhoneTaskFinished>>()
 
     /** 本轮是否已经通过 AgentEvent.Failed 写过失败事件，避免兜底再写一遍。 */
     @Volatile
@@ -256,6 +208,7 @@ class AgentSession(
                     is AgentEvent.PhoneTaskFinished -> {
                         openRuns -= event.taskId
                         phoneTaskIds -= event.taskId
+                        runWaiters.remove(event.taskId)?.complete(event)
                         finished = event
                         finishedGoal = taskGoals.remove(event.taskId)
                         finishedSkill = taskSkills.remove(event.taskId)
@@ -351,7 +304,7 @@ class AgentSession(
                         ?: "执行失败"
                     val failureId = thread.nextId()
                     if (callTurnActive) markCallItem(failureId)
-                    thread.add(ChatItem.Error(failureId, phoneFailureText(kind, event.steps, reason)))
+                    thread.add(ChatItem.Error(failureId, PhoneTaskOutcome.text(kind, event.steps, reason)))
                 }
                 _events.tryEmit(event)
             }
@@ -506,7 +459,7 @@ class AgentSession(
         failure: String?,
     ): PhoneTaskFailure? {
         val reason = failure?.takeIf { it.isNotBlank() } ?: event.summary.takeIf { it.isNotBlank() }
-        val kind = if (event.success) null else classifyPhoneTaskFailure(reason.orEmpty())
+        val kind = if (event.success) null else PhoneTaskOutcome.classify(reason.orEmpty(), texts)
         val log = experience ?: return kind
         val outcome = when (kind) {
             null -> EventOutcome.SUCCESS
@@ -543,48 +496,6 @@ class AgentSession(
     }
 
     /** 把任务结束时的中文原因归到五类里；归不进去的按执行失败算。 */
-    private fun classifyPhoneTaskFailure(reason: String): PhoneTaskFailure {
-        val text = reason.trim()
-        return when {
-            text == texts.stopped || text == Prompts.STOPPED ||
-                text == Prompts.CONFIRM_DECLINED || text.contains("用户已停止") ||
-                text.contains("用户拒绝") || text.contains("没有确认") -> PhoneTaskFailure.ABORTED
-
-            text == PaymentSafety.REFUSAL || text.startsWith("操作被拦截") ||
-                text.contains("安全策略") || text.contains("支付密码") ||
-                text.contains("系统保护") -> PhoneTaskFailure.BLOCKED
-
-            text == AccessibilityDevice.NOT_CONNECTED || text.contains("无障碍") ||
-                text.contains("未找到应用") || text.contains("没有安装") ||
-                text.contains("未安装") -> PhoneTaskFailure.PRECONDITION
-
-            text == texts.busy || text.contains("已有任务") ||
-                text.contains("正在执行") -> PhoneTaskFailure.PRECONDITION
-
-            text == texts.notConfigured || text.contains("还没有配置") ||
-                text.contains(Prompts.SKILL_NOT_FOUND) ||
-                text.contains(Prompts.CHAT_SKILL_PHONE_REFUSED) -> PhoneTaskFailure.CAPABILITY
-
-            else -> PhoneTaskFailure.EXECUTION
-        }
-    }
-
-    private fun phoneFailureText(kind: PhoneTaskFailure, steps: Int, reason: String): String {
-        val why = reason.takeIf { it.isNotBlank() }
-        return when (kind) {
-            PhoneTaskFailure.CAPABILITY ->
-                "手机任务没做成：没有这个能力${why?.let { "（$it）" }.orEmpty()}"
-            PhoneTaskFailure.PRECONDITION ->
-                "手机任务没做成：前置条件不满足${why?.let { "（$it）" }.orEmpty()}"
-            PhoneTaskFailure.BLOCKED ->
-                "手机任务被安全策略拦下${why?.let { "（$it）" }.orEmpty()}"
-            PhoneTaskFailure.ABORTED ->
-                "手机任务已由你中止${why?.let { "（$it）" }.orEmpty()}"
-            PhoneTaskFailure.EXECUTION ->
-                "手机任务执行失败（${if (steps > 0) "$steps 步" else "中途"}）${why?.let { "：$it" }.orEmpty()}"
-        }
-    }
-
     /**
      * The chat layer's presentation hook for [AgentEvent.Reply]: return the row to add, or null for
      * the plain text reply. A voice bubble is added empty and later rewritten with [replace].
@@ -608,7 +519,7 @@ class AgentSession(
     @Volatile
     var onUtterance: ((role: String, text: String, source: MessageSource?) -> Unit)? = null
 
-    private fun logUtterance(role: String, text: String, source: MessageSource? = null) {
+    internal fun logUtterance(role: String, text: String, source: MessageSource? = null) {
         try {
             onUtterance?.invoke(role, text, source)
         } catch (e: Exception) {
@@ -699,7 +610,7 @@ class AgentSession(
     }
 
     /** 回合键：用户消息在聊天记录里的 id，重试/重新生成时保持不变。 */
-    private fun turnKey(userRowId: Long): String = "u:$userRowId"
+    internal fun turnKey(userRowId: Long): String = "u:$userRowId"
 
     /** 通话等非聊天入口：提交前已占住模型门，这里直接启动回合。 */
     private fun startImmediateTurn(userRowId: Long, message: String, owner: String): Submit {
@@ -737,189 +648,13 @@ class AgentSession(
      *
      * 返回 false 表示没重发（不在失败态、正忙、或模型还没配置）；界面据此提示「还没连上」。
      */
-    fun retry(id: Long): Boolean {
-        val target = thread.items.value.firstOrNull { it.id == id } ?: return false
-        // 转写失败由 VoiceMessages 复用原录音重新识别，不能把失败提示当成用户正文发给模型。
-        if (target is ChatItem.UserVoice && target.transcriptionError != null && !target.failed) return false
-        val failed = when (target) {
-            is ChatItem.User -> target.failed && !target.recalled
-            is ChatItem.UserVoice -> target.failed || target.transcriptionError != null
-            is ChatItem.UserSticker -> target.failed
-            is ChatItem.UserImage -> target.failed
-            else -> false
-        }
-        if (!failed || running.get()) return false
-        val agent = runCatching { agent() }.getOrNull() ?: return false
-        val batchId = target.turnIdOfUser()
-        if (batchId != null) {
-            val rows = thread.batchRows(batchId)
-            val prompt = buildBatchPrompt(rows)
-            if (prompt.isBlank() || pendingRows.isNotEmpty()) return false
-            val owner = claim() ?: return false
-            thread.clearBatchFailed(batchId)
-            turnBatchId = batchId
-            val finalPrompt = promptWithImageNotes(batchId, prompt)
-            startTurn(null, userRowId = rows.firstOrNull()?.id ?: id, owner = owner) {
-                runCatching { agent.forgetTurn(batchId, finalPrompt) }
-                agent.retryTurn(batchId, finalPrompt, listener, stopSignal)
-            }
-            return true
-        }
-        if (target !is ChatItem.User) return false
-        val owner = claim() ?: return false
-        thread.clearFailed(id)
-        // 旧的单条消息：回合键保持 u:<rowId>，与升级前的副作用记录兼容。
-        val legacyKey = turnKey(id)
-        startTurn(null, userRowId = id, owner = owner) {
-            runCatching { agent.forgetTurn(legacyKey, target.text) }
-            agent.retryTurn(legacyKey, target.text, listener, stopSignal)
-        }
-        return true
-    }
-
-    /**
-     * 改一条已经发出去的文字。
-     *
-     * 只改正文与「已编辑」记号；引用、表情、失败态都原样留着。
-     * 模型历史里的那一句同步换掉（[onEdit]），否则下一轮它会看见旧版本。
-     */
-    fun edit(id: Long, text: String): Boolean {
-        val message = text.trim()
-        if (message.isEmpty()) return false
-        val target = thread.edit(id, message) ?: return false
-        lastUserText = if (thread.lastUserMessage()?.id == id) message else lastUserText
-        try {
-            onEdit?.invoke(target.text, message)
-        } catch (e: Exception) {
-            // 改历史失败不影响界面上的这次编辑。
-        }
-        return true
-    }
-
-    /** 编辑后的清理钩子：把模型历史里那句话换成新正文。 */
-    @Volatile
-    var onEdit: ((oldText: String, newText: String) -> Unit)? = null
-
-    /**
-     * 重新生成：删掉角色那条回复，用同一句话再问一次。
-     *
-     * 角色在等你回答问题时不能重摇——那会把提问一起丢掉。
-     */
-    suspend fun regenerate(): Boolean {
-        if (_question.value != null) return false
-        val items = thread.items.value
-        // 最后一段可能是表情/语音/图片；重新生成要找它所属批次里最早的文字行，
-        // 否则会把同批多条误判为“最后一条 User”，只重建其中一句。
-        val lastInputIndex = items.indexOfLast {
-            when (it) {
-                is ChatItem.User -> !it.recalled
-                is ChatItem.UserSticker, is ChatItem.UserImage, is ChatItem.UserVoice -> true
-                else -> false
-            }
-        }
-        if (lastInputIndex < 0) return false
-        val lastInput = items[lastInputIndex]
-        val batchId = lastInput.turnIdOfUser()
-        val batchRows = if (batchId != null) items.filter { it.turnIdOfUser() == batchId } else emptyList()
-        val userIndex = if (batchId != null) {
-            // 回复一定在整批最后一个输入行之后；用它查找，末尾是图片/表情也不会漏。
-            items.indexOfLast { it.id == batchRows.lastOrNull()?.id }
-        } else {
-            items.indexOfLast { it is ChatItem.User && !it.recalled }
-        }
-        if (userIndex < 0) return false
-        val legacyUser = if (batchId == null) items[userIndex] as? ChatItem.User ?: return false else null
-        // 只认「这句用户消息之后、角色自己回的那条」。
-        // 之前取的是整列表最后一条 Assistant，会把主动开口、甚至上一轮的回复删掉；
-        // 而这句还没被回复时，什么都不该删。
-        val replyIndex = items.indices.lastOrNull { index ->
-            index > userIndex && when (val item = items[index]) {
-                is ChatItem.Assistant -> item.source == MessageSource.REPLY
-                is ChatItem.AssistantVoice, is ChatItem.AssistantImage -> true
-                else -> false
-            }
-        } ?: return false
-        val agent = agent() ?: return false
-        val turnKey = batchId ?: turnKey(legacyUser!!.id)
-        val batchPrompt = if (batchId != null) {
-            buildBatchPrompt(batchRows)
-        } else {
-            legacyUser!!.text
-        }
-        // 先占住回合再删：占不到（比如手机任务在跑）就原样返回，回复不能先被删掉。
-        val owner = claim() ?: return false
-        thread.update { list ->
-            list.filterIndexed { index, item ->
-                if (index == replyIndex) return@filterIndexed false
-                // 顺带去掉这一轮之后的错误提示。
-                if (index > userIndex && item is ChatItem.Error) return@filterIndexed false
-                true
-            }
-        }
-        // 上一轮也从模型的上下文里去掉；批次重试仍用原批次键和完整多段文本。
-        val finalPrompt = promptWithImageNotes(turnKey, batchPrompt)
-        runCatching { agent.forgetTurn(turnKey, finalPrompt) }
-        turnBatchId = batchId
-        startTurn(null, userRowId = batchRows.firstOrNull()?.id ?: legacyUser!!.id, owner = owner) {
-            agent.retryTurn(turnKey, finalPrompt, listener, stopSignal)
-        }
-        return true
-    }
-
-    /**
-     * 给一条消息贴上表情，或在同一处再点一次取消。
-     *
-     * 文字、图片、语音、表情、动态卡都能贴；贴在角色那几条上的表情会告诉模型，
-     * 让角色下一轮知道自己被贴了什么。
-     */
-    fun react(id: Long, emoji: String?) {
-        val target = thread.react(id, emoji) ?: return
-        if (isHers(target)) {
-            val note = if (emoji != null) "[用户给你贴了 $emoji]" else "[用户把给你的表情取消了]"
-            scope.launch { runCatching { agent()?.noteReaction(note) } }
-        }
-    }
-
-    /**
-     * 动态通知：把一行观察放进角色下一轮的上下文，不触发回复。
-     *
-     * 复用 [Agent.noteReaction] 的历史通道：它本来就是「记一行、下一轮看得见、不触发回复」；
-     * 看不看、回不回，仍由角色自己决定。
-     */
-    fun noteFeed(note: String) {
-        val line = note.trim()
-        if (line.isEmpty()) return
-        scope.launch { runCatching { agent()?.noteReaction(line) } }
-    }
-
-    /** 角色那条消息（文字、图片、语音）——用户贴表情时，模型要知道。 */    private fun isHers(item: ChatItem): Boolean =
-        item is ChatItem.Assistant || item is ChatItem.AssistantImage ||
-            item is ChatItem.AssistantVoice || item is ChatItem.AssistantSticker
-
-    /** 把角色的 `[[react:…]]` 贴到最后一条没被撤回的用户消息上。 */
-    private fun applyReactionToLastUser(emoji: String) = thread.reactLastUser(emoji)
-
-    /** 撤回自己发过的一条文字消息：原位置留一行提示，并从后续上下文里剔除。 */
-    fun recall(id: Long) {
-        val target = thread.recall(id) ?: return
-        val turnId = target.turnId
-        val remainingPrompt = turnId?.let { buildBatchPrompt(thread.batchRows(it)) }.orEmpty()
-        try {
-            // 批次在模型里是一整条用户消息：撤回其中一段后，用剩余批次文本替换它；
-            // 整批撤空才删除这一轮。旧的单条消息仍按原话删除。
-            onRecall?.invoke(target.text, turnId, remainingPrompt)
-        } catch (e: Exception) {
-            // 撤回提示必须留下，上下文剔除失败不影响界面。
-        }
-    }
-
     /** 撤回后的清理钩子：旧单条删原话；批次按 turnId 替换/删除整段模型输入。 */
     @Volatile
     var onRecall: ((oldText: String, turnId: String?, remainingPrompt: String) -> Unit)? = null
 
     /** 最近一条用户文本；生活分享按上下文挑图时用它。 */
     @Volatile
-    private var lastUserText: String = ""
+    internal var lastUserText: String = ""
 
     /**
      * 还没告诉模型的画面。
@@ -928,156 +663,22 @@ class AgentSession(
      * 下一句开口前一起带上——不然角色下一轮会看不见这张图。
      */
     /** 等待语音/图片就绪与串行执行的输入批次；与模型运行门分离。 */
-    private var batcher: ConversationBatcher? = null
-    private val pendingRows = LinkedHashSet<Long>()
-    private var activeBatches = 0
-    private val batchLock = Any()
+    internal var batcher: ConversationBatcher? = null
+    internal val pendingRows = LinkedHashSet<Long>()
+    internal var activeBatches = 0
+    internal val batchLock = Any()
     /** 已送进模型的批次；用于判断迟到的图片识别是否需要补到下一轮。 */
-    private val dispatchedBatches = LinkedHashSet<String>()
+    internal val dispatchedBatches = LinkedHashSet<String>()
 
     internal fun wasBatchDispatched(turnId: String?): Boolean =
         turnId != null && synchronized(batchLock) { turnId in dispatchedBatches }
     /** 回合键 → 该轮额外的看图说明；重试时复用，不依赖全局待消费队列。 */
-    private val turnImageNotes = HashMap<String, MutableList<String>>()
+    internal val turnImageNotes = HashMap<String, MutableList<String>>()
 
-    private fun enqueueInput(rowIds: List<Long>, ready: () -> Boolean = { true }): String? {
-        if (rowIds.isEmpty()) return null
-        return synchronized(batchLock) {
-            val current = batcher ?: ConversationBatcher(scope = scope, onFlush = ::flushBatch)
-                .also { batcher = it }
-            pendingRows += rowIds
-            updateBusy()
-            var key: String? = null
-            rowIds.forEach { key = current.enqueue(it, ready) }
-            key
-        }
-    }
-
-    private suspend fun flushBatch(batch: ConversationBatcher.Batch) {
-        var rowIds = batch.rowIds
-        var becameActive = false
-        var claimed = false
-        try {
-            // 外部手机任务、通话回合可能正占着运行门。批次已经脱离 debounce，
-            // 不能在这里直接丢掉：等它结束后重新取行、重新组装，再进入同一个回合。
-            while (true) {
-                val rows = thread.batchRows(batch.key).ifEmpty {
-                    thread.items.value.filter { it.id in rowIds }
-                }
-                rowIds = rows.map { it.id }.ifEmpty { rowIds }
-                val prompt = buildBatchPrompt(rows)
-                val firstRowId = rows.minOfOrNull { it.id } ?: rowIds.first()
-                if (prompt.isBlank()) return
-                if (!becameActive) {
-                    beginBatch(rowIds)
-                    becameActive = true
-                }
-                val owner = claim()
-                if (owner != null) {
-                    claimed = true
-                    turnBatchId = batch.key
-                    synchronized(batchLock) {
-                        dispatchedBatches += batch.key
-                        while (dispatchedBatches.size > 20) dispatchedBatches.remove(dispatchedBatches.first())
-                    }
-                    val finalPrompt = withPendingImageNotes(batch.key, prompt)
-                    try {
-                        startTurnAndAwait(firstRowId, owner) {
-                            agent()?.handleTurn(batch.key, finalPrompt, listener, stopSignal)
-                                ?: throw IllegalStateException(texts.notConfigured)
-                        }
-                    } finally {
-                        finishBatch(rowIds)
-                        becameActive = false
-                    }
-                    return
-                }
-                // 没抢到门：继续算作 active，等待期间不会被当成空闲或重复执行。
-                delay(50)
-            }
-        } catch (e: CancellationException) {
-            // stop() 会取消等待运行门的调度协程；还没进入模型的输入必须保留重试入口。
-            if (!claimed) thread.markBatchFailed(batch.key)
-            throw e
-        } finally {
-            if (becameActive) finishBatch(rowIds)
-        }
-    }
-
-    private fun beginBatch(rowIds: List<Long>) = synchronized(batchLock) {
-        pendingRows.removeAll(rowIds.toSet())
-        activeBatches++
-        updateBusy()
-    }
-
-    private fun finishBatch(rowIds: List<Long>) = synchronized(batchLock) {
-        pendingRows.removeAll(rowIds.toSet())
-        activeBatches = (activeBatches - 1).coerceAtLeast(0)
-        updateBusy()
-    }
-
-    private fun updateBusy() {
-        val waiting = synchronized(batchLock) { pendingRows.isNotEmpty() || activeBatches > 0 }
-        val answering = running.get()
-        _answering.value = answering
-        _inputPending.value = waiting
-        _busy.value = waiting || answering
-    }
-
-    private fun setTurnId(rowId: Long, turnId: String) {
-        val item = thread.items.value.firstOrNull { it.id == rowId } ?: return
-        val updated = when (item) {
-            is ChatItem.User -> item.copy(turnId = turnId)
-            is ChatItem.UserVoice -> item.copy(turnId = turnId)
-            is ChatItem.UserSticker -> item.copy(turnId = turnId)
-            is ChatItem.UserImage -> item.copy(turnId = turnId)
-            else -> null
-        }
-        if (updated != null) thread.replace(rowId, updated)
-    }
-
-    /** 多条按发送顺序编号；每条保留自己的引用。单条文本保持原样。 */
-    private fun buildBatchPrompt(rows: List<ChatItem>): String {
-        val segments = rows.sortedBy { it.id }.mapNotNull { item ->
-            when (item) {
-                is ChatItem.User -> if (item.recalled || item.text.isBlank()) null else {
-                    item.text.trim() + quoteLine(item.quote)
-                }
-                is ChatItem.UserVoice -> {
-                    val text = item.transcript.trim().ifEmpty {
-                        if (item.transcriptionError != null) "语音转写失败，没有识别出内容" else "语音尚未转写清楚"
-                    }
-                    text + quoteLine(item.quote)
-                }
-                is ChatItem.UserSticker -> item.promptText() + quoteLine(item.quote)
-                is ChatItem.UserImage -> {
-                    val description = item.description?.trim().orEmpty()
-                    "（我发了一张图片，画面内容：${description.ifEmpty { "图片尚未识别清楚，请如实说明没看清" }}）" +
-                        quoteLine(item.quote)
-                }
-                else -> null
-            }
-        }.filter { it.isNotBlank() }
-        return if (segments.size <= 1) {
-            segments.singleOrNull().orEmpty()
-        } else {
-            buildString {
-                append("以下是我连续发送的几段消息，请把它们当成同一句话的不同部分，理解完整意思后统一回复，不要逐条机械回复：\n")
-                segments.forEachIndexed { index, text ->
-                    append(index + 1).append(". ").append(text)
-                    if (index != segments.lastIndex) append('\n')
-                }
-            }
-        }
-    }
-
-    private fun quoteLine(quote: ChatItem.Quote?): String =
-        if (quote == null) "" else "\n（这一段回复引用：${quote.text}）"
-
-    private val pendingImageNotes = mutableListOf<String>()
+    internal val pendingImageNotes = mutableListOf<String>()
 
     /** 把全局看图说明绑定到本次回合键；同一回合重试仍能还原第一次的完整输入。 */
-    private fun withPendingImageNotes(turnKey: String, prompt: String): String {
+    internal fun withPendingImageNotes(turnKey: String, prompt: String): String {
         val notes = synchronized(pendingImageNotes) {
             pendingImageNotes.toList().also { pendingImageNotes.clear() }
         }
@@ -1089,7 +690,7 @@ class AgentSession(
         return promptWithImageNotes(turnKey, prompt)
     }
 
-    private fun promptWithImageNotes(turnKey: String, prompt: String): String {
+    internal fun promptWithImageNotes(turnKey: String, prompt: String): String {
         val notes = synchronized(turnImageNotes) { turnImageNotes[turnKey]?.toList().orEmpty() }
         if (notes.isEmpty()) return prompt
         return prompt + "\n（补充：我刚发过图片或问过画面，供你理解的内容：" +
@@ -1104,59 +705,11 @@ class AgentSession(
         seedMemory?.invoke(thread.items.value.mapNotNull(::seedMessage))
     }
 
-    /** 恢复历史时只取真正进过模型上下文的那几类行；过程行、撤回、半截回复都不算。 */
-    private fun seedMessage(item: ChatItem): dev.lily.api.ChatMessage? = when (item) {
-        is ChatItem.User -> if (item.recalled || item.text.isBlank()) null else dev.lily.api.ChatMessage.user(item.text)
-        is ChatItem.Assistant ->
-            if (item.streaming || item.source != MessageSource.REPLY || item.text.isBlank()) null
-            else dev.lily.api.ChatMessage.assistant(item.text)
-        // 用户发的表情也是一句话：重启后上下文里不能只剩一个本地文件路径。
-        is ChatItem.UserSticker -> dev.lily.api.ChatMessage.user(item.promptText())
-        is ChatItem.UserVoice -> item.transcript.takeIf { it.isNotBlank() }?.let(dev.lily.api.ChatMessage::user)
-        is ChatItem.UserImage -> item.description?.takeIf { it.isNotBlank() }?.let {
-            dev.lily.api.ChatMessage.user("（我发了一张图片，画面内容：$it）")
-        }
-        else -> null
-    }
-
     /**
      * 上次进程在回复中途被杀：把那条用户消息标成没发出去，清掉半截的流式气泡。
      *
      * 已经收到完整回复的（哪怕只是还没来得及删标记）保持原样，不误标失败。
      */
-    private fun restoreInterruptedTurn() {
-        val file = turnMarker ?: return
-        if (!file.isFile) return
-        val userRowId = runCatching { file.readText().trim().toLongOrNull() }.getOrNull()
-        runCatching { file.delete() }
-        if (userRowId == null) return
-        val completed = thread.items.value.any { item ->
-            item.id > userRowId && when (item) {
-                is ChatItem.Assistant -> !item.streaming && item.source == MessageSource.REPLY
-                is ChatItem.AssistantVoice, is ChatItem.AssistantImage, is ChatItem.AssistantSticker -> true
-                else -> false
-            }
-        }
-        if (completed) return
-        // 半截的逐字行没有保留价值：留着会像一句已经说完的话。
-        thread.update { list -> list.filterNot { it is ChatItem.Assistant && it.streaming && it.id > userRowId } }
-        // 语音/图片气泡没有重试入口，标不上失败就退回一行提示，别让这一轮凭空消失。
-        val interruptedTurnId = thread.items.value.firstOrNull { it.id == userRowId }?.turnIdOfUser()
-        if (interruptedTurnId != null) {
-            thread.markBatchFailed(interruptedTurnId)
-        } else if (!thread.markFailed(userRowId)) {
-            thread.add(ChatItem.Error(thread.nextId(), texts.interrupted))
-        }
-    }
-
-    private fun writeTurnMarker(userRowId: Long) {
-        turnMarker?.let { AtomicFile.write(it, userRowId.toString()) }
-    }
-
-    private fun clearTurnMarker() {
-        turnMarker?.let { runCatching { it.delete() } }
-    }
-
     /**
      * 每轮助手回复落进聊天后回调（用户这条 + 角色的回复），用于「生活分享」按地点挑图。
      * 抛异常会被吞掉，不能影响回复本身。
@@ -1174,238 +727,12 @@ class AgentSession(
      * also mirrored to the conversation log so the dream job sees it, with [source] telling where
      * the line came from.
      */
-    fun postAssistant(
-        text: String,
-        source: MessageSource = MessageSource.PROACTIVE,
-        experienceMeta: Map<String, String> = emptyMap(),
-    ) {
-        val message = text.trim()
-        if (message.isEmpty()) return
-        thread.add(ChatItem.Assistant(thread.nextId(), message, source = source))
-        // 下一轮模型要看得见自己刚说的这句，否则主动开口会像没发生过一样重复。
-        runCatching { rememberAssistant?.invoke(message) }
-        logUtterance("assistant", message, source)
-        // 主动开口、动态私信、看图问答都从这里落进聊天；统一在出口记一条。
-        experience?.record(
-            actor = EventActor.SELF,
-            channel = EventChannel.CHAT,
-            action = EventAction.SEND_MESSAGE,
-            target = "user",
-            summary = message,
-            meta = buildMap {
-                put("source", source.name.lowercase())
-                putAll(experienceMeta)
-            },
-        )
-    }
-
-    /**
-     * 用户发来一个表情：和说一句话一样占一个回合，角色要看见名字与情绪标签再接着聊。
-     *
-     * 返回 [Submit.NotConfigured] 时表情仍然落进聊天并标成没发出去，界面给重试入口，
-     * 不能假装已经发出去了。
-     */
-    fun sendSticker(info: UserStickerInfo, quote: ChatItem.Quote? = null): Submit {
-        if (info.file.isBlank()) return Submit.Empty
-        val prompt = stickerPrompt(info.name, info.tags)
-        val pending = _question.value
-        if (pending != null && pending.answer.complete(prompt)) {
-            addUserSticker(info, failed = false, quote = quote)
-            return Submit.Answered
-        }
-        val agent = runCatching { agent() }.getOrNull()
-        if (agent == null) {
-            addUserSticker(info, failed = true, quote = quote)
-            return Submit.NotConfigured
-        }
-        val rowId = addUserSticker(info, failed = false, quote = quote)
-        val turnId = enqueueInput(listOf(rowId)) ?: return Submit.NotConfigured
-        setTurnId(rowId, turnId)
-        return Submit.Started(rowId, turnId)
-    }
-
-    /** 重发一条没送出去的表情；沿用原气泡，不新加一条。 */
-    fun retrySticker(id: Long): Boolean {
-        val target = thread.items.value.firstOrNull { it is ChatItem.UserSticker && it.id == id }
-            as? ChatItem.UserSticker ?: return false
-        if (!target.failed || running.get()) return false
-        val agent = runCatching { agent() }.getOrNull() ?: return false
-        target.turnId?.let { return retry(id) }
-        val owner = claim() ?: return false
-        thread.clearFailed(id)
-        val prompt = target.promptText()
-        startTurn(null, userRowId = id, owner = owner) {
-            runCatching { agent.forgetTurn(turnKey(id), prompt) }
-            agent.retryTurn(turnKey(id), prompt, listener, stopSignal)
-        }
-        return true
-    }
-
-    private fun addUserSticker(info: UserStickerInfo, failed: Boolean, quote: ChatItem.Quote? = null): Long {
-        val prompt = stickerPrompt(info.name, info.tags)
-        lastUserText = prompt
-        val id = thread.nextId()
-        thread.add(
-            ChatItem.UserSticker(
-                id = id,
-                file = info.file,
-                stickerId = info.id,
-                name = info.name,
-                tags = info.tags,
-                failed = failed,
-                quote = quote,
-            ),
-        )
-        logUtterance("user", prompt)
-        heart?.onUserMessage(prompt)
-        return id
-    }
-
     /** 角色分享的生活/景区图：左对齐，与用户照片共用气泡尺寸和看图流程。 */
-    fun postAssistantImage(file: String) {
-        if (file.isBlank()) return
-        thread.add(ChatItem.AssistantImage(thread.nextId(), file))
-    }
-
-    /** 实时通话里的发图结果：同步给后续文字对话，不让下一轮以为没发过或重复发送。 */
-    fun noteImageSendReceipt(result: String, sent: Boolean) {
-        val status = if (sent) {
-            "send_image status=sent；通话中图片已真实生成并插入聊天。除非用户再次明确要求，不要重复发送。回执：$result"
-        } else {
-            "send_image status=failed；通话中图片没有发送成功，不得声称已经发图。回执：$result"
-        }
-        runCatching { rememberToolStatus?.invoke(status) }
-    }
-
-    /** 本地发送的照片：立即上屏并入队；返回 rowId 供视觉识别后回填。 */
-    fun postImage(file: String, quote: ChatItem.Quote? = null): Long? {
-        if (file.isBlank()) return null
-        val rowId = thread.nextId()
-        thread.add(ChatItem.UserImage(rowId, file, quote = quote))
-        val turnId = enqueueInput(listOf(rowId)) {
-            val row = thread.items.value.firstOrNull { it.id == rowId } as? ChatItem.UserImage
-            // description 为 null 表示仍在识别；空串是失败后的明确占位。
-            row?.description != null
-        }
-        if (turnId != null) setTurnId(rowId, turnId)
-        return rowId
-    }
-
-    fun imageRowId(path: String): Long? = thread.items.value.lastOrNull {
-        it is ChatItem.UserImage && it.file == path
-    }?.id
-
-    /** 视觉模型识别完成（或失败）后更新对应图片行；失败传空串，避免批次无限等待。 */
-    fun updateImageDescription(rowId: Long?, description: String?) {
-        if (rowId == null) {
-            // 兼容旧调用：没有 rowId 时只作为下一条文字的补充语境。
-            description?.trim()?.takeIf { it.isNotBlank() }?.let {
-                pendingImageNotes += it
-                while (pendingImageNotes.size > 4) pendingImageNotes.removeAt(0)
-            }
-            return
-        }
-        val item = thread.items.value.firstOrNull { it.id == rowId } as? ChatItem.UserImage ?: return
-        val line = description?.trim().orEmpty()
-        thread.replace(rowId, item.copy(description = line))
-        // 批次已经把“未识别清楚”送进模型后，识别结果才回来：
-        // 作为一次只消费的画面补充排到下一轮，不让她对一张其实看过的图继续说没看清。
-        if (line.isNotBlank() && item.description.isNullOrBlank()) {
-            val turnId = item.turnId
-            val alreadySent = turnId != null && synchronized(batchLock) { turnId in dispatchedBatches }
-            if (alreadySent) noteImageContext(line)
-        }
-    }
-
-    /** 看图问答等不对应某张新图片的场景：保留下一条文字的补充语境。 */
-    fun noteImageContext(description: String) {
-        val note = description.trim()
-        if (note.isBlank()) return
-        pendingImageNotes += note
-        while (pendingImageNotes.size > 4) pendingImageNotes.removeAt(0)
-    }
-
-    // —— 转发落点：从另一个会话转过来的内容，以「我发的」落进这里，不触发模型回合。 ——
-
-    fun postForwardedText(text: String) {
-        val message = text.trim()
-        if (message.isEmpty()) return
-        thread.add(ChatItem.User(thread.nextId(), message))
-    }
-
-    fun postForwardedImage(file: String) {
-        if (file.isBlank()) return
-        thread.add(ChatItem.UserImage(thread.nextId(), file))
-    }
-
-    fun postForwardedSticker(file: String) {
-        if (file.isBlank()) return
-        thread.add(ChatItem.UserSticker(thread.nextId(), file))
-    }
-
-    fun postForwardedVoice(file: String, durationMs: Int, transcript: String) {
-        if (file.isBlank()) return
-        thread.add(ChatItem.UserVoice(thread.nextId(), file, durationMs, transcript))
-    }
-
-    fun postForwardedFeed(item: ChatItem.UserFeedShare) {
-        thread.add(
-            ChatItem.UserFeedShare(
-                id = thread.nextId(),
-                postId = item.postId,
-                authorName = item.authorName,
-                authorIsMe = item.authorIsMe,
-                text = item.text,
-                images = item.images,
-                at = item.at,
-            ),
-        )
-    }
-
-    /** 删除一行（看图页的「删除」）；不存在的 id 忽略。 */
-    fun removeItem(id: Long) {
-        thread.remove(id)
-    }
-
     /**
      * Runs one phone task directly (debug bridge). [runId] becomes the task id and trace folder;
      * an invalid or missing one is replaced. Returns false when it could not start; the trace then
      * already holds Failed + PhoneTaskFinished for that run.
      */
-    fun runPhoneTask(goal: String, skill: String?, runId: String?): Boolean {
-        val id = runId?.takeIf(RunIds::isValid) ?: runIds.generate()
-        // 先登记成手机任务：即使还没开始就被拦下，Failed 也不会被误记成聊天失败。
-        synchronized(openRuns) {
-            phoneTaskIds += id
-            taskGoals[id] = goal
-            taskSkills[id] = skill
-            taskFailures.remove(id)
-        }
-        // Same hard refusal as the agent, so a debug/skill entry cannot bypass it even unconfigured.
-        PaymentSafety.instruction(goal)?.let { hit ->
-            safetyAudit.blocked(SafetyBlock("task", goal, hit.rule, hit.matched))
-            fail(id, PaymentSafety.REFUSAL)
-            return false
-        }
-        val agent = agent()
-        if (agent == null) {
-            fail(id, texts.notConfigured)
-            return false
-        }
-        val started = launch(id) {
-            runIds.prime(id)
-            agent.runPhoneTask(goal, skill, listener, stopSignal)
-        }
-        if (!started) fail(id, texts.busy)
-        return started
-    }
-
-    /** Emits Failed + PhoneTaskFinished for a run that cannot (or could not) complete. */
-    fun fail(runId: String, message: String) {
-        listener.onEvent(AgentEvent.Failed(runId, message))
-        listener.onEvent(AgentEvent.PhoneTaskFinished(runId, false, message, 0))
-    }
-
     /** Overlay Stop / notification Stop / debug STOP: cooperative stop, pending prompts released. */
     fun stop() {
         if (!_busy.value) return
@@ -1502,7 +829,7 @@ class AgentSession(
     }
 
     /** 占住这一轮并返回持有者 token；返回 null 说明已有任务在跑。 */
-    private fun claim(): String? {
+    internal fun claim(): String? {
         if (!running.compareAndSet(false, true)) return null
         val owner = "turn-${ownerSequence.incrementAndGet()}"
         turnOwner.set(owner)
@@ -1513,7 +840,7 @@ class AgentSession(
         return owner
     }
 
-    private fun releaseClaim(owner: String) {
+    internal fun releaseClaim(owner: String) {
         if (!turnOwner.compareAndSet(owner, null)) return
         running.set(false)
         updateBusy()
@@ -1540,7 +867,7 @@ class AgentSession(
     }
 
     /** Starts [block] unless something is running. [runId] is pre-registered as open (debug runs). */
-    private fun launch(runId: String?, block: suspend () -> Unit): Boolean {
+    internal fun launch(runId: String?, block: suspend () -> Unit): Boolean {
         val owner = claim() ?: return false
         startTurn(runId, owner = owner, block = block)
         return true
@@ -1552,13 +879,13 @@ class AgentSession(
      * [userRowId] 是这一轮对应的用户消息：失败且角色一句话都没说出来时，
      * 把那条标成「没发出去」，界面直接在气泡下面给重试。
      */
-    private suspend fun startTurnAndAwait(userRowId: Long, owner: String, block: suspend () -> Unit) {
+    internal suspend fun startTurnAndAwait(userRowId: Long, owner: String, block: suspend () -> Unit) {
         val done = CompletableDeferred<Unit>()
         startTurn(null, userRowId, owner = owner, onFinished = { done.complete(Unit) }, block)
         done.await()
     }
 
-    private fun startTurn(
+    internal fun startTurn(
         runId: String?,
         userRowId: Long? = null,
         owner: String,

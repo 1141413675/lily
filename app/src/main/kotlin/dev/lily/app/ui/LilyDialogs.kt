@@ -82,6 +82,8 @@ internal fun LilyInputDialog(
     maxLength: Int = Int.MAX_VALUE,
     multiline: Boolean = false,
     keyboardType: KeyboardType = KeyboardType.Text,
+    visualTransformation: androidx.compose.ui.text.input.VisualTransformation =
+        androidx.compose.ui.text.input.VisualTransformation.None,
     imeAction: ImeAction = ImeAction.Done,
     confirmLabel: String = "保存",
     externalError: String? = null,
@@ -120,6 +122,7 @@ internal fun LilyInputDialog(
             placeholder = { Text(hint, style = MaterialTheme.typography.bodyMedium) },
             keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
             keyboardActions = KeyboardActions(onDone = { submit() }),
+            visualTransformation = visualTransformation,
             singleLine = !multiline,
             minLines = if (multiline) 3 else 1,
             maxLines = if (multiline) 6 else 1,

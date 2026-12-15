@@ -1,4 +1,5 @@
 package dev.lily.app.voice
+import dev.lily.app.session.noteImageContext
 
 import android.content.Context
 import dev.lily.app.settings.ReplyMode
@@ -87,7 +88,9 @@ class VoiceMessages(
             recording.delete()
             return
         }
-        transcribe(submission.rowId, recording, reportGlobalState = true)
+        // 录音已经被搬进 audio 目录（u-<id>.wav）；再拿旧路径去识别会「文件不存在」。
+        val source = submission.path?.let(::File)?.takeIf { it.isFile } ?: recording
+        transcribe(submission.rowId, source, reportGlobalState = true)
     }
 
     /** 上滑取消或录音过短：停掉采集、删掉临时文件，不发也不落盘。 */
@@ -101,7 +104,7 @@ class VoiceMessages(
         if (_send.value is VoiceSend.Failed || _send.value == VoiceSend.Transcribing) _send.value = VoiceSend.Idle
     }
 
-    private data class PendingVoice(val rowId: Long, val turnId: String)
+    private data class PendingVoice(val rowId: Long, val turnId: String, val path: String?)
 
     /** 语音发送时输入栏选中的引用；由聊天页在停止录音前传入。 */
     @Volatile
@@ -125,7 +128,7 @@ class VoiceMessages(
         return when (result) {
             is AgentSession.Submit.Started -> {
                 audio.cleanup()
-                PendingVoice(result.rowId, result.turnId)
+                PendingVoice(result.rowId, result.turnId, adoptedPath)
             }
             AgentSession.Submit.NotConfigured -> {
                 _send.value = VoiceSend.Failed("还没有配置聊天模型和操作模型。")
@@ -263,7 +266,6 @@ class VoiceMessages(
             val runtime = current.runtime
             // 按当前引擎换算音色（硅基 / 豆包 的 voice id 不通用），切换后立刻用新引擎。
             val tts = runtime.tts(current.persona.voice, current.persona.gender)
-            val ttsFallback = runtime.ttsFallback(current.persona.voice, current.persona.gender)
             runtime.voiceNotice(current.persona.voice)?.let { android.util.Log.w("Lily", "voice: $it") }
             if (!tts.configured) {
                 session.replace(id, fallback())
@@ -277,7 +279,9 @@ class VoiceMessages(
             val buffer = java.io.ByteArrayOutputStream()
             // DeepSeek 走流式 PCM；其余家仍是一句一个完整音频。
             var pcmPath = false
-            if (tts.vendor == dev.lily.app.settings.VoiceVendor.DEEPSEEK) {
+            if (tts.vendor == dev.lily.app.settings.VoiceVendor.DEEPSEEK ||
+                tts.vendor == dev.lily.app.settings.VoiceVendor.DOUBAO3
+            ) {
                 pcmPath = true
                 var any = false
                 try {
@@ -288,32 +292,15 @@ class VoiceMessages(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    // 已经收到部分音频就保留已合成的部分；一点没收到才回落豆包或文字。
+                    // 已经收到部分音频就保留已合成的部分；一点没收到就落成文字，不换别家声音。
                     if (!any) {
-                        val alt = ttsFallback
-                        if (alt == null) {
-                            session.replace(id, fallback())
-                            return@launch
-                        }
-                        buffer.reset()
-                        pcmPath = false
-                        try {
-                            engine.stream(alt, text, instruction, null) { _, bytes ->
-                                buffer.write(bytes)
-                            }
-                        } catch (e2: CancellationException) {
-                            throw e2
-                        } catch (e2: Exception) {
-                            if (buffer.size() == 0) {
-                                session.replace(id, fallback())
-                                return@launch
-                            }
-                        }
+                        session.replace(id, fallback())
+                        return@launch
                     }
                 }
             } else {
                 try {
-                    engine.stream(tts, text, instruction, ttsFallback) { _, bytes ->
+                    engine.stream(tts, text, instruction) { _, bytes ->
                         buffer.write(bytes)
                     }
                 } catch (e: CancellationException) {

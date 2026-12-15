@@ -1,5 +1,6 @@
 ---
 name: open-settings-wifi
+title: 看看网络
 description: 打开系统设置的 WLAN 页面，读出当前连接的网络
 apps: [com.android.settings]
 channel: gui

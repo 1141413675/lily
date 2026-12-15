@@ -37,12 +37,14 @@ data class UnifiedProvider(
      * 留空则不接管朗读与通话，你自己配好的那套照旧用。
      */
     val voiceApiKey: String = "",
-    /** 朗读用哪一代豆包语音：默认 3.0（HTTP 流式、后付费更便宜，失败回落 2.0）。 */
+    /** 朗读用哪一代豆包语音：默认 3.0（HTTP 流式）；失败不会自动换成 2.0。 */
     val ttsVendor: VoiceVendor = VoiceVendor.DOUBAO3,
     /** 聊天用哪个模型。 */
     val chatModel: String = ArkCatalog.DEFAULT_CHAT_MODEL,
     /** 操作模型用哪个模型：负责看屏幕、决定下一步动作。 */
     val operatorModel: String = ArkCatalog.DEFAULT_CHAT_MODEL,
+    /** 后台任务模型：事实抽取、情绪判断、记忆整理；留空沿用聊天模型。 */
+    val backgroundModel: String = "",
     /**
      * 发图用哪个模型；留空就按服务方自己的默认来。
      *
@@ -95,6 +97,10 @@ data class UnifiedProvider(
      */
     val effectiveChatModel: String
         get() = chatModel.trim().takeIf { vendor.ownsModel(it) } ?: vendor.defaultModel
+
+    /** 后台任务实际要发的模型；没单独填或不属于这家时跟着聊天模型。 */
+    val effectiveBackgroundModel: String
+        get() = backgroundModel.trim().takeIf { vendor.ownsModel(it) } ?: effectiveChatModel
 
     /** 操作模型同上；DeepSeek 的操作模型必须是能看图的 flash。 */
     val effectiveOperatorModel: String

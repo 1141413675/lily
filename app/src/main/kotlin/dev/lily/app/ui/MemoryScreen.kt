@@ -262,6 +262,7 @@ private fun MemoryTimeline(
     indexing: Boolean,
     since: String,
 ) {
+    if (onBack != null) BackHandler(onBack = onBack)
     val palette = LocalLilyPalette.current
     // 搜索时不掺里程碑：找某句话的人不该被节日卡挡住。
     val milestones = remember(since, state.query) {

@@ -36,14 +36,15 @@ object HealthNarrator {
                     .values.sum()
                 val light = stages.filterKeys { it.contains("浅", true) || it.contains("light", true) }
                     .values.sum()
-                val rest = stages.filterKeys { it.contains("rem", true) || it.contains("awake", true) || it.contains("清醒", true) }
+                val rem = stages.filterKeys { it.contains("rem", true) }.values.sum()
+                val awake = stages.filterKeys { it.contains("awake", true) || it.contains("清醒", true) }
                     .values.sum()
                 buildString {
                     append("睡眠阶段：")
                     if (light > 0) append("浅睡 $light 分钟")
                     if (deep > 0) append(if (isNotEmpty()) "，" else "") .append("深睡 $deep 分钟")
-                    if (rest > 0) append(if (isNotEmpty()) "，" else "").append("清醒 $rest 分钟")
-                    if (isNotEmpty()) "睡眠阶段：$this" else null
+                    if (rem > 0) append(if (isNotEmpty()) "，" else "").append("REM $rem 分钟")
+                    if (awake > 0) append(if (isNotEmpty()) "，" else "").append("清醒 $awake 分钟")
                 }
             }
         is HealthMetric.HeartRates -> metric.samples.takeIf { it.isNotEmpty() }?.let {

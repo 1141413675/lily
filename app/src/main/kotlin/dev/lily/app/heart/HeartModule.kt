@@ -1,4 +1,5 @@
 package dev.lily.app.heart
+import dev.lily.app.diagnostics.FailureLog
 
 import dev.lily.app.experience.EventAction
 import dev.lily.app.experience.EventActor
@@ -87,7 +88,7 @@ class HeartModule(
                 judge.judge(request)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (e: Exception) { FailureLog.record("heart", e)
                 null
             } ?: return@launch
             if (!verdict.counts) return@launch

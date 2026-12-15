@@ -1,4 +1,6 @@
 package dev.lily.app.ui
+import androidx.compose.ui.res.stringResource
+import dev.lily.app.R
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -35,7 +37,7 @@ internal fun StackedAvatars(
             modifier.size(size).clip(CircleShape).background(palette.surface2),
             contentAlignment = Alignment.Center,
         ) {
-            Text("群", color = palette.ink2, fontSize = TypeScale.label.size, lineHeight = TypeScale.label.line)
+            Text(stringResource(R.string.ui_auto_2a867dcff6), color = palette.ink2, fontSize = TypeScale.label.size, lineHeight = TypeScale.label.line)
         }
         return
     }

@@ -63,7 +63,6 @@ object UserData {
         UserDataEntry("chat-bg", DataArea.INTERNAL, DataCategory.MEDIA, export = true),
         UserDataEntry("wellbeing.json", DataArea.INTERNAL, DataCategory.USAGE, export = true),
         UserDataEntry("usage.json", DataArea.INTERNAL, DataCategory.USAGE, export = true),
-        UserDataEntry("group-chats.json", DataArea.INTERNAL, DataCategory.CHAT, export = true),
         UserDataEntry("saved_posts.json", DataArea.INTERNAL, DataCategory.FEED, export = true),
         UserDataEntry("agent-directory.json", DataArea.INTERNAL, DataCategory.PROFILE, export = true),
         // 老版本的角色档案；迁移后会删，但仍算用户资料。

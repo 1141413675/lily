@@ -1,6 +1,7 @@
 package dev.lily.app
 
 import android.app.Application
+import dev.lily.app.diagnostics.FailureLog
 
 class LilyApp : Application() {
     lateinit var graph: AppGraph
@@ -11,6 +12,7 @@ class LilyApp : Application() {
         // 传感器工具要拿得到 Context 才能读计步与偏好设置。
         dev.lily.app.health.AppHealthContext.context = applicationContext
         dev.lily.app.health.StepCounter.bind(applicationContext)
+        FailureLog.install(this)
         graph = AppGraph(this)
         graph.start()
         // 陪伴时长计时：进出前台 + 每分钟记账，供依赖提醒与未成年人模式使用。

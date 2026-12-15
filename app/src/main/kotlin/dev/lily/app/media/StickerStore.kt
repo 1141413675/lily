@@ -158,7 +158,8 @@ class StickerStore(
                 if (existing[seed.id] != null) return@forEach
                 // 旧版里被用户删掉的内置表情，升级成全量时不要复活。
                 if (hadLegacy && seed.id in LEGACY_FLUENT_IDS) return@forEach
-                val target = File(dir, "${seed.id}.png")
+                val extension = seed.asset.substringAfterLast('.', "png").lowercase()
+                val target = File(dir, "${seed.id}.$extension")
                 val ok = target.isFile || runCatching {
                     assets.open(seed.asset).use { input ->
                         target.outputStream().use { output -> input.copyTo(output) }

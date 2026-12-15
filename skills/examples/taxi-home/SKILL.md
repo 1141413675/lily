@@ -1,5 +1,6 @@
 ---
 name: taxi-home
+title: 打车回家
 description: 用高德地图打车回家（读取记忆里的家庭住址，呼叫前需用户确认）
 apps: [com.autonavi.minimap]
 channel: deeplink-then-gui

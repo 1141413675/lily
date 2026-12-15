@@ -45,18 +45,6 @@ class SettingsRouterTest {
     }
 
     @Test
-    fun moneyRouteKeepsItsStartPage() {
-        val router = SettingsRouter(SettingsSubpage.Money(MoneyStart.WALLET))
-
-        assertEquals(SettingsSubpage.Money(MoneyStart.WALLET), router.current.value)
-
-        router.open(SettingsSubpage.Money(MoneyStart.MALL))
-        assertEquals(SettingsSubpage.Money(MoneyStart.MALL), router.current.value)
-        router.close()
-        assertNull(router.current.value)
-    }
-
-    @Test
     fun stateFlowEmitsCurrentRoute() = runBlocking {
         val router = SettingsRouter(SettingsSubpage.Device)
 
@@ -73,7 +61,6 @@ class SettingsRouterTest {
             SettingsSubpage.Health,
             SettingsSubpage.Device,
             SettingsSubpage.Appearance,
-            SettingsSubpage.Image,
             SettingsSubpage.Dialogue,
             SettingsSubpage.Storage,
             SettingsSubpage.Profile,
@@ -81,10 +68,8 @@ class SettingsRouterTest {
             SettingsSubpage.Wellbeing,
             SettingsSubpage.Privacy,
             SettingsSubpage.Update,
-            SettingsSubpage.Money(MoneyStart.CHECKIN),
         )
 
-        assertEquals(16, routes.size)
-        assertEquals(3, MoneyStart.entries.size)
+        assertEquals(14, routes.size)
     }
 }
