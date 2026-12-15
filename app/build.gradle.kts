@@ -67,6 +67,7 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
         if (hasReleaseSigning) {
@@ -160,4 +161,8 @@ dependencies {
     testImplementation(libs.robolectric)
     // 仅测试期：JVM 渲染 Compose 截图（不进入 APK、不引入运行时依赖）。
     testImplementation(libs.paparazzi)
+
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.core)
 }

@@ -75,6 +75,7 @@
                 <action android:name="android.intent.action.VIEW_PERMISSION_USAGE" />
                 <action android:name="androidx.health.connect.client.action.VIEW_PERMISSION_USAGE" />
                 <category android:name="android.intent.category.HEALTH_PERMISSIONS" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
 
