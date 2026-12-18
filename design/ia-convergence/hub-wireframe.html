@@ -1,0 +1,812 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>角色 Hub · 单页线框 | Lily 信息架构收敛</title>
+<style>
+  :root{
+    --bg:#eaf3f6;
+    --bg-2:#dfeef3;
+    --surface:rgba(255,255,255,.72);
+    --surface2:rgba(255,255,255,.50);
+    --surface3:rgba(255,255,255,.58);
+    --ink:#0f1318;
+    --ink2:#3c4650;
+    --ink3:#5a646e;
+    --line:rgba(255,255,255,.55);
+    --line2:rgba(255,255,255,.88);
+    --accent:#11161c;
+    --accent-ink:#f7f9fc;
+    --accent-soft:rgba(255,255,255,.58);
+    --danger:#b83a3a;
+    --danger-soft:#fbe8e8;
+    --on-danger:#8a2222;
+    --gold:#9a6b1f;
+    --card:20px;
+    --md:14px;
+    --sm:8px;
+    --sheet:28px;
+    --shadow:0 14px 34px rgba(15,19,24,.10);
+    --shadow-soft:0 6px 18px rgba(15,19,24,.06);
+  }
+  html[data-theme="dark"]{
+    --bg:#05090e;
+    --bg-2:#0a1218;
+    --surface:rgba(12,18,24,.66);
+    --surface2:rgba(32,42,51,.46);
+    --surface3:rgba(34,43,52,.58);
+    --ink:#f4f7fa;
+    --ink2:#c2cbd4;
+    --ink3:#94a0ab;
+    --line:rgba(255,255,255,.18);
+    --line2:rgba(255,255,255,.34);
+    --accent:#f4f7fa;
+    --accent-ink:#0a0d11;
+    --accent-soft:rgba(34,43,52,.62);
+    --danger:#ff7373;
+    --danger-soft:#3a1719;
+    --on-danger:#ffc6c6;
+    --gold:#e9c27b;
+    --shadow:0 14px 34px rgba(0,0,0,.50);
+    --shadow-soft:0 6px 18px rgba(0,0,0,.34);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{
+    font-family:"Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,-apple-system,sans-serif;
+    color:var(--ink);
+    background:
+      radial-gradient(900px 520px at 12% -8%, color-mix(in oklab, #67ffc6 14%, transparent), transparent 70%),
+      radial-gradient(760px 460px at 88% 4%, color-mix(in oklab, #b183ff 13%, transparent), transparent 72%),
+      radial-gradient(820px 520px at 50% 108%, color-mix(in oklab, #42d9ff 12%, transparent), transparent 70%),
+      linear-gradient(180deg, var(--bg), var(--bg-2));
+    min-height:100vh;
+    padding:32px 24px 64px;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:1180px;margin:0 auto}
+  /* ---------- 页头 ---------- */
+  .head{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-end;justify-content:space-between;margin-bottom:22px}
+  .eyebrow{margin:0 0 6px;font-size:12px;letter-spacing:.08em;color:var(--ink3)}
+  h1{margin:0;font-size:32px;line-height:40px;font-weight:600;letter-spacing:0}
+  .lede{margin:8px 0 0;max-width:56ch;font-size:14px;line-height:22px;color:var(--ink2)}
+  .controls{display:flex;flex-wrap:wrap;gap:10px}
+  .seg{display:inline-flex;padding:4px;gap:2px;border-radius:999px;background:var(--surface2);border:1px solid var(--line);backdrop-filter:blur(14px)}
+  .seg button{
+    appearance:none;border:0;background:transparent;color:var(--ink2);
+    font:inherit;font-size:13px;line-height:20px;padding:6px 12px;border-radius:999px;cursor:pointer;
+    transition:background .16s ease,color .16s ease;
+  }
+  .seg button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
+  .seg button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+  /* ---------- 布局 ---------- */
+  .stage{display:grid;grid-template-columns:minmax(320px,392px) minmax(0,1fr);gap:40px;align-items:start}
+  @media (max-width:980px){.stage{grid-template-columns:1fr}}
+  /* ---------- 路径图 ---------- */
+  .flow{display:grid;grid-template-columns:1fr auto 1fr auto 1fr;gap:12px;align-items:center;margin:0 0 34px}
+  @media (max-width:820px){.flow{grid-template-columns:1fr;justify-items:stretch}.flow .arrow{justify-self:center;transform:rotate(90deg)}}
+  .node{background:var(--surface);border:1px solid var(--line2);border-radius:var(--card);padding:14px 16px;box-shadow:var(--shadow-soft);backdrop-filter:blur(18px)}
+  .node b{display:block;font-size:14px;line-height:20px;font-weight:600}
+  .node span{display:block;margin-top:4px;font-size:12px;line-height:18px;color:var(--ink3)}
+  .node.is-now{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink) inset, var(--shadow-soft)}
+  .arrow{color:var(--ink3);font-size:18px;line-height:1}
+  /* ---------- 手机 ---------- */
+  .phone{
+    width:392px;max-width:100%;height:844px;margin:0 auto;position:relative;
+    border-radius:40px;border:1px solid var(--line2);background:var(--bg);
+    box-shadow:0 30px 70px rgba(15,19,24,.22), 0 2px 0 rgba(255,255,255,.6) inset;
+    overflow:hidden;display:flex;flex-direction:column;
+  }
+  .statusbar{height:28px;display:flex;align-items:center;justify-content:space-between;padding:0 22px;font-size:11px;color:var(--ink3)}
+  .topbar{
+    height:56px;display:flex;align-items:center;gap:4px;padding:0 8px;
+    border-bottom:1px solid color-mix(in oklab, var(--line) 70%, transparent);
+    background:linear-gradient(180deg, var(--surface3), transparent);
+  }
+  .iconbtn{
+    width:48px;height:48px;display:grid;place-items:center;border:0;background:transparent;
+    border-radius:999px;color:var(--ink);cursor:pointer;
+  }
+  .iconbtn:hover{background:var(--surface2)}
+  .title{flex:1;text-align:center;font-size:16px;line-height:24px;font-weight:600}
+  .screen{flex:1;overflow:auto;padding-bottom:28px;scrollbar-width:none}
+  .screen::-webkit-scrollbar{display:none}
+  /* ---------- 分组与列表 ---------- */
+  .group{padding:20px 20px 0}
+  .group h2{margin:0 0 8px;display:flex;align-items:center;gap:8px;font-size:12px;line-height:16px;font-weight:500;letter-spacing:.04em;color:var(--ink2)}
+  .group h2::before{content:"";width:3px;height:10px;border-radius:2px;background:linear-gradient(180deg,var(--line2),color-mix(in oklab,var(--line2) 55%,transparent))}
+  .list{background:var(--surface);border:1px solid var(--line2);border-radius:var(--card);box-shadow:var(--shadow-soft);backdrop-filter:blur(20px);overflow:hidden;padding:0 16px}
+  .item{position:relative}
+  .item + .item{border-top:1px solid color-mix(in oklab, var(--line) 60%, transparent)}
+  .row{display:flex;align-items:center;gap:12px;min-height:52px;padding:12px 0;width:100%;border:0;background:transparent;color:inherit;text-align:left;font:inherit;cursor:pointer}
+  .row:has(.sub){min-height:64px}
+  .row:focus-visible{outline:2px solid var(--ink);outline-offset:-2px;border-radius:8px}
+  .row.no-chev{cursor:default}
+  .tile{flex:0 0 auto;width:28px;height:28px;border-radius:8px;display:grid;place-items:center;background:var(--surface3);color:var(--ink2)}
+  .tile svg{width:16px;height:16px}
+  .txt{flex:1 1 auto;min-width:0;display:block}
+  .t{display:flex;align-items:center;gap:6px;font-size:16px;line-height:24px;font-weight:500;color:var(--ink)}
+  .sub{display:block;font-size:12px;line-height:16px;color:var(--ink3);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .val{flex:0 0 auto;font-size:12px;line-height:16px;color:var(--ink3);max-width:42%;text-align:right}
+  .chev{flex:0 0 auto;color:var(--ink3);font-size:18px;line-height:1}
+  /* ---------- 角色卡 ---------- */
+  .profile{padding:20px 20px 0}
+  .pcard{
+    display:flex;align-items:center;gap:16px;padding:20px;border-radius:var(--card);
+    background:var(--surface);border:1px solid var(--line2);box-shadow:var(--shadow-soft);
+    backdrop-filter:blur(20px);cursor:pointer;text-align:left;width:100%;font:inherit;color:inherit;
+  }
+  .pcard:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+  .avatar{
+    flex:0 0 auto;width:72px;height:72px;border-radius:999px;
+    background:
+      radial-gradient(60% 60% at 40% 32%, rgba(255,255,255,.85), transparent 70%),
+      linear-gradient(160deg,#9fd6e6,#c9b6f2 60%,#f4c9b8);
+    border:1px solid var(--line2);box-shadow:0 6px 18px rgba(15,19,24,.10);
+  }
+  html[data-theme="dark"] .avatar{background:radial-gradient(60% 60% at 40% 32%, rgba(255,255,255,.28), transparent 70%),linear-gradient(160deg,#1d3a49,#2f2b52 60%,#4a2f2c)}
+  .pmeta{flex:1 1 auto;min-width:0}
+  .pname{display:flex;align-items:center;gap:8px;font-size:16px;line-height:24px;font-weight:600}
+  .dot{width:8px;height:8px;border-radius:999px;background:#2c7a58}
+  html[data-theme="dark"] .dot{background:#6bd89a}
+  .pbio{margin-top:2px;font-size:12px;line-height:16px;color:var(--ink3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pstat{margin-top:8px;font-size:12px;line-height:16px;color:var(--ink3);max-width:none;text-align:left}
+  /* ---------- 开关 ---------- */
+  .sw{flex:0 0 auto;width:44px;height:24px;border-radius:999px;border:1px solid var(--line2);background:var(--surface3);position:relative;transition:background .16s ease}
+  .sw::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:999px;background:var(--ink2);transition:transform .16s ease,background .16s ease}
+  .sw[aria-checked="true"]{background:var(--accent);border-color:var(--accent)}
+  .sw[aria-checked="true"]::after{transform:translateX(20px);background:var(--accent-ink)}
+  .sw[data-running="true"]{opacity:.5}
+  /* ---------- 状态位 ---------- */
+  .badge{
+    display:none;align-items:center;height:18px;padding:0 6px;border-radius:999px;
+    border:1px solid currentColor;font-size:10px;line-height:16px;font-weight:500;letter-spacing:.02em;
+  }
+  .badge[data-k="load"]{color:var(--ink3)}
+  .badge[data-k="fail"]{color:var(--danger)}
+  .badge[data-k="deny"]{color:var(--ink2)}
+  .badge[data-k="unknown"]{color:var(--ink3)}
+  body[data-view="loading"] .item[data-load] .badge[data-k="load"],
+  body[data-view="fail"] .item[data-fail] .badge[data-k="fail"],
+  body[data-view="denied"] .item[data-perm] .badge[data-k="deny"],
+  body[data-view="unknown"] .item[data-dash] .badge[data-k="unknown"]{display:inline-flex}
+  /* 值切换 */
+  .val > span{display:none}
+  body[data-view="normal"] .val > .n,
+  body[data-view="fail"] .item:not([data-fail]) .val > .n,
+  body[data-view="denied"] .item:not([data-perm]) .val > .n,
+  body[data-view="unknown"] .item:not([data-dash]) .val > .n{display:inline}
+  body[data-view="loading"] .val > .l{display:inline-flex}
+  body[data-view="loading"] .item:not([data-load]) .val > .n{display:inline}
+  body[data-view="loading"] .item[data-load] .sw{opacity:.5}
+  body[data-view="denied"] .item[data-perm] .val > .p{display:inline}
+  body[data-view="unknown"] .item[data-dash] .val > .d{display:inline}
+  body[data-view="fail"] .item[data-fail] .val,
+  body[data-view="denied"] .item[data-perm] .val,
+  body[data-view="unknown"] .item[data-dash] .val{display:none}
+  /* 内联失败 / 未授权行 */
+  .fail-line,.perm-line{display:none;align-items:center;gap:6px;padding:0 0 12px 40px;font-size:12px;line-height:16px;color:var(--danger)}
+  .perm-line{color:var(--ink2)}
+  body[data-view="fail"] .item[data-fail] .fail-line{display:flex}
+  body[data-view="denied"] .item[data-perm] .perm-line{display:flex}
+  .write-fail{display:none;padding:0 0 12px 40px;font-size:12px;line-height:16px;color:var(--danger)}
+  body[data-view="fail"] .item[data-write] .write-fail{display:block}
+  body[data-view="fail"] .item[data-write] .sw{opacity:.65}
+  .link{border:0;background:transparent;color:var(--ink);font:inherit;font-size:12px;padding:2px 2px;border-radius:6px;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+  .link:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+  .fail-line .link,.write-fail .link{color:var(--danger)}
+  /* 未授权行右侧「去设置」 */
+  .perm-line .link{color:var(--ink);margin-left:auto}
+  /* 骨架 */
+  .sk{display:inline-block;width:56px;height:10px;border-radius:6px;background:linear-gradient(90deg, color-mix(in oklab,var(--ink3) 22%, transparent), color-mix(in oklab,var(--ink3) 40%, transparent), color-mix(in oklab,var(--ink3) 22%, transparent));background-size:200% 100%;animation:shimmer 1.2s linear infinite}
+  .sk.w20{width:20px}.sk.w40{width:40px}.sk.w72{width:72px}
+  @keyframes shimmer{from{background-position:0 0}to{background-position:-200% 0}}
+  @media (prefers-reduced-motion: reduce){.sk{animation:none}}
+  /* ---------- 危险区 ---------- */
+  .group.danger h2{color:var(--danger)}
+  .group.danger h2::before{background:linear-gradient(180deg,var(--danger),color-mix(in oklab,var(--danger) 50%,transparent))}
+  .row.danger .t{color:var(--danger)}
+  .row.danger .sub{color:color-mix(in oklab,var(--danger) 70%, var(--ink3))}
+  .row.danger .tile{background:var(--danger-soft);color:var(--on-danger)}
+  .hint{margin:12px 0 0;padding:0 4px;font-size:12px;line-height:18px;color:var(--ink3)}
+  /* ---------- 右侧注释 ---------- */
+  .notes{display:grid;gap:18px}
+  .note{background:var(--surface);border:1px solid var(--line2);border-radius:var(--card);padding:20px;box-shadow:var(--shadow-soft);backdrop-filter:blur(18px)}
+  .note h3{margin:0 0 10px;font-size:16px;line-height:24px;font-weight:600}
+  .note p,.note li{font-size:13px;line-height:21px;color:var(--ink2)}
+  .note ul{margin:0;padding-left:18px}
+  .note li + li{margin-top:4px}
+  .k{color:var(--ink);font-weight:600}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:var(--surface2);border:1px solid var(--line);border-radius:6px;padding:1px 5px}
+  /* ---------- 规格表 ---------- */
+  .spec{margin-top:44px}
+  .spec h2{margin:0 0 6px;font-size:22px;line-height:28px;font-weight:600}
+  .spec .cap{margin:0 0 16px;font-size:13px;line-height:20px;color:var(--ink3)}
+  .tbl-wrap{overflow-x:auto;border:1px solid var(--line2);border-radius:var(--card);background:var(--surface);box-shadow:var(--shadow-soft)}
+  table{border-collapse:collapse;width:100%;min-width:900px}
+  caption{text-align:left;padding:14px 16px 0;font-size:12px;color:var(--ink3)}
+  th,td{text-align:left;vertical-align:top;padding:10px 14px;font-size:12px;line-height:18px;border-bottom:1px solid color-mix(in oklab,var(--line) 55%,transparent)}
+  th{font-weight:600;color:var(--ink);background:color-mix(in oklab,var(--surface2) 70%, transparent);white-space:nowrap}
+  tbody tr:last-child td{border-bottom:0}
+  td b{color:var(--ink);font-weight:600}
+  td .muted{color:var(--ink3)}
+  .pill{display:inline-block;padding:1px 6px;border-radius:999px;border:1px solid var(--line);font-size:11px;line-height:16px;color:var(--ink2);margin:0 4px 4px 0}
+  .pill.fail{color:var(--danger);border-color:color-mix(in oklab,var(--danger) 45%, transparent)}
+  .pill.warn{color:var(--gold);border-color:color-mix(in oklab,var(--gold) 45%, transparent)}
+  footer{margin-top:36px;font-size:12px;line-height:20px;color:var(--ink3)}
+  @media (prefers-reduced-motion: reduce){*{transition:none!important}}
+</style>
+</head>
+<body data-view="normal">
+<div class="wrap">
+
+  <header class="head">
+    <div>
+      <p class="eyebrow">LILY · 信息架构收敛 · S4 产物</p>
+      <h1>角色 Hub 单页线框</h1>
+      <p class="lede">按《收敛方案》1.2 的六组顺序：角色卡 → 角色 → 陪伴与回忆 → 内容 → 对话与通知 → 危险区。每行给出标题、副标题、控件类型与状态位；顶部可切换五种状态与明暗主题。</p>
+    </div>
+    <div class="controls">
+      <div class="seg" role="group" aria-label="视图状态">
+        <button type="button" data-view-set="normal" aria-pressed="true">正常</button>
+        <button type="button" data-view-set="loading" aria-pressed="false">加载</button>
+        <button type="button" data-view-set="fail" aria-pressed="false">失败</button>
+        <button type="button" data-view-set="denied" aria-pressed="false">未授权</button>
+        <button type="button" data-view-set="unknown" aria-pressed="false">未知</button>
+      </div>
+      <div class="seg" role="group" aria-label="主题">
+        <button type="button" data-theme-set="light" aria-pressed="true">亮色</button>
+        <button type="button" data-theme-set="dark" aria-pressed="false">暗色</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 进入与返回 -->
+  <section class="flow" aria-label="进入与返回路径">
+    <div class="node">
+      <b>聊天页</b>
+      <span>顶栏右侧「···」48dp 热区 → 角色</span>
+    </div>
+    <div class="arrow" aria-hidden="true">→</div>
+    <div class="node is-now">
+      <b>角色 Hub（本页）</b>
+      <span>唯一可写入口；所有角色设置的归属页</span>
+    </div>
+    <div class="arrow" aria-hidden="true">→</div>
+    <div class="node">
+      <b>只读主页</b>
+      <span>点角色卡进入；只有「返回」，不放任何设置</span>
+    </div>
+  </section>
+
+  <main class="stage">
+    <!-- ============ 手机 ============ -->
+    <section class="phone" aria-label="角色 Hub 线框">
+      <div class="statusbar"><span>9:41</span><span>5G · 100%</span></div>
+
+      <div class="topbar">
+        <button class="iconbtn" type="button" aria-label="返回聊天">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+        </button>
+        <div class="title">角色</div>
+        <button class="iconbtn" type="button" aria-label="搜索聊天记录">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.2"/><path d="M15.6 15.6L20 20"/></svg>
+        </button>
+      </div>
+
+      <div class="screen">
+
+        <!-- 角色卡 -->
+        <div class="profile">
+          <button class="pcard" type="button" aria-label="打开角色主页">
+            <div class="avatar" aria-hidden="true"></div>
+            <div class="pmeta">
+              <div class="pname">回音 <span class="dot" aria-hidden="true"></span></div>
+              <div class="pbio">她记得你怕冷，也记得你最近在赶稿。</div>
+              <div class="pstat val">
+                <span class="n">陪伴 128 天 · 记忆 96 条</span>
+                <span class="l"><i class="sk w72"></i> <i class="sk w40"></i></span>
+                <span class="d" style="color:var(--ink3)">陪伴 — 天 · 记忆 — 条</span>
+              </div>
+            </div>
+            <span class="chev" aria-hidden="true">›</span>
+          </button>
+        </div>
+
+        <!-- 组 1：角色 -->
+        <div class="group">
+          <h2>角色</h2>
+          <div class="list">
+            <div class="item" data-load>
+              <button class="row" type="button">
+                <span class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8.4" r="3.1"/><path d="M5.6 19c1.2-3.1 3.6-4.6 6.4-4.6s5.2 1.5 6.4 4.6"/></svg></span>
+                <span class="txt">
+                  <span class="t">人设<b class="badge" data-k="load">加载</b></span>
+                  <span class="sub">昵称、性格、说话方式</span>
+                </span>
+                <span class="val"><span class="n">回音 · 温柔</span><span class="l"><i class="sk w56"></i></span></span>
+                <span class="chev" aria-hidden="true">›</span>
+              </button>
+            </div>
+            <div class="item" data-load data-perm>
+              <button class="row" type="button">
+                <span class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><rect x="9.4" y="4" width="5.2" height="9" rx="2.6"/><path d="M6.6 11.4a5.4 5.4 0 0010.8 0M12 17v3"/></svg></span>
+                <span class="txt">
+                  <span class="t">声音<b class="badge" data-k="load">加载</b><b class="badge" data-k="deny">未授权</b></span>
+                  <span class="sub">音色、语速、克隆声音</span>
+                </span>
+                <span class="val"><span class="n">豆包 3.0 · 温柔</span><span class="l"><i class="sk w72"></i></span></span>
+                <span class="chev" aria-hidden="true">›</span>
+              </button>
+              <div class="perm-line">麦克风未授权，试听与克隆不可用<button class="link" type="button">去设置</button></div>
+            </div>
+            <div class="item" data-load>
+              <button class="row" type="button">
+                <span class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M8 8c-2 1-3 2.6-3 5v3h5v-5H7c0-1.2.5-2 1.5-2.6zM18 8c-2 1-3 2.6-3 5v3h5v-5h-3c0-1.2.5-2 1.5-2.6z"/></svg></span>
+                <span class="txt">
+                  <span class="t">口头禅<b class="badge" data-k="load">加载</b></span>
+                  <span class="sub">她常说的话，会带进语气</span>
+                </span>
+                <span class="val"><span class="n">3 句生效</span><span class="l"><i class="sk w40"></i></span></span>
+                <span class="chev" aria-hidden="true">›</span>
+              </button>
+            </div>
+            <div class="item">
+              <button class="row" type="button">
+                <span class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="3"/><circle cx="9" cy="10" r="1.5"/><path d="M5.6 17l4.4-4.4 3 3 2.4-2.4 3 3.2"/></svg></span>
+                <span class="txt">
+                  <span class="t">背景</span>
+                  <span class="sub">聊天页的背景图</span>
+                </span>
+                <span class="val"><span class="n">已设置</span></span>
+                <span class="chev" aria-hidden="true">›</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 组 2：陪伴与回忆 -->
+        <div class="group">
+          <h2>陪伴与回忆</h2>
+          <div class="list">
+            <div class="item" data-load data-fail data-dash>
+              <button class="row" type="button">
+                <span class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M12 19s-6.6-4.1-6.6-8.3A3.9 3.9 0 0112 8a3.9 3.9 0 016.6 2.7C18.6 14.9 12 19 12 19z"/></svg></span>
+                <span class="txt">
+                  <span class="t">关系<b class="badge" data-k="load">加载</b><b class="badge" data-k="fail">失败</b><b class="badge" data-k="unknown">未知</b></span>
+                  <span class="sub">称呼、共享、话题与边界</span>
+                </span>
+                <span class="val"><span class="n">第 128 天</span><span class="l"><i class="sk w40"></i></span><span class="d">—</span></span>
+                <span class="chev" aria-hidden="true">›</span>
+              </button>
+              <div class="fail-line">关系没读出来<button class="link" type="button">重试</button></div>
+            </div>
+            <div class="item" data-load data-fail data-dash>
+              <button class="row" type="button">
+                <span class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M12 6.5C10.4 5.2 8.4 4.6 6 4.7V18c2.4-.1 4.4.5 6 1.8 1.6-1.3 3.6-1.9 6-1.8V4.7c-2.4-.1-4.4.5-6 1.8z"/><path d="M12 6.5V20"/></svg></span>
+                <span class="txt">
+                  <span class="t">记忆<b class="badge" data-k="load">加载</b><b class="badge" data-k="fail">失败</b><b class="badge" data-k="unknown">未知</b></span>
+                  <span class="sub">她记住的事</span>
+                </span>
+                <span class="val"><span class="n">96 条</span><span class="l"><i class="sk w40"></i></span><span class="d">—</span></span>
+                <span class="chev" aria-hidden="true">›</span>
+              </button>
+              <div class="fail-line">记忆没读出来<button class="link" type="button">重试</button></div>
+            </div>
+            <div class="item" data-load data-fail>
+              <button class="row" type="button">
+                <span class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.4A8 8 0 019.6 4 8 8 0 1020 14.4z"/></svg></span>
+                <span class="txt">
+                  <span class="t">做梦<b class="badge" data-k="load">加载</b><b class="badge" data-k="fail">失败</b></span>
+                  <span class="sub">夜里整理白天的事</span>
+                </span>
+                <span class="val"><span class="n">今天 2 条</span><span class="l"><i class="sk w56"></i></span></span>
+                <span class="chev" aria-hidden="true">›</span>
+              </button>
+              <div class="fail-line">做梦记录没读出来<button class="link" type="button">重试</button></div>
+            </div>
+            <div class="item" data-load data-fail data-dash>
+              <button class="row" type="button">
+                <span class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M7.2 4.8l2.4 2.4-1.5 2.1a11.4 11.4 0 005.6 5.6l2.1-1.5 2.4 2.4-1.6 2.2c-.4.5-1 .8-1.6.7C9.2 18 5.6 14.4 4 8.6c-.1-.6.1-1.2.6-1.6z"/></svg></span>
+                <span class="txt">
+                  <span class="t">通话记录<b class="badge" data-k="load">加载</b><b class="badge" data-k="fail">失败</b><b class="badge" data-k="unknown">未知</b></span>
+                  <span class="sub">听过的每一句</span>
+                </span>
+                <span class="val"><span class="n">12 次</span><span class="l"><i class="sk w40"></i></span><span class="d">—</span></span>
+                <span class="chev" aria-hidden="true">›</span>
+              </button>
+              <div class="fail-line">通话记录没读出来<button class="link" type="button">重试</button></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 组 3：内容 -->
+        <div class="group">
+          <h2>内容</h2>
+          <div class="list">
+            <div class="item" data-load data-dash>
+              <button class="row" type="button">
+                <span class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="3"/><path d="M8 15l3.4-3.4L14 14l2-2 2 3"/></svg></span>
+                <span class="txt">
+                  <span class="t">照片<b class="badge" data-k="load">加载</b><b class="badge" data-k="unknown">未知</b></span>
+                  <span class="sub">她生成的照片</span>
+                </span>
+                <span class="val"><span class="n">18 张</span><span class="l"><i class="sk w40"></i></span><span class="d">—</span></span>
+                <span class="chev" aria-hidden="true">›</span>
+              </button>
+            </div>
+            <div class="item" data-load data-fail data-dash>
+              <button class="row" type="button">
+                <span class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 6.5h16M4 12h16M4 17.5h9"/></svg></span>
+                <span class="txt">
+                  <span class="t">她的动态<b class="badge" data-k="load">加载</b><b class="badge" data-k="fail">失败</b><b class="badge" data-k="unknown">未知</b></span>
+                  <span class="sub">她发过的动态</span>
+                </span>
+                <span class="val"><span class="n">6 条</span><span class="l"><i class="sk w40"></i></span><span class="d">—</span></span>
+                <span class="chev" aria-hidden="true">›</span>
+              </button>
+              <div class="fail-line">动态没读出来<button class="link" type="button">重试</button></div>
+            </div>
+            <div class="item" data-load data-dash>
+              <button class="row" type="button">
+                <span class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l8 4-8 4-8-4 8-4z"/><path d="M4 12l8 4 8-4"/></svg></span>
+                <span class="txt">
+                  <span class="t">外貌参考图<b class="badge" data-k="load">加载</b><b class="badge" data-k="unknown">未知</b></span>
+                  <span class="sub">生图时保持长相一致</span>
+                </span>
+                <span class="val"><span class="n">2 张</span><span class="l"><i class="sk w20"></i></span><span class="d">—</span></span>
+                <span class="chev" aria-hidden="true">›</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 组 4：对话与通知 -->
+        <div class="group">
+          <h2>对话与通知</h2>
+          <div class="list">
+            <div class="item" data-load>
+              <div class="row no-chev">
+                <span class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="3"/><circle cx="12" cy="12" r="2.6"/></svg></span>
+                <span class="txt">
+                  <span class="t">允许她发图<b class="badge" data-k="load">加载</b></span>
+                  <span class="sub">只对这个角色生效，默认跟随全局</span>
+                </span>
+                <span class="sw" role="switch" aria-checked="true" aria-label="允许她发图"></span>
+              </div>
+            </div>
+            <div class="item" data-load data-write>
+              <div class="row no-chev">
+                <span class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M12 19.5a7.5 7.5 0 100-15 7.5 7.5 0 000 15z"/><path d="M12 8.6v4.2l2.8 1.6"/></svg></span>
+                <span class="txt">
+                  <span class="t">主动消息<b class="badge" data-k="load">加载</b></span>
+                  <span class="sub">她会不会自己找你说话</span>
+                </span>
+                <span class="sw" role="switch" aria-checked="false" aria-label="主动消息"></span>
+              </div>
+              <div class="write-fail">没能保存，已恢复原来的设置<button class="link" type="button">再试一次</button></div>
+            </div>
+            <div class="item" data-load data-dash>
+              <button class="row" type="button">
+                <span class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="7.6"/><path d="M12 8v4.4l3 1.8"/></svg></span>
+                <span class="txt">
+                  <span class="t">免打扰时段<b class="badge" data-k="load">加载</b><b class="badge" data-k="unknown">未知</b></span>
+                  <span class="sub">这段时间她不会主动找你</span>
+                </span>
+                <span class="val"><span class="n">23:00 – 07:30</span><span class="l"><i class="sk w72"></i></span><span class="d">—</span></span>
+                <span class="chev" aria-hidden="true">›</span>
+              </button>
+            </div>
+            <div class="item data-user">
+              <button class="row" type="button">
+                <span class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="10" r="2.2"/><path d="M8.4 17c.8-1.8 2-2.6 3.6-2.6s2.8.8 3.6 2.6"/></svg></span>
+                <span class="txt">
+                  <span class="t">我的人设</span>
+                  <span class="sub">你在她面前的身份</span>
+                </span>
+                <span class="val"><span class="n">主人设</span></span>
+                <span class="chev" aria-hidden="true">›</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 组 5：危险区 -->
+        <div class="group danger">
+          <h2>危险区</h2>
+          <div class="list">
+            <div class="item" data-load>
+              <div class="row no-chev">
+                <span class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="7.6"/><path d="M6.8 17.2L17.2 6.8"/></svg></span>
+                <span class="txt">
+                  <span class="t">拉黑她<b class="badge" data-k="load">加载</b></span>
+                  <span class="sub">主动消息、来电、做梦推送都会停下</span>
+                </span>
+                <span class="sw" role="switch" aria-checked="false" aria-label="拉黑她"></span>
+              </div>
+            </div>
+            <div class="item">
+              <button class="row danger" type="button">
+                <span class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8h14M9.4 8V6.2h5.2V8M7.2 8l.8 11h8l.8-11"/><path d="M10.6 11v5M13.4 11v5"/></svg></span>
+                <span class="txt">
+                  <span class="t">删除角色</span>
+                  <span class="sub">先放进最近删除，15 天内可恢复</span>
+                </span>
+              </button>
+            </div>
+          </div>
+          <p class="hint">到期后对话、照片、记忆、关系档案与通话记录一起清空，不可恢复。确认弹窗里会再写一次。</p>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ============ 注释 ============ -->
+    <aside class="notes">
+      <div class="note">
+        <h3>进入与返回</h3>
+        <ul>
+          <li><span class="k">进入</span>：聊天页顶栏右侧 <code>···</code>（<code>onOpenChatInfo</code>）→ 角色 Hub。</li>
+          <li><span class="k">返回</span>：Hub 顶栏左箭头与系统返回都回聊天页，保留滚动位置与输入草稿（<code>rememberSaveableStateHolder</code> 已在用）。</li>
+          <li><span class="k">只读主页</span>：点角色卡进入；主页只有返回，不再放设置入口与「角色设置」按钮。</li>
+          <li><span class="k">二级页</span>：人设 / 声音 / … / 关系 返回后回到 Hub，不会退回聊天页。</li>
+          <li><span class="k">搜索</span>：聊天记录搜索移到顶栏 action，不再占列表一行。</li>
+        </ul>
+      </div>
+
+      <div class="note">
+        <h3>状态位规则</h3>
+        <ul>
+          <li><span class="pill">加载</span>值位换骨架条，行仍可点（读的是摘要，不是前置条件）。</li>
+          <li><span class="pill fail">失败</span>行下加一行红字「…没读出来」+ 重试；不整页失败。</li>
+          <li><span class="pill warn">未授权</span>只出现在真的依赖系统权限的行（声音 → 麦克风）；行下给「去设置」。</li>
+          <li><span class="pill">未知</span>计数与时长显示 <code>—</code>，不显示 0；读屏读「未知」。</li>
+          <li><span class="k">写入失败</span>开关先动、失败回滚，行下写「没能保存，已恢复原来的设置」+ 再试一次。</li>
+        </ul>
+      </div>
+
+      <div class="note">
+        <h3>这一版刻意没做的事</h3>
+        <ul>
+          <li>不放「陪伴」「角色设置」两个中间页入口——它们被合并进本页。</li>
+          <li>不放「聊天记录 · 搜索」行——搜索是动作，不是设置。</li>
+          <li>不放记忆 / 关系的统计图表——主页负责看，Hub 负责改。</li>
+          <li>不在本页做删除后的恢复面板——统一由「最近删除」承担。</li>
+        </ul>
+      </div>
+    </aside>
+  </main>
+
+  <!-- ============ 规格表 ============ -->
+  <section class="spec">
+    <h2>每行规格与状态位</h2>
+    <p class="cap">控件类型：<code>nav</code> 可点行 + 价值 + 箭头 · <code>switch</code> 开关行 · <code>danger</code> 危险文字行。状态位只列这一行真的会出现的状态。</p>
+    <div class="tbl-wrap">
+      <table>
+        <caption>表 1 · 角色 Hub 行规格（对应方案 1.2 / 1.5 的角色级 14 项）</caption>
+        <thead>
+          <tr>
+            <th scope="col">组</th>
+            <th scope="col">标题</th>
+            <th scope="col">副标题</th>
+            <th scope="col">控件</th>
+            <th scope="col">状态位</th>
+            <th scope="col">去向</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>角色卡</td>
+            <td><b>回音</b>（头像卡）</td>
+            <td>一句话 + 陪伴 N 天 · 记忆 N 条</td>
+            <td>nav（整卡可点）</td>
+            <td><span class="pill">正常</span>统计有值<br><span class="pill">加载</span>统计换骨架，卡仍可点<br><span class="pill fail">失败</span>统计显示「—」，不出现错误文案（错误归属到关系/记忆行）<br><span class="pill">未知</span>「陪伴 — 天 · 记忆 — 条」</td>
+            <td>只读主页</td>
+          </tr>
+          <tr>
+            <td>角色</td>
+            <td><b>人设</b></td>
+            <td>昵称、性格、说话方式</td>
+            <td>nav</td>
+            <td><span class="pill">正常</span>「回音 · 温柔」<br><span class="pill">加载</span>骨架</td>
+            <td>人设编辑</td>
+          </tr>
+          <tr>
+            <td>角色</td>
+            <td><b>声音</b></td>
+            <td>音色、语速、克隆声音</td>
+            <td>nav</td>
+            <td><span class="pill">正常</span>「豆包 3.0 · 温柔」<br><span class="pill">加载</span>骨架<br><span class="pill warn">未授权</span>麦克风未授权 → 行下「去设置」</td>
+            <td>声音设置</td>
+          </tr>
+          <tr>
+            <td>角色</td>
+            <td><b>口头禅</b></td>
+            <td>她常说的话，会带进语气</td>
+            <td>nav</td>
+            <td><span class="pill">正常</span>「3 句生效」<br><span class="pill">加载</span>骨架</td>
+            <td>口头禅</td>
+          </tr>
+          <tr>
+            <td>角色</td>
+            <td><b>背景</b></td>
+            <td>聊天页的背景图</td>
+            <td>nav</td>
+            <td><span class="pill">正常</span>「已设置」/「跟随主题」</td>
+            <td>聊天背景</td>
+          </tr>
+          <tr>
+            <td>陪伴与回忆</td>
+            <td><b>关系</b></td>
+            <td>称呼、共享、话题与边界</td>
+            <td>nav</td>
+            <td><span class="pill">正常</span>「第 128 天」<br><span class="pill">加载</span>骨架<br><span class="pill fail">失败</span>「关系没读出来 · 重试」<br><span class="pill">未知</span>「—」</td>
+            <td>关系页</td>
+          </tr>
+          <tr>
+            <td>陪伴与回忆</td>
+            <td><b>记忆</b></td>
+            <td>她记住的事</td>
+            <td>nav</td>
+            <td><span class="pill">正常</span>「96 条」<br><span class="pill">加载</span>骨架<br><span class="pill fail">失败</span>「记忆没读出来 · 重试」<br><span class="pill">未知</span>「—」（禁止 0）</td>
+            <td>记忆页</td>
+          </tr>
+          <tr>
+            <td>陪伴与回忆</td>
+            <td><b>做梦</b></td>
+            <td>夜里整理白天的事</td>
+            <td>nav</td>
+            <td><span class="pill">正常</span>「今天 2 条」<br><span class="pill">加载</span>骨架<br><span class="pill fail">失败</span>重试</td>
+            <td>做梦页</td>
+          </tr>
+          <tr>
+            <td>陪伴与回忆</td>
+            <td><b>通话记录</b></td>
+            <td>听过的每一句</td>
+            <td>nav</td>
+            <td><span class="pill">正常</span>「12 次」<br><span class="pill">加载</span>骨架<br><span class="pill fail">失败</span>重试<br><span class="pill">未知</span>「—」</td>
+            <td>通话记录</td>
+          </tr>
+          <tr>
+            <td>内容</td>
+            <td><b>照片</b></td>
+            <td>她生成的照片</td>
+            <td>nav</td>
+            <td><span class="pill">正常</span>「18 张」<br><span class="pill">加载</span>骨架<br><span class="pill">未知</span>「—」</td>
+            <td>相册</td>
+          </tr>
+          <tr>
+            <td>内容</td>
+            <td><b>她的动态</b></td>
+            <td>她发过的动态</td>
+            <td>nav</td>
+            <td><span class="pill">正常</span>「6 条」<br><span class="pill">加载</span>骨架<br><span class="pill fail">失败</span>「动态没读出来 · 重试」<br><span class="pill">未知</span>「—」</td>
+            <td>她的动态</td>
+          </tr>
+          <tr>
+            <td>内容</td>
+            <td><b>外貌参考图</b></td>
+            <td>生图时保持长相一致</td>
+            <td>nav</td>
+            <td><span class="pill">正常</span>「2 张」<br><span class="pill">加载</span>骨架<br><span class="pill">未知</span>「—」</td>
+            <td>外貌参考</td>
+          </tr>
+          <tr>
+            <td>对话与通知</td>
+            <td><b>允许她发图</b></td>
+            <td>只对这个角色生效，默认跟随全局</td>
+            <td>switch</td>
+            <td><span class="pill">正常</span>开 / 关<br><span class="pill">加载</span>开关置灰不可点<br><span class="pill fail">失败</span>回滚 + 行下错误文案</td>
+            <td>不跳转</td>
+          </tr>
+          <tr>
+            <td>对话与通知</td>
+            <td><b>主动消息</b></td>
+            <td>她会不会自己找你说话</td>
+            <td>switch</td>
+            <td><span class="pill">正常</span>开 / 关<br><span class="pill">加载</span>置灰<br><span class="pill fail">失败</span>回滚 + 「没能保存，已恢复原来的设置 · 再试一次」</td>
+            <td>不跳转</td>
+          </tr>
+          <tr>
+            <td>对话与通知</td>
+            <td><b>免打扰时段</b></td>
+            <td>这段时间她不会主动找你</td>
+            <td>nav</td>
+            <td><span class="pill">正常</span>「23:00 – 07:30」<br><span class="pill">加载</span>骨架<br><span class="pill">未知</span>「—」</td>
+            <td>时段选择器</td>
+          </tr>
+          <tr>
+            <td>对话与通知</td>
+            <td><b>我的人设</b></td>
+            <td>你在她面前的身份</td>
+            <td>nav</td>
+            <td><span class="pill">正常</span>「主人设」/ 自定义名<br><span class="pill">加载</span>骨架</td>
+            <td>我的人设列表</td>
+          </tr>
+          <tr>
+            <td>危险区</td>
+            <td><b>拉黑她</b></td>
+            <td>主动消息、来电、做梦推送都会停下</td>
+            <td>switch（危险行）</td>
+            <td><span class="pill">正常</span>开 / 关<br><span class="pill fail">失败</span>回滚 + 错误文案</td>
+            <td>不跳转</td>
+          </tr>
+          <tr>
+            <td>危险区</td>
+            <td><b>删除角色</b></td>
+            <td>先放进最近删除，15 天内可恢复</td>
+            <td>danger（红字行，无箭头）</td>
+            <td><span class="pill">正常</span>可点<br><span class="pill fail">失败</span>确认弹窗内报错并保留弹窗<br><span class="pill">进行中</span>整行降透明、禁用</td>
+            <td>确认弹窗 → 最近删除</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 style="margin-top:32px">状态位视觉规格</h2>
+    <p class="cap">颜色只作辅助，文字与图形本身可读；所有状态都带读屏文案。</p>
+    <div class="tbl-wrap">
+      <table>
+        <caption>表 2 · 五种状态的视觉与行为</caption>
+        <thead>
+          <tr><th scope="col">状态</th><th scope="col">徽标</th><th scope="col">值位</th><th scope="col">行内补充</th><th scope="col">读屏</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><b>正常</b></td><td class="muted">不显示</td><td>真实值，12sp / ink3，右对齐，最多 42% 宽</td><td>无</td><td>标题 + 副标题 + 值</td></tr>
+          <tr><td><b>加载</b></td><td>「加载」10sp 描边</td><td>骨架条，行仍可点</td><td>无</td><td>「正在读取」</td></tr>
+          <tr><td><b>失败</b></td><td>「失败」10sp，danger</td><td>隐藏</td><td>红字「…没读出来 · 重试」，12sp</td><td>朗读错误 + 重试按钮</td></tr>
+          <tr><td><b>未授权</b></td><td>「未授权」10sp，ink2</td><td>隐藏</td><td>「麦克风未授权，试听与克隆不可用 · 去设置」</td><td>「未授权」+ 去设置</td></tr>
+          <tr><td><b>未知</b></td><td>「未知」10sp，ink3</td><td>「—」</td><td>无</td><td>读「未知」，不读「破折号」</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer>
+    产物：<code>design/ia-convergence/hub-wireframe.html</code> · 对应《界面信息架构与状态收敛方案》1.2 / 1.3 / 1.5 与 S4 验收 · 静态线框，不含真实数据与业务逻辑。
+  </footer>
+</div>
+
+<script>
+  (function () {
+    var html = document.documentElement;
+    var body = document.body;
+
+    function pressed(container, attr, value) {
+      container.querySelectorAll('button[' + attr + ']').forEach(function (b) {
+        b.setAttribute('aria-pressed', String(b.getAttribute(attr) === value));
+      });
+    }
+
+    document.querySelectorAll('[data-view-set]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        body.dataset.view = btn.getAttribute('data-view-set');
+        pressed(btn.parentElement, 'data-view-set', btn.getAttribute('data-view-set'));
+      });
+    });
+
+    document.querySelectorAll('[data-theme-set]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        html.dataset.theme = btn.getAttribute('data-theme-set');
+        pressed(btn.parentElement, 'data-theme-set', btn.getAttribute('data-theme-set'));
+      });
+    });
+
+    // 线框里的开关可点，只为看清开/关两态；不产生任何写入。
+    document.querySelectorAll('.sw').forEach(function (sw) {
+      sw.addEventListener('click', function () {
+        sw.setAttribute('aria-checked', sw.getAttribute('aria-checked') === 'true' ? 'false' : 'true');
+      });
+      sw.addEventListener('keydown', function (e) {
+        if (e.key === ' ' || e.key === 'Enter') {
+          e.preventDefault();
+          sw.click();
+        }
+      });
+      sw.setAttribute('tabindex', '0');
+    });
+  })();
+</script>
+</body>
+</html>
