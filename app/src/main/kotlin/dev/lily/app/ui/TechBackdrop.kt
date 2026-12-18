@@ -12,8 +12,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -28,9 +31,9 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 /**
- * 马赛克水族馆的 AGSL 实现：程序化水箱（水色、光柱、焦散、沙地、海草、鱼、气泡）
- * 按瓷砖尺寸量化成一颗颗同色方块，缝里压暗；落指水波只负责折射采样坐标，
- * 让整面马赛克像隔着玻璃被按了一下。
+ * 池水 + 液态玻璃的 AGSL 实现：水色渐变、两层水面光纹、慢波和几团融合漂移的玻璃，
+ * 按瓷砖尺寸量化成一颗颗同色方块，缝里压暗；落指水波只负责折射采样坐标。
+ * uTime 是持续累加的秒数（不是 0..1 循环），否则动画会在循环点跳一下。
  */
 private const val AQUARIUM_GLASS_AGSL = """
 uniform float2 uSize;
@@ -55,27 +58,27 @@ float3 scene(float2 p, float t, float dk) {
     float3 col = mix(deep, shallow, glow * 0.70 + 0.14);
 
     // 水面光纹：两张慢速移动的网纹相乘，压成亮线，是俯视池水最认得出的一层。
-    float w1 = sin(p.x * 6.5 + p.y * 2.6 + t * 0.55 + sin(p.y * 4.0 + t * 0.30) * 1.6);
-    float w2 = sin(p.y * 5.8 - p.x * 2.1 - t * 0.42 + sin(p.x * 3.4 - t * 0.22) * 1.5);
-    float mesh = pow(abs(w1 * w2), 2.4);
-    col += float3(0.60, 0.93, 1.00) * mesh * mix(0.24, 0.13, dk);
+    float w1 = sin(p.x * 6.5 + p.y * 2.6 + t * 1.45 + sin(p.y * 4.0 + t * 0.85) * 1.6);
+    float w2 = sin(p.y * 5.8 - p.x * 2.1 - t * 1.12 + sin(p.x * 3.4 - t * 0.62) * 1.5);
+    float mesh = pow(abs(w1 * w2), 2.0);
+    col += float3(0.62, 0.94, 1.00) * mesh * mix(0.34, 0.16, dk);
 
     // 更慢的一层大波，让水面不是一张静止的网。
-    float slow = sin(p.x * 2.3 - t * 0.20 + sin(p.y * 1.7 + t * 0.13) * 1.2)
-               * sin(p.y * 2.0 + t * 0.17);
-    col += float3(0.40, 0.78, 0.92) * max(slow, 0.0) * 0.05;
+    float slow = sin(p.x * 2.3 - t * 0.50 + sin(p.y * 1.7 + t * 0.34) * 1.2)
+               * sin(p.y * 2.0 + t * 0.44);
+    col += float3(0.42, 0.80, 0.94) * max(slow, 0.0) * 0.08;
 
     // 四团玻璃：缓慢绕圈漂移，用指数场柔和相加，靠近时会自己融成一团。
-    float2 c0 = float2(-0.34 + 0.10 * sin(t * 0.13), -0.34 + 0.09 * cos(t * 0.11));
-    float2 c1 = float2(0.30 + 0.09 * cos(t * 0.10), -0.62 + 0.08 * sin(t * 0.14));
-    float2 c2 = float2(-0.62 + 0.08 * sin(t * 0.09), 0.52 + 0.07 * cos(t * 0.12));
-    float2 c3 = float2(0.58 + 0.10 * sin(t * 0.12), 0.44 + 0.10 * sin(t * 0.08 + 1.7));
+    float2 c0 = float2(-0.34 + 0.24 * sin(t * 0.58), -0.34 + 0.22 * cos(t * 0.50));
+    float2 c1 = float2(0.30 + 0.22 * cos(t * 0.46), -0.62 + 0.20 * sin(t * 0.56));
+    float2 c2 = float2(-0.62 + 0.20 * sin(t * 0.40), 0.52 + 0.19 * cos(t * 0.52));
+    float2 c3 = float2(0.58 + 0.22 * sin(t * 0.51), 0.44 + 0.22 * sin(t * 0.43 + 1.7));
     float f0 = 1.00 * exp(-dot(p - c0, p - c0) * 7.0);
     float f1 = 0.85 * exp(-dot(p - c1, p - c1) * 6.0);
     float f2 = 0.90 * exp(-dot(p - c2, p - c2) * 5.0);
     float f3 = 0.78 * exp(-dot(p - c3, p - c3) * 6.5);
     // 一点流动的形变，别让它们像固定圆斑。
-    float warp = 0.10 * sin(p.x * 3.1 + t * 0.25) * sin(p.y * 2.7 - t * 0.21);
+    float warp = 0.20 * sin(p.x * 3.1 + t * 0.72) * sin(p.y * 2.7 - t * 0.61);
     float F = (f0 + f1 + f2 + f3) * (1.0 + warp);
 
     float glass = smoothstep(0.30, 0.68, F);
@@ -83,10 +86,10 @@ float3 scene(float2 p, float t, float dk) {
 
     // 玻璃体内的折射感：中间偏白，靠边缘略透出深水色。
     float3 tint = mix(float3(0.86, 0.96, 1.00), float3(0.16, 0.28, 0.34), dk);
-    col = mix(col, tint, glass * mix(0.42, 0.30, dk));
+    col = mix(col, tint, glass * mix(0.58, 0.40, dk));
     col = mix(col, col * 0.72, (1.0 - glass) * smoothstep(0.10, 0.30, F) * 0.35);
     // 边缘那一圈亮折光，是“液态玻璃”最关键的识别点。
-    col += float3(0.92, 0.99, 1.00) * rim * mix(0.42, 0.26, dk);
+    col += float3(0.92, 0.99, 1.00) * rim * mix(0.68, 0.40, dk);
     // 顶部一点高光，像光线穿过玻璃。
     col += float3(1.00, 1.00, 1.00) * pow(max(glass, 0.0), 3.0) * mix(0.10, 0.06, dk);
 
@@ -137,7 +140,7 @@ half4 main(float2 fragCoord) {
     col += float3(1.0, 0.995, 0.985) * glint * 0.30;
 
     // 水面本身的一层薄反光：左上到右下的一条宽白带，慢慢移动。
-    float shk = ((fragCoord.x + fragCoord.y * 0.6) / uSize.y - 0.55 - 0.9 * sin(t * 0.07)) / 0.55;
+    float shk = ((fragCoord.x + fragCoord.y * 0.6) / uSize.y - 0.55 - 0.9 * sin(t * 0.42)) / 0.55;
     float sheen = exp(-shk * shk);
     col += float3(1.0, 1.0, 1.0) * sheen * mix(0.05, 0.03, uDark);
 
@@ -168,6 +171,19 @@ internal fun TechBackdrop(
 ) {
     val palette = LocalLilyPalette.current
     val motion = LocalMotionEnabled.current
+    // 持续累加的秒数。原来用 0..1 的循环值喂 uTime，循环点会跳，而且整体慢到看不出来。
+    val clock = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(motion) {
+        if (!motion) return@LaunchedEffect
+        var last = withFrameNanos { it }
+        while (true) {
+            withFrameNanos { now ->
+                val dt = ((now - last) / 1_000_000_000.0).toFloat().coerceIn(0f, 0.05f)
+                last = now
+                clock.floatValue = (clock.floatValue + dt) % 3_600f
+            }
+        }
+    }
     val transition = rememberInfiniteTransition(label = "pearlField")
     val drift by transition.animateFloat(
         initialValue = 0f,
@@ -210,7 +226,7 @@ internal fun TechBackdrop(
     Canvas(modifier.fillMaxSize()) {
         if (shaderBrush != null && shader != null) {
             shader.setFloatUniform("uSize", size.width, size.height)
-            shader.setFloatUniform("uTime", t * 2f * PI.toFloat() * 3f)
+            shader.setFloatUniform("uTime", if (motion) clock.floatValue else 0.18f)
             shader.setFloatUniform(
                 "uTouch",
                 latestPulse?.center?.x ?: -10_000f,
