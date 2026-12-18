@@ -18,7 +18,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -376,9 +375,11 @@ fun ModelsScreen(graph: AppGraph, onBack: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(Space.lg),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Button(enabled = parsed != null, onClick = { save() }) {
-                        Text(stringResource(R.string.settings_save))
-                    }
+                    LilyButton(
+                        enabled = parsed != null,
+                        onClick = { save() },
+                        text = stringResource(R.string.settings_save),
+                    )
                     if (saved) {
                         SettingsValue(
                             stringResource(R.string.settings_saved),

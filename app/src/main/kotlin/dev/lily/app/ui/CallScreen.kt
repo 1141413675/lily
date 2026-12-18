@@ -34,7 +34,6 @@ import androidx.compose.material.icons.outlined.Headset
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MicOff
 import androidx.compose.material.icons.outlined.SwitchCamera
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -363,11 +362,11 @@ internal fun CallScreen(
                         .padding(start = Space.xl, end = Space.xl, top = Space.lg, bottom = if (compact) Space.xxl else 48.dp),
                     horizontalArrangement = Arrangement.spacedBy(Space.lg),
                 ) {
-                    Button(
+                    LilyButton(
                         onClick = onEnd,
-                        modifier = Modifier.weight(1f).heightIn(min = SizeTokens.rowSingle),
-                        shape = RoundedCornerShape(Radius.pill),
-                    ) { Text(stringResource(R.string.call_close)) }
+                        modifier = Modifier.weight(1f),
+                        text = stringResource(R.string.call_close),
+                    )
                     OutlinedButton(
                         enabled = ready,
                         onClick = {

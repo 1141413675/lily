@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -40,9 +39,10 @@ class HealthPermissionRationaleActivity : ComponentActivity() {
                             text = getString(R.string.settings_health_rationale),
                             style = MaterialTheme.typography.bodyLarge,
                         )
-                        Button(onClick = { finish() }) {
-                            Text(getString(R.string.settings_health_rationale_ok))
-                        }
+                        LilyButton(
+                            onClick = { finish() },
+                            text = getString(R.string.settings_health_rationale_ok),
+                        )
                     }
                 }
             }

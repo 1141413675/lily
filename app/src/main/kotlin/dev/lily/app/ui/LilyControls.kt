@@ -1,6 +1,5 @@
 package dev.lily.app.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -13,12 +12,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -30,6 +27,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
@@ -39,22 +41,69 @@ import androidx.compose.ui.unit.dp
  * - 次按钮：`surface2` 底 + `ink` 字
  * - 幽灵按钮：透明底 + 1dp `line-2` 描边
  * - 危险按钮：`dangerSoft` 底 + `onDangerSoft` 字
- * - 选中态：反色实心（`accent` 底 + `accentInk` 字）
+ * - 选中态：`accentSoft` 淡底 + `accentOnSoft` 字（主色留给主按钮，选中不再用实心）
  * - 触控热区 ≥48dp
  *
- * 直接用 Material3 的 Button / OutlinedButton / TextButton / FilterChip 会同时踩四个坑：
- * 高度默认 40dp（chip 32dp）不到 48dp、圆角默认 8dp 不在刻度表里、
- * 禁用色是 `onSurface.copy(alpha = 0.38)`（叠 alpha）、暗色下没有内高光。
+ * **`ui/` 里不再直接使用 material3 的 `Button`**：它的高度默认 40dp 不到 48dp、圆角默认 8dp
+ * 不在刻度表里、禁用色是 `onSurface.copy(alpha = 0.38)`（叠 alpha）、暗色下没有内高光。
+ * 需要实心主按钮就调 [LilyButton]，次级动作调 [LilySecondaryButton]，都从这里拿。
  */
 
 /** 圆角：主/次按钮统一胶囊，和新的卡片/底栏语言一致。 */
 private val ButtonShape: Shape = RoundedCornerShape(percent = 50)
 
 /**
- * 唯一的主按钮：实心 ink 药丸 + bg 色字。
+ * 药丸按钮的共同骨架：容器色、字色、描边全部由调用方传 token，尺寸只在这里决定。
  *
- * 以前是黑药丸，太重也太「应用自带」；现在是白面 + 发丝线 + 加粗字，
- * 不做渐变、不做发光，也不再出现整块黑色。
+ * 视觉高度取 [minHeight]，热区不小于 48dp；`role = Button` 与 material3 的按钮保持一致，
+ * 禁用时不接点击、不朗读成可点。
+ */
+@Composable
+private fun LilyPillButton(
+    onClick: () -> Unit,
+    text: String,
+    container: Color,
+    content: Color,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    border: Color? = null,
+    icon: ImageVector? = null,
+    minHeight: Dp = 52.dp,
+) {
+    Row(
+        modifier
+            .heightIn(min = minHeight)
+            .clip(ButtonShape)
+            .background(container, ButtonShape)
+            .then(if (border != null) Modifier.border(SizeTokens.hairline, border, ButtonShape) else Modifier)
+            .pressClickable(pressedScale = 0.97f, enabled = enabled, onClick = onClick)
+            .semantics { role = Role.Button }
+            .padding(horizontal = Space.group),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        if (icon != null) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = content,
+                modifier = Modifier.size(IconSize.md),
+            )
+        }
+        Text(
+            text,
+            color = content,
+            fontSize = TypeScale.body.size,
+            lineHeight = TypeScale.body.line,
+            fontWeight = FontWeight.Medium,
+        )
+    }
+}
+
+/**
+ * 唯一的主按钮：`accent` 实心 + `accentInk` 字，每屏唯一。
+ *
+ * 主色只从 `DesignTokens` 的 `accent` / `accentInk` 取；不写渐变、不做发光。
  */
 @Composable
 internal fun LilyButton(
@@ -65,36 +114,18 @@ internal fun LilyButton(
     text: String,
 ) {
     val palette = LocalLilyPalette.current
-    Row(
-        modifier
-            .heightIn(min = 52.dp)
-            .clip(ButtonShape)
-            .background(if (enabled) palette.surface else palette.surface2, ButtonShape)
-            .border(SizeTokens.hairline, if (enabled) palette.line2 else palette.line, ButtonShape)
-            .pressClickable(pressedScale = 0.97f, enabled = enabled, onClick = onClick)
-            .padding(horizontal = Space.group),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
-    ) {
-        if (icon != null) {
-            Icon(
-                icon,
-                contentDescription = null,
-                tint = if (enabled) palette.ink else palette.ink3,
-                modifier = Modifier.size(IconSize.md),
-            )
-        }
-        Text(
-            text,
-            color = if (enabled) palette.ink else palette.ink3,
-            fontSize = TypeScale.body.size,
-            lineHeight = TypeScale.body.line,
-            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
-        )
-    }
+    LilyPillButton(
+        onClick = onClick,
+        text = text,
+        container = if (enabled) palette.accent else palette.surface2,
+        content = if (enabled) palette.accentInk else palette.ink3,
+        modifier = modifier,
+        enabled = enabled,
+        icon = icon,
+    )
 }
 
-/** 次按钮：surface2 底 + ink 字。 */
+/** 次按钮：`surface2` 底 + `ink` 字，配发丝线。和主按钮并排时不再抢视觉。 */
 @Composable
 internal fun LilySecondaryButton(
     onClick: () -> Unit,
@@ -104,26 +135,16 @@ internal fun LilySecondaryButton(
     text: String,
 ) {
     val palette = LocalLilyPalette.current
-    Button(
+    LilyPillButton(
         onClick = onClick,
+        text = text,
+        container = palette.surface2,
+        content = if (enabled) palette.ink else palette.ink3,
+        modifier = modifier,
         enabled = enabled,
-        shape = ButtonShape,
-        modifier = modifier
-            .heightIn(min = 52.dp)
-            .background(if (enabled) palette.surface else palette.surface2, ButtonShape)
-            .border(SizeTokens.hairline, palette.line, ButtonShape),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = Color.Transparent,
-            contentColor = palette.ink,
-            disabledContainerColor = palette.surface2,
-            disabledContentColor = palette.ink3,
-        ),
-    ) {
-        if (icon != null) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(IconSize.md))
-        }
-        Text(text)
-    }
+        border = palette.line,
+        icon = icon,
+    )
 }
 
 /** 幽灵按钮：透明底 + 1dp 描边。试听、重置、停用这类不推进主流程的操作。 */
@@ -136,23 +157,17 @@ internal fun LilyGhostButton(
     text: String,
 ) {
     val palette = LocalLilyPalette.current
-    OutlinedButton(
+    LilyPillButton(
         onClick = onClick,
+        text = text,
+        container = Color.Transparent,
+        content = if (enabled) palette.ink else palette.ink3,
+        modifier = modifier,
         enabled = enabled,
-        shape = ButtonShape,
-        modifier = modifier.heightIn(min = SizeTokens.touchTarget),
-        border = BorderStroke(SizeTokens.hairline, if (enabled) palette.line2 else palette.line),
-        colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = Color.Transparent,
-            contentColor = palette.ink,
-            disabledContentColor = palette.ink3,
-        ),
-    ) {
-        if (icon != null) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(IconSize.md))
-        }
-        Text(text)
-    }
+        border = if (enabled) palette.line2 else palette.line,
+        icon = icon,
+        minHeight = SizeTokens.touchTarget,
+    )
 }
 
 /** 危险按钮：dangerSoft 底 + onDangerSoft 字。删除、退回、清空这类不可逆操作。 */
@@ -165,23 +180,16 @@ internal fun LilyDangerButton(
     text: String,
 ) {
     val palette = LocalLilyPalette.current
-    Button(
+    LilyPillButton(
         onClick = onClick,
+        text = text,
+        container = if (enabled) palette.dangerSoft else palette.surface2,
+        content = if (enabled) palette.onDangerSoft else palette.ink3,
+        modifier = modifier,
         enabled = enabled,
-        shape = ButtonShape,
-        modifier = modifier.heightIn(min = SizeTokens.touchTarget),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = palette.dangerSoft,
-            contentColor = palette.onDangerSoft,
-            disabledContainerColor = palette.surface2,
-            disabledContentColor = palette.ink3,
-        ),
-    ) {
-        if (icon != null) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(IconSize.md))
-        }
-        Text(text)
-    }
+        icon = icon,
+        minHeight = SizeTokens.touchTarget,
+    )
 }
 
 /**
@@ -279,7 +287,7 @@ internal fun LilyDangerTextButton(
     }
 }
 
-/** 选择胶囊：选中 = 反色实心（accent 底 + accentInk 字），未选中 surface2 底 + ink 字。 */
+/** 选择胶囊：选中 = `accentSoft` 淡底 + `accentOnSoft` 字，未选中 surface2 底 + ink 字。 */
 @Composable
 internal fun LilyChip(
     selected: Boolean,
@@ -299,8 +307,8 @@ internal fun LilyChip(
         colors = FilterChipDefaults.filterChipColors(
             containerColor = palette.surface2,
             labelColor = palette.ink,
-            selectedContainerColor = palette.accent,
-            selectedLabelColor = palette.accentInk,
+            selectedContainerColor = palette.accentSoft,
+            selectedLabelColor = palette.accentOnSoft,
         ),
     )
 }

@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -162,17 +161,12 @@ fun ChatBackgroundSection(
     }
     SettingsGroup("自定义背景") {
         SettingsNote(stringResource(R.string.appearance_bg_hint))
-        // 上传背景是次级动作，走 tonal，不再和上面的选中胶囊抢主按钮。
-        Button(
+        // 上传背景是次级动作，走 surface2，不再和上面的选中胶囊抢主按钮。
+        LilySecondaryButton(
             onClick = { picker.launch("image/*") },
             modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = palette.accentSoft,
-                contentColor = palette.accentOnSoft,
-            ),
-        ) {
-            Text(stringResource(R.string.appearance_image_choose))
-        }
+            text = stringResource(R.string.appearance_image_choose),
+        )
         SettingsNote(
             if (appearance.hasImage) stringResource(R.string.appearance_current_image) else "现在：${appearance.backdrop.label}",
         )

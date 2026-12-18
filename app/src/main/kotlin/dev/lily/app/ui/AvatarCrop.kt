@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -232,10 +231,11 @@ internal fun AvatarCropDialog(
                         onClick = onCancel,
                         colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
                     ) { Text(stringResource(R.string.ui_auto_4d0b4688c7)) }
-                    Button(
+                    LilyButton(
                         onClick = { bitmap?.let { onConfirm(crop(it)) } },
                         enabled = bitmap != null && side > 0f,
-                    ) { Text(stringResource(R.string.ui_auto_a8d6e57a0d)) }
+                        text = stringResource(R.string.ui_auto_a8d6e57a0d),
+                    )
                 }
             }
         }

@@ -14,7 +14,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -114,7 +113,10 @@ internal fun ScenerySection(store: dev.lily.app.media.SceneryStore, name: String
                 modifier = Modifier.fillMaxWidth(),
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Button(onClick = { importer.launch("image/*") }) { Text(stringResource(R.string.ui_auto_55d5580e8f)) }
+            LilyButton(
+                onClick = { importer.launch("image/*") },
+                text = stringResource(R.string.ui_auto_55d5580e8f),
+            )
             Text(
                 if (items.isEmpty()) "" else "${items.size} 张 · ${store.places().size} 个地点",
                 style = MaterialTheme.typography.bodyMedium,

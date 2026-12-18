@@ -31,7 +31,7 @@
 - **文字三级实色**：`ink` 正文、`ink2` 次要、`ink3` 辅助。弱化靠换实色，不靠叠 alpha。
 - **表面栈**按 `bg → surface → surface2 → surface3 → surface4` 递进，靠明度差与 `line` 发丝线立边界。
 - **`accent` 是反色**：亮色里它接近深墨，暗色里它接近白；`accentInk` 是它上面的字。
-  主行动、选中态、关键数值走这一对，不引入第三种色相。
+  主行动与关键数值走这一对；选中态走 `accentSoft` / `accentOnSoft`（见 §5），不抢主按钮
 - **成对给出**：错误块用 `dangerSoft` 底 + `onDangerSoft` 字，气泡用 `bubbleUser/bubbleUserInk`、
   `bubbleAgent/bubbleAgentInk`——暗色下不会出现深底深字。
 - **语义色各管一件事**：`online` 只做图形不做文字；`danger` 一屏最多一次；`gold` 只给收藏。

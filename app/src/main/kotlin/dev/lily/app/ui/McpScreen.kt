@@ -17,7 +17,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -138,10 +137,13 @@ fun McpScreen(graph: AppGraph, onBack: (() -> Unit)? = null) {
                     horizontalArrangement = Arrangement.spacedBy(Space.sm),
                     verticalArrangement = Arrangement.spacedBy(Space.xs),
                 ) {
-                    Button(onClick = {
-                        store.save(selection)
-                        saved = true
-                    }) { Text(stringResource(R.string.settings_save)) }
+                    LilyButton(
+                        onClick = {
+                            store.save(selection)
+                            saved = true
+                        },
+                        text = stringResource(R.string.settings_save),
+                    )
                     OutlinedButton(enabled = !testing, onClick = {
                         testing = true
                         scope.launch {
