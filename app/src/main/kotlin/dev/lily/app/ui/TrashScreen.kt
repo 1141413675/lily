@@ -29,9 +29,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** 保留期，与 LilyRoot 里的清理口径一致。 */
-private const val TRASH_KEEP_MS = 15L * 24L * 60L * 60L * 1000L
-
 private data class TrashEntry(val id: String, val name: String, val deletedAt: Long)
 
 /**
@@ -80,7 +77,7 @@ internal fun TrashScreen(
                         val portrait = graph.conversation(entry.id)?.portrait ?: graph.portrait
                         LilyRow(
                             title = entry.name,
-                            subtitle = "还有 ${remainingDays(entry.deletedAt)} 天",
+                            subtitle = "还有 ${trashRemainingDays(entry.deletedAt)} 天",
                             showChevron = false,
                             leading = {
                                 PortraitAvatar(graph, SizeTokens.avatarLg, store = portrait)
@@ -119,10 +116,4 @@ internal fun TrashScreen(
             onDismiss = { purging = null },
         )
     }
-}
-
-private fun remainingDays(deletedAt: Long?): Int {
-    val since = deletedAt ?: return 0
-    val left = TRASH_KEEP_MS - (System.currentTimeMillis() - since)
-    return ((left + 86_399_999L) / 86_400_000L).toInt().coerceAtLeast(0)
 }

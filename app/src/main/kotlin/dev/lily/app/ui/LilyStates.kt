@@ -32,8 +32,80 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+
+/** 「最近删除」的保留期：启动清理与降级卡共用同一套口径。 */
+internal const val TRASH_KEEP_MS = 15L * 24L * 60L * 60L * 1000L
+
+/** 离彻底清空还有几天：向上取整，到期当天是 0。 */
+internal fun trashRemainingDays(deletedAt: Long?): Int {
+    val since = deletedAt ?: return 0
+    val left = TRASH_KEEP_MS - (System.currentTimeMillis() - since)
+    return ((left + 86_399_999L) / 86_400_000L).toInt().coerceAtLeast(0)
+}
+
+/**
+ * 角色在「最近删除」时，今天 / 聊天 / 动态 / 角色 Hub 四处共用的同一张降级卡。
+ *
+ * 一句话说清状态与剩余天数，只给一个动作：去恢复（一次点击就把时间戳抹掉）。
+ */
+@Composable
+internal fun DeletedAgentCard(
+    name: String,
+    deletedAt: Long?,
+    onRestore: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalLilyPalette.current
+    LilySection {
+        LilyCard(modifier.fillMaxWidth()) {
+            Column(
+                Modifier.fillMaxWidth().padding(Space.xl),
+                verticalArrangement = Arrangement.spacedBy(Space.sm),
+            ) {
+                Text(
+                    "$name 在最近删除里，还有 ${trashRemainingDays(deletedAt)} 天",
+                    color = palette.ink,
+                    fontSize = TypeScale.body.size,
+                    lineHeight = TypeScale.body.line,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    "这期间对话、照片和记忆都还在；到期后才会真正清空。",
+                    color = palette.ink3,
+                    fontSize = TypeScale.caption.size,
+                    lineHeight = TypeScale.caption.line,
+                )
+                LilyButton(
+                    onClick = onRestore,
+                    text = "去恢复",
+                    modifier = Modifier.padding(top = Space.sm),
+                )
+            }
+        }
+    }
+}
+
+/** 整页降级：页头 + 降级卡。角色不在时，聊天与动态只显示这一张卡。 */
+@Composable
+internal fun DeletedAgentScreen(
+    title: String,
+    name: String,
+    deletedAt: Long?,
+    onRestore: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth()) {
+        LilyPageHeader(title = title)
+        DeletedAgentCard(
+            name = name,
+            deletedAt = deletedAt,
+            onRestore = onRestore,
+            modifier = Modifier.padding(top = Space.sm),
+        )
+    }
+}
 
 /**
  * 统一空态：可选图标 + 一句说明 + 可选操作。

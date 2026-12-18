@@ -293,6 +293,17 @@ internal fun SettingsScreen(
                     LilyRow("隐私与安全", icon = Icons.Outlined.Lock, onClick = { router.open(SettingsSubpage.Privacy) })
                 }
             }
+            // 健康入口从「更多设置」搬到一级页：今天页只留步数/睡眠摘要，点摘要进这一页。
+            LilySection("健康与数据") {
+                LilyList {
+                    LilyRow(
+                        stringResource(R.string.settings_health_entry),
+                        value = healthStatus,
+                        icon = Icons.Outlined.MonitorHeart,
+                        onClick = { router.open(SettingsSubpage.Health) },
+                    )
+                }
+            }
             LilySection("高级设置") {
                 LilyList {
                     // 模型、技能、外部服务、设备都在「回音的能力」里；这里只剩系统权限与杂项。
@@ -347,7 +358,6 @@ private fun MoreSettingsScreen(
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             LilySection {
                 LilyList {
-                    LilyRow(stringResource(R.string.settings_health_entry), icon = Icons.Outlined.MonitorHeart, onClick = { onOpen(SettingsSubpage.Health) })
                     LilyRow(stringResource(R.string.settings_safety_entry), icon = Icons.Outlined.Shield, onClick = { onOpen(SettingsSubpage.Safety) })
                     LilyRow(stringResource(R.string.settings_group_storage), icon = Icons.Outlined.Storage, onClick = { onOpen(SettingsSubpage.Storage) })
                     // 版本号直接取 build.gradle.kts 生成的 BuildConfig，不另存一份。

@@ -8,6 +8,7 @@ import dev.lily.app.session.removeItem
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import android.widget.Toast
 import androidx.annotation.StringRes
@@ -60,7 +61,6 @@ import androidx.compose.material.icons.filled.DynamicFeed
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.DynamicFeed
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Spa
 import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -105,11 +105,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 
-/** 内部路由。底栏四个页签：今天 / 聊天 / 生活 / 我的；小家属于角色，从该角色聊天页进入。 */
+/** 内部路由。底栏四个页签：今天 / 聊天 / 动态 / 我的；小家属于角色，从该角色聊天页进入。 */
 enum class Tab(@StringRes val label: Int, val icon: ImageVector) {
     TODAY(R.string.nav_today, Icons.Outlined.WbSunny),
     CHAT(R.string.nav_chat, Icons.AutoMirrored.Outlined.Chat),
-    LIFE(R.string.nav_life, Icons.Outlined.Spa),
+    FEED(R.string.nav_feed, Icons.Outlined.DynamicFeed),
     ME(R.string.nav_me, Icons.Outlined.Person),
 }
 
@@ -145,8 +145,6 @@ fun LilyRoot(graph: AppGraph) {
     var memoryFocus by rememberSaveable { mutableStateOf<String?>(null) }
     // 发布动态时铺满内容区并收起底栏，避免写到一半切走。
     var feedEditing by remember { mutableStateOf(false) }
-    var lifeFeed by rememberSaveable { mutableStateOf(false) }
-    var lifeHealth by rememberSaveable { mutableStateOf(false) }
     // 二级页（记忆/模型/人设等）打开时收起底栏。
     var settingsSubpage by remember { mutableStateOf(false) }
     var meInitialSubpage by remember { mutableStateOf<SettingsSubpage?>(null) }
@@ -205,12 +203,16 @@ fun LilyRoot(graph: AppGraph) {
     fun openContent(next: Tab) {
         // 已经在聊天页又点聊天：保持当前会话，不重建页面。
         conversationId = if (next == Tab.CHAT) conversationId else null
-        lifeFeed = false
-        lifeHealth = false
         editorId = null
         editorBack = null
         memoryFocus = null
         tab = next
+    }
+
+    /** 「最近删除」里的角色：四个入口共用同一个恢复动作，点一下就抹掉时间戳。 */
+    val restoreScope = rememberCoroutineScope()
+    val restorePrimary: () -> Unit = {
+        restoreScope.launch { withContext(Dispatchers.IO) { graph.restoreAgent(AgentDirectory.PRIMARY_ID) } }
     }
 
     fun openConversation(id: String) {
@@ -449,7 +451,15 @@ fun LilyRoot(graph: AppGraph) {
                                 )
                             }
                         } else when (tab) {
-                            Tab.CHAT -> if (conversation != null) {
+                            // 角色在「最近删除」：聊天页与其它三处一样只给同一张降级卡。
+                            Tab.CHAT -> if (primaryState.deletedAt != null) {
+                                DeletedAgentScreen(
+                                    title = stringResource(R.string.nav_chat),
+                                    name = primaryState.persona.nameOr(stringResource(R.string.app_name)),
+                                    deletedAt = primaryState.deletedAt,
+                                    onRestore = restorePrimary,
+                                )
+                            } else if (conversation != null) {
                                 if (roleHomeFor != null) {
                                     RoleHomeScreen(
                                         graph,
@@ -479,6 +489,7 @@ fun LilyRoot(graph: AppGraph) {
                                         onOpenPosts = { openEditor(conversation.id, AgentEditorPage.ROLE_POSTS) },
                                         onOpenAppearanceRefs = { openEditor(conversation.id, AgentEditorPage.ROLE_REFS) },
                                         onOpenMyPersonas = { openEditor(conversation.id, AgentEditorPage.MY_PERSONAS) },
+                                        onRestore = restorePrimary,
                                         onDeleted = {
                                             chatInfoOpen = false
                                             openContent(Tab.CHAT)
@@ -526,6 +537,8 @@ fun LilyRoot(graph: AppGraph) {
                             }
                             Tab.TODAY -> TodayScreen(
                                 graph = graph,
+                                deletedAt = primaryState.deletedAt,
+                                onRestore = restorePrimary,
                                 onOpenChat = { openConversation(AgentDirectory.PRIMARY_ID) },
                                 onOpenHome = {
                                     if (graph.isAgentAvailable(AgentDirectory.PRIMARY_ID)) {
@@ -533,16 +546,26 @@ fun LilyRoot(graph: AppGraph) {
                                         roleHomeFor = AgentDirectory.PRIMARY_ID
                                     }
                                 },
-                                onOpenFeed = { tab = Tab.LIFE; lifeFeed = true },
-                                onOpenHealth = { tab = Tab.LIFE; lifeHealth = true },
+                                onOpenFeed = { openContent(Tab.FEED) },
+                                onOpenHealth = {
+                                    meInitialSubpage = SettingsSubpage.Health
+                                    openContent(Tab.ME)
+                                },
                                 onOpenCalls = { openEditor(AgentDirectory.PRIMARY_ID, AgentEditorPage.CALL_RECORDS) },
                                 onOpenModels = {
                                     meInitialSubpage = SettingsSubpage.Models
                                     openContent(Tab.ME)
                                 },
                             )
-                            Tab.LIFE -> when {
-                                lifeFeed -> FeedScreen(
+                            Tab.FEED -> if (primaryState.deletedAt != null) {
+                                DeletedAgentScreen(
+                                    title = stringResource(R.string.nav_feed),
+                                    name = primaryState.persona.nameOr(stringResource(R.string.app_name)),
+                                    deletedAt = primaryState.deletedAt,
+                                    onRestore = restorePrimary,
+                                )
+                            } else {
+                                FeedScreen(
                                     graph,
                                     focusPostId = feedFocus,
                                     onFocusConsumed = { feedFocus = null },
@@ -560,23 +583,8 @@ fun LilyRoot(graph: AppGraph) {
                                             openContent(Tab.CHAT)
                                         }
                                     },
-                                    onBack = { lifeFeed = false },
-                                )
-                                lifeHealth -> HealthScreen(graph, onBack = { lifeHealth = false })
-                                else -> LifeScreen(
-                                    graph = graph,
-                                    onOpenFeed = { lifeFeed = true },
-                                    onOpenHome = {
-                                        if (graph.isAgentAvailable(AgentDirectory.PRIMARY_ID)) {
-                                            openConversation(AgentDirectory.PRIMARY_ID)
-                                            roleHomeFor = AgentDirectory.PRIMARY_ID
-                                        }
-                                    },
-                                    onOpenMemory = { openEditor(AgentDirectory.PRIMARY_ID, AgentEditorPage.MEMORY) },
-                                    onOpenRelationship = { openEditor(AgentDirectory.PRIMARY_ID, AgentEditorPage.RELATION) },
-                                    onOpenHealth = { lifeHealth = true },
-                                    onOpenCalls = { openEditor(AgentDirectory.PRIMARY_ID, AgentEditorPage.CALL_RECORDS) },
-                                    onOpenDream = { openEditor(AgentDirectory.PRIMARY_ID, AgentEditorPage.DREAM) },
+                                    // 一级页签不再给返回箭头。
+                                    onBack = null,
                                 )
                             }
                             Tab.ME -> SettingsScreen(
@@ -595,8 +603,7 @@ fun LilyRoot(graph: AppGraph) {
         AnimatedVisibility(
             visible = editor == null && !keyboardOpen && !chatInfoOpen &&
                 !(conversation != null && roleHomeFor != null) &&
-                !(tab == Tab.LIFE && (lifeFeed || lifeHealth)) &&
-                !(tab == Tab.LIFE && feedEditing) && !(tab == Tab.ME && settingsSubpage),
+                !(tab == Tab.FEED && feedEditing) && !(tab == Tab.ME && settingsSubpage),
             modifier = Modifier.align(Alignment.BottomCenter),
             enter = fadeIn(enterTween()) + slideInVertically(slideTween()) { it / 3 },
             exit = fadeOut(exitTween()) + slideOutVertically(exitSlideTween()) { it / 3 },

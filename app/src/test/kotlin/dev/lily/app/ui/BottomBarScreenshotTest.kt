@@ -27,7 +27,7 @@ class BottomBarScreenshotTest {
         showSystemUi = false,
     )
 
-    @Test fun feedSelectedLight() = shot(Tab.LIFE, ThemeMode.LIGHT)
+    @Test fun feedSelectedLight() = shot(Tab.FEED, ThemeMode.LIGHT)
 
     @Test fun chatSelectedLight() = shot(Tab.CHAT, ThemeMode.LIGHT)
 

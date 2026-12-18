@@ -72,6 +72,8 @@ internal fun ChatInfoScreen(
     onOpenPosts: () -> Unit,
     onOpenAppearanceRefs: () -> Unit,
     onOpenMyPersonas: () -> Unit,
+    /** 角色在「最近删除」时的恢复动作：和今天、聊天、动态同一个。 */
+    onRestore: () -> Unit,
     onDeleted: () -> Unit,
 ) {
     val palette = LocalLilyPalette.current
@@ -127,6 +129,16 @@ internal fun ChatInfoScreen(
             onBack = { searching = false },
             onPick = { searching = false },
         )
+        return
+    }
+
+    // 角色已经进了「最近删除」：Hub 也只显示同一张降级卡，不给任何可写入口。
+    val deletedAt = primaryState.deletedAt
+    if (deletedAt != null) {
+        LilySubpage(title = "角色", onBack = onBack) {
+            DeletedAgentCard(name = name, deletedAt = deletedAt, onRestore = onRestore)
+            Spacer(Modifier.height(Space.group))
+        }
         return
     }
 
