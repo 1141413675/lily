@@ -231,7 +231,7 @@ internal fun AvatarCropDialog(
                         onClick = onCancel,
                         colors = ButtonDefaults.textButtonColors(contentColor = Color.White),
                     ) { Text(stringResource(R.string.ui_auto_4d0b4688c7)) }
-                    LilyButton(
+                    LilySecondaryButton(
                         onClick = { bitmap?.let { onConfirm(crop(it)) } },
                         enabled = bitmap != null && side > 0f,
                         text = stringResource(R.string.ui_auto_a8d6e57a0d),

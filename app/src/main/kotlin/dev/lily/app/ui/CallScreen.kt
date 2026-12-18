@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -36,7 +35,6 @@ import androidx.compose.material.icons.outlined.MicOff
 import androidx.compose.material.icons.outlined.SwitchCamera
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -367,7 +365,7 @@ internal fun CallScreen(
                         modifier = Modifier.weight(1f),
                         text = stringResource(R.string.call_close),
                     )
-                    OutlinedButton(
+                    LilySecondaryButton(
                         enabled = ready,
                         onClick = {
                             retryOutgoing = true
@@ -376,9 +374,9 @@ internal fun CallScreen(
                                 mic.request()
                             }
                         },
-                        modifier = Modifier.weight(1f).heightIn(min = SizeTokens.rowSingle),
-                        shape = RoundedCornerShape(Radius.pill),
-                    ) { Text(stringResource(R.string.call_retry)) }
+                        modifier = Modifier.weight(1f),
+                        text = stringResource(R.string.call_retry),
+                    )
                 }
             }
         }

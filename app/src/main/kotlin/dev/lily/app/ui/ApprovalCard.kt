@@ -46,8 +46,8 @@ internal fun ApprovalCard(pending: PendingApproval, session: AgentSession) {
             Text(pending.request.prompt, style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.heightIn(max = 110.dp).verticalScroll(rememberScrollState()))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.lg)) {
-                OutlinedButton(onClick = { responding = true; session.answerApproval(ApprovalAnswer(false), pending.id) },
-                    enabled = !responding, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.ui_auto_17021988c2)) }
+                LilySecondaryButton(onClick = { responding = true; session.answerApproval(ApprovalAnswer(false), pending.id) },
+                    enabled = !responding, modifier = Modifier.weight(1f), text = stringResource(R.string.ui_auto_17021988c2))
                 LilyButton(onClick = { approve(ApprovalScope.ONCE) }, enabled = !responding,
                     modifier = Modifier.weight(1f), text = stringResource(R.string.ui_auto_79176103e6))
             }
