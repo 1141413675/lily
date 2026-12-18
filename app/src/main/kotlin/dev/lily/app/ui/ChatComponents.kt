@@ -102,8 +102,8 @@ internal fun ChatHeader(
         Modifier.fillMaxWidth().background(
             Brush.verticalGradient(
                 listOf(
-                    palette.surface.copy(alpha = if (dark) 0.58f else 0.76f),
-                    palette.surface.copy(alpha = if (dark) 0.36f else 0.52f),
+                    palette.surface.copy(alpha = if (dark) 0.42f else 0.52f),
+                    palette.surface.copy(alpha = if (dark) 0.26f else 0.30f),
                 ),
             ),
         ),

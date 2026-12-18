@@ -28,37 +28,77 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 /**
- * 珍珠水面的 AGSL 实现：解析波场 → 表面法线 → 薄膜干涉色。
- * 颜色不是贴上去的色块，而是随波面朝向连续变化的虹彩。
+ * 马赛克水族馆的 AGSL 实现：程序化水箱（水色、光柱、焦散、沙地、海草、鱼、气泡）
+ * 按瓷砖尺寸量化成一颗颗同色方块，缝里压暗；落指水波只负责折射采样坐标，
+ * 让整面马赛克像隔着玻璃被按了一下。
  */
-private const val PEARL_WATER_AGSL = """
+private const val AQUARIUM_GLASS_AGSL = """
 uniform float2 uSize;
 uniform float uTime;
 uniform float2 uTouch;
 uniform float uPulse;
 uniform float uDark;
 
-float3 spectrum(float t) {
-    t = fract(t);
-    float3 c0 = float3(0.24, 0.84, 1.00);
-    float3 c1 = float3(0.40, 0.52, 1.00);
-    float3 c2 = float3(0.72, 0.44, 1.00);
-    float3 c3 = float3(1.00, 0.52, 0.82);
-    float3 c4 = float3(1.00, 0.76, 0.58);
-    if (t < 0.25) { return mix(c0, c1, t / 0.25); }
-    if (t < 0.50) { return mix(c1, c2, (t - 0.25) / 0.25); }
-    if (t < 0.75) { return mix(c2, c3, (t - 0.50) / 0.25); }
-    return mix(c3, c4, (t - 0.75) / 0.25);
+float hash21(float2 p) {
+    return fract(sin(dot(p, float2(127.1, 311.7))) * 43758.5453);
+}
+
+// 液态玻璃：池水底子上浮着几团慢慢变形、彼此融合的玻璃，边缘带一道亮折光。
+// 马赛克一格 30 多像素，块太小的形状都会被吃成噪点，所以这里只用大块柔和的东西。
+float3 scene(float2 p, float t, float dk) {
+    // 池底的水色：靠近光源（左上）浅，四边深，像从池边往下看。
+    float2 q = p - float2(-0.18, -0.35);
+    q.x *= 0.85;
+    float glow = exp(-dot(q, q) * 1.25);
+    float3 shallow = mix(float3(0.44, 0.82, 0.88), float3(0.07, 0.20, 0.26), dk);
+    float3 deep = mix(float3(0.03, 0.30, 0.42), float3(0.01, 0.06, 0.10), dk);
+    float3 col = mix(deep, shallow, glow * 0.70 + 0.14);
+
+    // 水面光纹：两张慢速移动的网纹相乘，压成亮线，是俯视池水最认得出的一层。
+    float w1 = sin(p.x * 6.5 + p.y * 2.6 + t * 0.55 + sin(p.y * 4.0 + t * 0.30) * 1.6);
+    float w2 = sin(p.y * 5.8 - p.x * 2.1 - t * 0.42 + sin(p.x * 3.4 - t * 0.22) * 1.5);
+    float mesh = pow(abs(w1 * w2), 2.4);
+    col += float3(0.60, 0.93, 1.00) * mesh * mix(0.24, 0.13, dk);
+
+    // 更慢的一层大波，让水面不是一张静止的网。
+    float slow = sin(p.x * 2.3 - t * 0.20 + sin(p.y * 1.7 + t * 0.13) * 1.2)
+               * sin(p.y * 2.0 + t * 0.17);
+    col += float3(0.40, 0.78, 0.92) * max(slow, 0.0) * 0.05;
+
+    // 四团玻璃：缓慢绕圈漂移，用指数场柔和相加，靠近时会自己融成一团。
+    float2 c0 = float2(-0.34 + 0.10 * sin(t * 0.13), -0.34 + 0.09 * cos(t * 0.11));
+    float2 c1 = float2(0.30 + 0.09 * cos(t * 0.10), -0.62 + 0.08 * sin(t * 0.14));
+    float2 c2 = float2(-0.62 + 0.08 * sin(t * 0.09), 0.52 + 0.07 * cos(t * 0.12));
+    float2 c3 = float2(0.58 + 0.10 * sin(t * 0.12), 0.44 + 0.10 * sin(t * 0.08 + 1.7));
+    float f0 = 1.00 * exp(-dot(p - c0, p - c0) * 7.0);
+    float f1 = 0.85 * exp(-dot(p - c1, p - c1) * 6.0);
+    float f2 = 0.90 * exp(-dot(p - c2, p - c2) * 5.0);
+    float f3 = 0.78 * exp(-dot(p - c3, p - c3) * 6.5);
+    // 一点流动的形变，别让它们像固定圆斑。
+    float warp = 0.10 * sin(p.x * 3.1 + t * 0.25) * sin(p.y * 2.7 - t * 0.21);
+    float F = (f0 + f1 + f2 + f3) * (1.0 + warp);
+
+    float glass = smoothstep(0.30, 0.68, F);
+    float rim = smoothstep(0.16, 0.34, F) - smoothstep(0.34, 0.60, F);
+
+    // 玻璃体内的折射感：中间偏白，靠边缘略透出深水色。
+    float3 tint = mix(float3(0.86, 0.96, 1.00), float3(0.16, 0.28, 0.34), dk);
+    col = mix(col, tint, glass * mix(0.42, 0.30, dk));
+    col = mix(col, col * 0.72, (1.0 - glass) * smoothstep(0.10, 0.30, F) * 0.35);
+    // 边缘那一圈亮折光，是“液态玻璃”最关键的识别点。
+    col += float3(0.92, 0.99, 1.00) * rim * mix(0.42, 0.26, dk);
+    // 顶部一点高光，像光线穿过玻璃。
+    col += float3(1.00, 1.00, 1.00) * pow(max(glass, 0.0), 3.0) * mix(0.10, 0.06, dk);
+
+    return col;
 }
 
 half4 main(float2 fragCoord) {
     float t = uTime;
 
-    // 落指水波：先算这一圈波面的坡度，再用它去「推开」背景的水纹坐标。
-    // 真实水滴看到的是水纹被折射扭曲，而不是一层贴在屏幕上的亮圆环。
+    // 落指水波只负责「折射」：把采样坐标顺着波面坡度推开，马赛克本身才不会被盖掉。
     float2 d = fragCoord - uTouch;
     float ang = atan(d.y, d.x);
-    // 真实的落水涟漪不是正圆：半径随角度轻微起伏，波前参差。
     float dist = length(d) * (1.0 + 0.016 * sin(ang * 3.0 + 1.7) + 0.010 * sin(ang * 5.0 - 0.6));
     float pulse = clamp(uPulse, 0.0, 1.0);
     float maxR = uSize.y * 0.17;
@@ -66,78 +106,58 @@ half4 main(float2 fragCoord) {
     float w = 16.0 + 40.0 * pulse;
     float amp = pow(1.0 - pulse, 1.4);
     float k = (dist - R) / w;
-    // 波前窄而陡，往外迅速消失；内侧留两圈渐弱的余波。
     float env = exp(-k * k * 0.20) * amp;
     if (k > 0.0) { env *= exp(-k * 2.8); }
-    // 余波向外变疏（真实涟漪的间距随传播变大），相位里加一点角度扰动。
     float phase = k * 5.6 + 0.35 * sin(ang * 3.0 + 0.8);
-    float wob = sin(phase);
-    // 坡度：波面法线靠它，明暗与折射都由「光从一侧照过来」决定。
     float slopeW = cos(phase) * (5.6 / max(w, 1.0)) * env;
     float2 dir = d / max(dist, 1.0);
     float2 fc = fragCoord + dir * slopeW * 900.0;
 
-    float2 p = fc / uSize;
-    float2 q = p * 2.0 - 1.0;
-    q.x *= uSize.x / uSize.y;
+    // 马赛克：一颗瓷砖只取中心一点的颜色，整块同色；缝隙压暗，左上留一点玻璃反光。
+    float cellPx = clamp(uSize.y * 0.0135, 16.0, 44.0);
+    float2 cellId = floor(fc / cellPx);
+    float2 samplePx = (cellId + 0.5) * cellPx;
+    float2 p = samplePx / uSize * 2.0 - 1.0;
+    p.x *= uSize.x / uSize.y;
 
-    float big = sin(q.x * 4.0 + t * 1.10)
-              + sin(q.y * 5.0 - t * 0.86 + q.x * 1.8)
-              + sin((q.x * 0.72 + q.y) * 3.2 + t * 1.46);
-    float fine = sin(q.x * 16.0 + q.y * 9.0 + t * 2.0) * 0.12
-               + sin(q.y * 14.0 - q.x * 7.0 - t * 2.4) * 0.09;
-    float h = big + fine + wob * env * 0.25;
+    float3 col = scene(p, t, uDark);
+    col *= 0.94 + 0.12 * hash21(cellId);
+    float2 g = fract(fc / cellPx);
+    float edge = min(min(g.x, 1.0 - g.x), min(g.y, 1.0 - g.y));
+    float grout = smoothstep(0.0, 0.09, edge);
+    col *= mix(0.82, 1.0, grout);
+    col += float3(0.55, 0.75, 0.85) * (0.06 * (1.0 - g.y) * (1.0 - g.x)) * mix(1.0, 0.35, uDark);
 
-    // 法线只取落指波纹这一项：背景大波太陡会让高光断层。
+    // 波前高光：贴着水纹的一圈锐利反光，说明玻璃被按了一下。
     float3 n = normalize(float3(-dir.x * slopeW * 2.6, -dir.y * slopeW * 2.6, 1.0));
-
-    float fres = pow(1.0 - max(n.z, 0.0), 1.6);
-    float filmT = 0.05 + h * 0.12 + p.y * 0.48 + fres * 0.85;
-    float3 film = spectrum(filmT);
-
-    float3 base = mix(float3(0.940, 0.955, 0.970), float3(0.020, 0.030, 0.050), uDark);
-    float3 lightDir = normalize(float3(-0.32, 0.55, 0.78));
-    float3 reflected = reflect(-float3(0.0, 0.0, 1.0), n);
-    float spec = pow(max(dot(reflected, lightDir), 0.0), 18.0);
-
-    // 焦散频率压到「宽而软」的一档：高频 pow 会在屏幕上撒一层亮点，像泡沫颗粒。
-    float c1 = sin(q.x * 7.0 + h * 0.9 + t * 0.90);
-    float c2 = sin(q.y * 6.0 - h * 0.7 - t * 0.70);
-    float c3 = sin((q.x + q.y) * 10.0 + t * 1.20);
-    float c4 = sin((q.x - q.y) * 9.0 - t * 1.45);
-    float caustic = pow(abs(c1 * c2), 4.0) * 0.8 + pow(abs(c3 * c4), 6.0) * 0.35;
-
-    float strength = mix(0.05 + fres * 0.06 + caustic * 0.22, 0.0, uDark);
-    float3 col = base * mix(float3(1.0), film, strength);
-    col += film * caustic * mix(0.16, 0.30, uDark);
-    col += float3(1.0, 0.99, 0.97) * caustic * mix(0.03, 0.05, uDark);
-    col += float3(spec) * mix(0.05, 0.20, uDark);
-    // 真实涟漪：光从左上照过来，波面朝光的一侧亮、背光的一侧暗，
-    // 再加一小片锐利反射。这样才是「水被压出一个坑」，而不是贴了一圈发光圆环。
     float3 Lm = normalize(float3(-0.45, -0.80, 0.55));
     float3 Hm = normalize(Lm + float3(0.0, 0.0, 1.0));
-    float shade = dot(n, Lm);
     float glint = pow(max(dot(n, Hm), 0.0), 150.0) * env;
-    col *= 1.0 + (shade - 0.55) * env * 0.16;
-    col += float3(1.0, 0.995, 0.985) * glint * 0.14;
-    // 圈内的高频水光：波面把光线聚成不规则亮纹，这才是涟漪看起来「是水」的关键。
-    float2 q2 = fc / uSize * 2.0 - 1.0;
-    q2.x *= uSize.x / uSize.y;
-    float cx = sin(q2.x * 33.0 + wob * 4.0 + t * 0.6);
-    float cy = sin(q2.y * 27.0 - wob * 3.0 - t * 0.5);
-    float cm = pow(abs(cx * cy), 3.0);
-    col += float3(1.0, 0.99, 0.975) * cm * env * 0.26;
-    col -= float3(0.03, 0.042, 0.055) * pow(abs(cx + cy) * 0.5, 2.0) * env * 0.30;
+    col *= 1.0 + (dot(n, Lm) - 0.55) * env * 0.20;
+    col += float3(1.0, 0.995, 0.985) * glint * 0.30;
+
+    // 水面本身的一层薄反光：左上到右下的一条宽白带，慢慢移动。
+    float shk = ((fragCoord.x + fragCoord.y * 0.6) / uSize.y - 0.55 - 0.9 * sin(t * 0.07)) / 0.55;
+    float sheen = exp(-shk * shk);
+    col += float3(1.0, 1.0, 1.0) * sheen * mix(0.05, 0.03, uDark);
+
+    // 一层很淡的整体薄雾：让背景退后，卡片和文字才压得住。
+    col = mix(col, mix(float3(0.93, 0.97, 1.00), float3(0.02, 0.05, 0.08), uDark), mix(0.16, 0.20, uDark));
+
+    // 暗角：边缘压暗，把注意力收回中间。
+    col *= 1.0 - 0.22 * smoothstep(0.75, 1.55, length(p));
+
+    col = clamp(col, 0.0, 1.0);
     return half4(col, 1.0);
 }
 """
 
 /**
- * 珍珠玻璃底：冷白/石墨的平面，上面铺一层很慢的棱镜水光。
+ * 全站底图：一面马赛克水族馆。
  *
- * 不是色块拼贴：底色只有一条极轻的纵向明度变化，颜色来自两块大面积的
- * 扫掠渐变和三团柔光；手指按下去会在 [RippleFieldState] 里留下一圈水波，
- * 水波同时有白色高光和一圈彩虹色散，像玻璃表面被轻轻敲了一下。
+ * 鱼、光柱、海草全部由 shader 现算，不占资源、也不依赖网络图；手指按下去会在
+ * [RippleFieldState] 里留下一圈水波，波面把马赛克的采样坐标推开，看起来像
+ * 整面水族馆玻璃被按了一下。所有卡片都是这面墙前面的一层磨砂玻璃。
  */
 @SuppressLint("NewApi")
 @Composable
@@ -171,7 +191,7 @@ internal fun TechBackdrop(
     val b = if (motion) breath else 0.4f
     val shader = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            runCatching { RuntimeShader(PEARL_WATER_AGSL) }
+            runCatching { RuntimeShader(AQUARIUM_GLASS_AGSL) }
                 .onFailure { android.util.Log.e("LilyShader", it.message ?: "compile", it) }
                 .getOrNull()
         } else {

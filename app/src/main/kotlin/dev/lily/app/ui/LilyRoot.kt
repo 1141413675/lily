@@ -734,7 +734,11 @@ internal fun BottomBar(
             // 悬浮底栏下面垫一层暖色渐隐，滚动内容从栏后经过时不会留下半截文字。
             .background(
                 Brush.verticalGradient(
-                    listOf(Color.Transparent, palette.bg.copy(alpha = 0.94f), palette.bg),
+                    listOf(
+                        Color.Transparent,
+                        palette.surface.copy(alpha = 0.45f),
+                        palette.surface.copy(alpha = 0.72f),
+                    ),
                 ),
             )
             .padding(top = Space.xxl)

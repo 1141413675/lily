@@ -933,10 +933,14 @@ private fun EmptyChatPrompt(
             Spacer(Modifier.height(Space.sm))
             Text(
                 "在「我的 → 模型与接口」填好地址和 Key，就能开始。",
-                color = palette.ink3,
+                color = palette.ink2,
                 fontSize = TypeScale.caption.size,
                 lineHeight = TypeScale.caption.line,
                 textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(Radius.md))
+                    .background(palette.surface2)
+                    .padding(horizontal = Space.lg, vertical = Space.sm),
             )
         } else {
             Spacer(Modifier.height(Space.sm))

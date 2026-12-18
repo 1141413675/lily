@@ -240,9 +240,9 @@ internal fun ChatInput(
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        palette.surface.copy(alpha = if (darkBar) 0.52f else 0.72f),
-                        palette.surface.copy(alpha = if (darkBar) 0.82f else 0.96f),
-                        palette.surface,
+                        palette.surface.copy(alpha = if (darkBar) 0.40f else 0.52f),
+                        palette.surface.copy(alpha = if (darkBar) 0.66f else 0.80f),
+                        palette.surface.copy(alpha = if (darkBar) 0.80f else 0.92f),
                     ),
                 ),
             )

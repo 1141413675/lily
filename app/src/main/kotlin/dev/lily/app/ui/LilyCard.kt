@@ -30,8 +30,9 @@ internal fun LilyCard(
 ) {
     val palette = LocalLilyPalette.current
     val dark = palette.isDark
-    val top = palette.surface.copy(alpha = if (dark) 0.74f else 0.90f)
-    val bottom = palette.surface.copy(alpha = if (dark) 0.82f else 0.80f)
+    // 磨砂玻璃：面本身半透明，靠上缘一条更亮的高光和发丝边立住，而不是靠不透明底色。
+    val top = palette.surface.copy(alpha = if (dark) 0.62f else 0.74f)
+    val bottom = palette.surface.copy(alpha = if (dark) 0.52f else 0.60f)
     Box(
         modifier
             .shadow(
@@ -44,7 +45,7 @@ internal fun LilyCard(
             .background(Brush.verticalGradient(listOf(top, bottom)), shape)
             .border(
                 SizeTokens.hairline,
-                Color.White.copy(alpha = if (dark) 0.10f else 0.85f),
+                Color.White.copy(alpha = if (dark) 0.16f else 0.88f),
                 shape,
             ),
     ) {
