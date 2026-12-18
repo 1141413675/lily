@@ -15,13 +15,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -30,7 +28,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
@@ -51,8 +48,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImagePainter
@@ -61,118 +56,14 @@ import dev.lily.app.AppGraph
 import dev.lily.app.R
 import dev.lily.app.feed.FeedStore
 import dev.lily.app.persona.AgentDirectory
-import dev.lily.app.persona.Voices
 import dev.lily.app.portrait.AppearanceRefsStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.time.LocalDate
-
-/**
- * 角色设置：角色局部设置的总入口。
- *
- * 人设、声音、口头禅、背景都属于单个角色，不放在「我的」；破坏性操作留在人设页里。
- * 主页上放不下的照片、动态和外貌参考图也收在这里。
- */
-@Composable
-internal fun RoleSettingsScreen(
-    graph: AppGraph,
-    conversationId: String,
-    onBack: () -> Unit,
-    onOpenPersona: () -> Unit,
-    onOpenVoice: () -> Unit,
-    onOpenCatchphrases: () -> Unit,
-    onOpenBackground: () -> Unit,
-    onOpenCompanionship: () -> Unit,
-    onOpenPhotos: () -> Unit,
-    onOpenPosts: () -> Unit,
-    onOpenAppearanceRefs: () -> Unit,
-) {
-    val palette = LocalLilyPalette.current
-    val conversation = remember(conversationId) { graph.conversation(conversationId) }
-    val settings by remember(conversationId, conversation) {
-        conversation?.effectiveSettings ?: graph.conversation(AgentDirectory.PRIMARY_ID)!!.effectiveSettings
-    }.collectAsStateWithLifecycle()
-    val profile = settings.persona
-    val name = profile.nickname.trim().ifBlank { stringResource(R.string.app_name) }
-    val relationship = conversation?.relationship?.state?.collectAsStateWithLifecycle()?.value
-    val catchphraseStore = remember(conversationId) { graph.catchphrasesFor(conversationId) }
-    val catchphrases by catchphraseStore.entries.collectAsStateWithLifecycle()
-    val posts by graph.feedStore.posts.collectAsStateWithLifecycle()
-    val herPosts = remember(posts) { posts.filter { it.author == FeedStore.AUTHOR_HER } }
-    val album = remember(posts, conversation) { roleAlbum(conversation, posts) }
-    val refsStore = conversation?.appearanceRefs ?: graph.appearanceRefs
-    val refs by refsStore.refs.collectAsStateWithLifecycle()
-    val voiceLabel = remember(profile.voice) {
-        Voices.of(profile.voice.trim())?.label?.substringBeforeLast(" ").orEmpty().ifBlank { "默认" }
-    }
-
-    LilySubpage(title = "角色设置", onBack = onBack) {
-        LilySection {
-            LilyCard(Modifier.fillMaxWidth()) {
-                Row(
-                    Modifier.fillMaxWidth().padding(Space.xl),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(Space.xl),
-                ) {
-                    PortraitAvatar(graph, SizeTokens.avatarProfile, store = conversation?.portrait ?: graph.portrait)
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            name,
-                            color = palette.ink,
-                            fontSize = TypeScale.headline.size,
-                            lineHeight = TypeScale.headline.line,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            profile.bio.trim().ifBlank { "还没写一句话" },
-                            color = palette.ink3,
-                            fontSize = TypeScale.caption.size,
-                            lineHeight = TypeScale.caption.line,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 2.dp),
-                        )
-                    }
-                }
-            }
-        }
-
-        LilySection {
-            LilyList {
-                LilyRow("人设", onClick = onOpenPersona)
-                LilyRow("声音", value = voiceLabel, onClick = onOpenVoice)
-                LilyRow("口头禅", value = "${catchphrases.count { it.enabled }} 句", onClick = onOpenCatchphrases)
-                LilyRow("背景", onClick = onOpenBackground)
-            }
-        }
-
-        LilySection {
-            LilyList {
-                LilyRow(
-                    "陪伴",
-                    value = relationship?.let { "第 ${it.daysKnown(LocalDate.now())} 天" },
-                    onClick = onOpenCompanionship,
-                )
-            }
-        }
-
-        LilySection("回音的相册") {
-            LilyList {
-                LilyRow("照片", value = "${album.size} 张", onClick = onOpenPhotos)
-                LilyRow("回音的动态", value = "${herPosts.size} 条", onClick = onOpenPosts)
-                LilyRow("外貌参考图", value = "${refs.size} 张", onClick = onOpenAppearanceRefs)
-            }
-        }
-        Spacer(Modifier.height(Space.group))
-    }
-}
 
 /** 回音的照片：自己生成的图 + 回音动态里的配图。用户在聊天里发给回音的图不属于回音。 */
-private fun roleAlbum(
+internal fun roleAlbum(
     conversation: AppGraph.Conversation?,
     posts: List<FeedStore.Post>,
 ): List<String> {

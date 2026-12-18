@@ -114,8 +114,8 @@ enum class Tab(@StringRes val label: Int, val icon: ImageVector) {
 }
 
 private enum class AgentEditorPage {
-    PERSONA, VOICE, VOICE_CLONE, VOICE_RECORD, COMPANIONSHIP, RELATION, MEMORY, DREAM, CALL_RECORDS,
-    ROLE_SETTINGS, ROLE_PHOTOS, ROLE_POSTS, ROLE_REFS, BACKGROUND, CATCHPHRASES,
+    PERSONA, VOICE, VOICE_CLONE, VOICE_RECORD, RELATION, MEMORY, DREAM, CALL_RECORDS,
+    ROLE_PHOTOS, ROLE_POSTS, ROLE_REFS, BACKGROUND, CATCHPHRASES,
     MY_PERSONAS, MY_PERSONA_EDIT,
 }
 
@@ -387,23 +387,6 @@ fun LilyRoot(graph: AppGraph) {
                                     onBack = ::closeEditorPage,
                                     onDone = ::closeEditorPage,
                                 )
-                                AgentEditorPage.COMPANIONSHIP -> CompanionshipScreen(
-                                    graph = graph,
-                                    conversation = editor,
-                                    onBack = ::closeEditorPage,
-                                    onOpenRelationship = {
-                                        openEditor(editor.id, AgentEditorPage.RELATION, from = AgentEditorPage.COMPANIONSHIP)
-                                    },
-                                    onOpenMemory = {
-                                        openEditor(editor.id, AgentEditorPage.MEMORY, from = AgentEditorPage.COMPANIONSHIP)
-                                    },
-                                    onOpenCallRecords = {
-                                        openEditor(editor.id, AgentEditorPage.CALL_RECORDS, from = AgentEditorPage.COMPANIONSHIP)
-                                    },
-                                    onOpenDream = {
-                                        openEditor(editor.id, AgentEditorPage.DREAM, from = AgentEditorPage.COMPANIONSHIP)
-                                    },
-                                )
                                 AgentEditorPage.RELATION -> RelationshipScreen(
                                     conversation = editor,
                                     onBack = ::closeEditorPage,
@@ -425,35 +408,6 @@ fun LilyRoot(graph: AppGraph) {
                                     conversation = editor,
                                     onBack = ::closeEditorPage,
                                     onCallBack = { openVoiceCall(editor.id) },
-                                )
-                                AgentEditorPage.ROLE_SETTINGS -> RoleSettingsScreen(
-                                    graph = graph,
-                                    conversationId = editor.id,
-                                    onBack = ::closeEditorPage,
-                                    onOpenPersona = {
-                                        openEditor(editor.id, AgentEditorPage.PERSONA, from = AgentEditorPage.ROLE_SETTINGS)
-                                    },
-                                    onOpenVoice = {
-                                        openEditor(editor.id, AgentEditorPage.VOICE, from = AgentEditorPage.ROLE_SETTINGS)
-                                    },
-                                    onOpenCatchphrases = {
-                                        openEditor(editor.id, AgentEditorPage.CATCHPHRASES, from = AgentEditorPage.ROLE_SETTINGS)
-                                    },
-                                    onOpenBackground = {
-                                        openEditor(editor.id, AgentEditorPage.BACKGROUND, from = AgentEditorPage.ROLE_SETTINGS)
-                                    },
-                                    onOpenCompanionship = {
-                                        openEditor(editor.id, AgentEditorPage.COMPANIONSHIP, from = AgentEditorPage.ROLE_SETTINGS)
-                                    },
-                                    onOpenPhotos = {
-                                        openEditor(editor.id, AgentEditorPage.ROLE_PHOTOS, from = AgentEditorPage.ROLE_SETTINGS)
-                                    },
-                                    onOpenPosts = {
-                                        openEditor(editor.id, AgentEditorPage.ROLE_POSTS, from = AgentEditorPage.ROLE_SETTINGS)
-                                    },
-                                    onOpenAppearanceRefs = {
-                                        openEditor(editor.id, AgentEditorPage.ROLE_REFS, from = AgentEditorPage.ROLE_SETTINGS)
-                                    },
                                 )
                                 AgentEditorPage.ROLE_PHOTOS -> RolePhotosScreen(
                                     graph = graph,
@@ -501,11 +455,9 @@ fun LilyRoot(graph: AppGraph) {
                                         graph,
                                         conversationId = roleHomeFor!!,
                                         onBack = { roleHomeFor = null },
-                                        onOpenCompanionship = { openEditor(roleHomeFor!!, AgentEditorPage.COMPANIONSHIP) },
                                         onOpenMemory = { openEditor(roleHomeFor!!, AgentEditorPage.MEMORY) },
                                         onOpenCallRecords = { openEditor(roleHomeFor!!, AgentEditorPage.CALL_RECORDS) },
                                         onOpenDream = { openEditor(roleHomeFor!!, AgentEditorPage.DREAM) },
-                                        onOpenRoleSettings = { openEditor(roleHomeFor!!, AgentEditorPage.ROLE_SETTINGS) },
                                         onOpenPosts = { openEditor(roleHomeFor!!, AgentEditorPage.ROLE_POSTS) },
                                     )
                                 } else if (chatInfoOpen) {
@@ -513,13 +465,19 @@ fun LilyRoot(graph: AppGraph) {
                                         graph,
                                         conversation = conversation,
                                         onBack = { chatInfoOpen = false },
-                                        // 只看和只改分开：主页留在聊天信息这一层之上，返回回到聊天信息。
+                                        // 卡进只读主页；设置项全部留在 Hub 里，直达各自的二级页。
                                         onOpenHome = { roleHomeFor = conversation.id },
-                                        onOpenRoleSettings = { openEditor(conversation.id, AgentEditorPage.ROLE_SETTINGS) },
-                                        onOpenCompanionship = { openEditor(conversation.id, AgentEditorPage.COMPANIONSHIP) },
-                                        onOpenMemory = { openEditor(conversation.id, AgentEditorPage.MEMORY) },
-                                        onOpenAppearance = { openEditor(conversation.id, AgentEditorPage.BACKGROUND) },
+                                        onOpenPersona = { openEditor(conversation.id, AgentEditorPage.PERSONA) },
+                                        onOpenVoice = { openEditor(conversation.id, AgentEditorPage.VOICE) },
                                         onOpenCatchphrases = { openEditor(conversation.id, AgentEditorPage.CATCHPHRASES) },
+                                        onOpenBackground = { openEditor(conversation.id, AgentEditorPage.BACKGROUND) },
+                                        onOpenRelation = { openEditor(conversation.id, AgentEditorPage.RELATION) },
+                                        onOpenMemory = { openEditor(conversation.id, AgentEditorPage.MEMORY) },
+                                        onOpenDream = { openEditor(conversation.id, AgentEditorPage.DREAM) },
+                                        onOpenCallRecords = { openEditor(conversation.id, AgentEditorPage.CALL_RECORDS) },
+                                        onOpenPhotos = { openEditor(conversation.id, AgentEditorPage.ROLE_PHOTOS) },
+                                        onOpenPosts = { openEditor(conversation.id, AgentEditorPage.ROLE_POSTS) },
+                                        onOpenAppearanceRefs = { openEditor(conversation.id, AgentEditorPage.ROLE_REFS) },
                                         onOpenMyPersonas = { openEditor(conversation.id, AgentEditorPage.MY_PERSONAS) },
                                         onDeleted = {
                                             chatInfoOpen = false
@@ -538,7 +496,8 @@ fun LilyRoot(graph: AppGraph) {
                                         openContent(Tab.ME)
                                     },
                                     onOpenAgentSettings = { openEditor(conversation.id) },
-                                    onOpenCompanionship = { openEditor(conversation.id, AgentEditorPage.COMPANIONSHIP) },
+                                    // 陪伴页并进角色 Hub：这个入口收敛到 Hub，不再单独开中间页。
+                                    onOpenCompanionship = { chatInfoOpen = true },
                                     onOpenHome = { roleHomeFor = conversation.id },
                                     onVoiceCall = { openVoiceCall(conversation.id) },
                                     onVideoCall = { openVideoCall(conversation.id) },

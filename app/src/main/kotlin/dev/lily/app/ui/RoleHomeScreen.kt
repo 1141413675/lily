@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,22 +47,22 @@ private enum class HomeTab(val label: String) {
 }
 
 /**
- * 角色主页：日程优先。
+ * 角色主页：只读。
  *
  * 头部是头像卡（名字、一句话、在线点、陪伴天数/记忆/今日时段三条统计），
  * 下面是日程 / 动态 / 记忆三分类：默认看今天的六时段时间线，此刻那段高亮。
  * 通话记录与做梦收在页面末尾，不占主视线。
+ *
+ * 这里只有「返回」：设置项全部归角色 Hub，主页不再给入口。
  */
 @Composable
 internal fun RoleHomeScreen(
     graph: AppGraph,
     conversationId: String,
     onBack: () -> Unit,
-    onOpenCompanionship: () -> Unit,
     onOpenMemory: () -> Unit,
     onOpenCallRecords: () -> Unit,
     onOpenDream: () -> Unit,
-    onOpenRoleSettings: () -> Unit,
     onOpenPosts: () -> Unit,
 ) {
     val palette = LocalLilyPalette.current
@@ -105,16 +103,8 @@ internal fun RoleHomeScreen(
     LilySubpage(
         title = "角色主页",
         onBack = onBack,
-        action = {
-            LilyIconButton(
-                icon = Icons.Outlined.Settings,
-                contentDescription = "角色设置",
-                onClick = onOpenRoleSettings,
-                iconSize = IconSize.md,
-            )
-        },
     ) {
-        // 头部：头像卡 + 统计 + 两个操作按钮
+        // 头部：头像卡 + 统计
         LilySection {
             LilyCard {
                 Row(
@@ -175,22 +165,6 @@ internal fun RoleHomeScreen(
                     StatItem(
                         label = "今日",
                         value = "${plan?.blocks?.size ?: 0} 个时段",
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-
-                Row(
-                    Modifier.fillMaxWidth().padding(start = Space.xl, end = Space.xl, bottom = Space.xl),
-                    horizontalArrangement = Arrangement.spacedBy(Space.lg),
-                ) {
-                    LilySecondaryButton(
-                        onClick = onOpenCompanionship,
-                        text = "陪伴与通话",
-                        modifier = Modifier.weight(1f),
-                    )
-                    LilySecondaryButton(
-                        onClick = onOpenRoleSettings,
-                        text = "角色设置",
                         modifier = Modifier.weight(1f),
                     )
                 }
