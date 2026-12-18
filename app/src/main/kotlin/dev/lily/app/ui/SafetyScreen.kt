@@ -92,7 +92,7 @@ fun SafetyScreen(graph: AppGraph, onBack: () -> Unit) {
                 Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = Space.sm),
                 contentAlignment = Alignment.CenterStart,
             ) {
-                SpinningArc(description = null)
+                SpinningArc(description = "正在读取安全记录")
             }
         }
         LazyColumn(
@@ -144,7 +144,7 @@ private fun RefusalSection(graph: AppGraph) {
                 Text(
                     stringResource(R.string.settings_refusal_title),
                     Modifier.weight(1f),
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = MaterialTheme.typography.titleMedium,
                     color = palette.ink,
                 )
                 TextButton(

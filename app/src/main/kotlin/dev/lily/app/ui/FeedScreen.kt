@@ -329,7 +329,7 @@ fun FeedScreen(
             },
     ) {
         Column(Modifier.fillMaxSize()) {
-            // 一级页用大标题（display 28）：和二级页的 22 拉开层级。
+            // 一级页用大标题（display 32）：和二级页的 16 拉开层级。
             LilyPageHeader(
                 title = "动态",
                 onBack = onBack,

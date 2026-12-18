@@ -22,7 +22,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
@@ -96,7 +95,7 @@ internal fun LilyList(
 }
 
 /**
- * 列表行：单行 52dp，带副标题 64dp；标题 15、值与副标题 13。
+ * 列表行：单行 52dp，带副标题 64dp；标题 16、值与副标题 14。
  *
  * 危险操作用 [danger] 把标题染成危险色；不给值也不给箭头时传 [showChevron] = false。
  */
@@ -115,8 +114,6 @@ internal fun LilyRow(
     leading: (@Composable () -> Unit)? = null,
     /** 行首图标；给了 icon 就自动画成中性瓦片，给了 [leading] 则优先用 leading。 */
     icon: ImageVector? = null,
-    /** 保留旧调用点；瓦片已经统一成中性色，不再按这个值上色。 */
-    @Suppress("UNUSED_PARAMETER") iconTint: Color = Prism.cyan,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val palette = LocalLilyPalette.current

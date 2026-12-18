@@ -60,17 +60,17 @@ internal fun LifeScreen(
             LifeTodayCard(graph, onOpenHome = onOpenHome, onOpenFeed = onOpenFeed)
             LilySection("一起生活") {
                 LilyList {
-                    LilyRow("动态", value = "回音今天发了什么", icon = Icons.Outlined.DynamicFeed, iconTint = Prism.cyan, onClick = onOpenFeed)
-                    LilyRow("回音的日程", value = "今天怎么过", icon = Icons.Outlined.CalendarMonth, iconTint = Prism.violet, onClick = onOpenHome)
-                    LilyRow("关系", value = "相识天数与相处方式", icon = Icons.Outlined.FavoriteBorder, iconTint = Prism.pink, onClick = onOpenRelationship)
-                    LilyRow("记忆", value = "回音记住的事", icon = Icons.Outlined.AutoStories, iconTint = Prism.peach, onClick = onOpenMemory)
+                    LilyRow("动态", value = "回音今天发了什么", icon = Icons.Outlined.DynamicFeed, onClick = onOpenFeed)
+                    LilyRow("回音的日程", value = "今天怎么过", icon = Icons.Outlined.CalendarMonth, onClick = onOpenHome)
+                    LilyRow("关系", value = "相识天数与相处方式", icon = Icons.Outlined.FavoriteBorder, onClick = onOpenRelationship)
+                    LilyRow("记忆", value = "回音记住的事", icon = Icons.Outlined.AutoStories, onClick = onOpenMemory)
                 }
             }
             LilySection("身体与日子") {
                 LilyList {
-                    LilyRow("健康", value = "步数、睡眠与心率", icon = Icons.Outlined.MonitorHeart, iconTint = Prism.mint, onClick = onOpenHealth)
-                    LilyRow("通话记录", value = "听过的每一句", icon = Icons.Outlined.Call, iconTint = Prism.cyan, onClick = onOpenCalls)
-                    LilyRow("做梦", value = "夜里整理白天的事", icon = Icons.Outlined.Bedtime, iconTint = Prism.violet, onClick = onOpenDream)
+                    LilyRow("健康", value = "步数、睡眠与心率", icon = Icons.Outlined.MonitorHeart, onClick = onOpenHealth)
+                    LilyRow("通话记录", value = "听过的每一句", icon = Icons.Outlined.Call, onClick = onOpenCalls)
+                    LilyRow("做梦", value = "夜里整理白天的事", icon = Icons.Outlined.Bedtime, onClick = onOpenDream)
                 }
             }
         }

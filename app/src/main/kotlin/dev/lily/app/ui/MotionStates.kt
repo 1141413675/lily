@@ -92,8 +92,8 @@ internal fun PulsingDots(
     color: Color = LocalLilyPalette.current.ink2,
     dotSize: Dp = 6.dp,
     gap: Dp = 4.dp,
-    /** 无障碍朗读用的说明；调用方应给出「正在……」的完整句子。 */
-    description: String? = null,
+    /** 无障碍朗读用的说明；必填，给「正在……」的完整句子。 */
+    description: String,
 ) {
     val motion = LocalMotionEnabled.current
     val transition = rememberInfiniteTransition(label = "dots")
@@ -106,7 +106,7 @@ internal fun PulsingDots(
     // 系统关闭动画时三个点停在中间帧，不再闪。
     val shown = if (motion) phase else 0f
     Row(
-        modifier = modifier.semantics { if (description != null) contentDescription = description },
+        modifier = modifier.semantics { contentDescription = description },
         horizontalArrangement = Arrangement.spacedBy(gap),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -137,7 +137,8 @@ internal fun SpinningArc(
     color: Color = LocalLilyPalette.current.accent,
     size: Dp = 16.dp,
     strokeWidth: Dp = 2.dp,
-    description: String? = null,
+    /** 无障碍朗读用的说明；必填，给「正在……」的完整句子。 */
+    description: String,
 ) {
     val motion = LocalMotionEnabled.current
     val transition = rememberInfiniteTransition(label = "arc")
@@ -150,7 +151,7 @@ internal fun SpinningArc(
     Canvas(
         modifier
             .size(size)
-            .semantics { if (description != null) contentDescription = description },
+            .semantics { contentDescription = description },
     ) {
         val stroke = strokeWidth.toPx()
         val inset = stroke / 2f

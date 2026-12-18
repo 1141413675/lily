@@ -55,16 +55,9 @@ import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Extension
-import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PhotoLibrary
-import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Timer
-import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -274,12 +267,11 @@ internal fun SettingsScreen(
                         stringResource(R.string.settings_models_entry),
                         value = if (stored.configured) "已配置" else "未配置",
                         icon = Icons.Outlined.AutoAwesome,
-                        iconTint = Prism.cyan,
                         onClick = { router.open(SettingsSubpage.Models) },
                     )
-                    LilyRow(stringResource(R.string.settings_skills_entry), icon = Icons.Outlined.AutoAwesome, iconTint = Prism.mint, onClick = { router.open(SettingsSubpage.Skills) })
-                    LilyRow(stringResource(R.string.settings_services_entry), icon = Icons.Outlined.Hub, iconTint = Prism.violet, onClick = { router.open(SettingsSubpage.Mcp) })
-                    LilyRow(stringResource(R.string.settings_device_entry), value = deviceStatus, icon = Icons.Outlined.PhoneAndroid, iconTint = Prism.mint, onClick = { router.open(SettingsSubpage.Device) })
+                    LilyRow(stringResource(R.string.settings_skills_entry), icon = Icons.Outlined.AutoAwesome, onClick = { router.open(SettingsSubpage.Skills) })
+                    LilyRow(stringResource(R.string.settings_services_entry), icon = Icons.Outlined.Hub, onClick = { router.open(SettingsSubpage.Mcp) })
+                    LilyRow(stringResource(R.string.settings_device_entry), value = deviceStatus, icon = Icons.Outlined.PhoneAndroid, onClick = { router.open(SettingsSubpage.Device) })
                 }
             }
             LilySection("聊天与外观") {
@@ -288,18 +280,17 @@ internal fun SettingsScreen(
                         stringResource(R.string.settings_group_dialog),
                         value = stringResource(stored.replyMode.label()),
                         icon = Icons.Outlined.ChatBubbleOutline,
-                        iconTint = Prism.cyan,
                         onClick = { router.open(SettingsSubpage.Dialogue) },
                     )
                     // 明暗与背景都在「主题」里——拆成两个栏目会让用户以为它们各管各的。
-                    LilyRow("主题", value = stored.appearance.mode.label, icon = Icons.Outlined.Palette, iconTint = Prism.violet, onClick = { router.open(SettingsSubpage.Appearance) })
-                    LilyRow("最近删除", icon = Icons.Outlined.DeleteOutline, iconTint = Prism.peach, onClick = { router.open(SettingsSubpage.Trash) })
+                    LilyRow("主题", value = stored.appearance.mode.label, icon = Icons.Outlined.Palette, onClick = { router.open(SettingsSubpage.Appearance) })
+                    LilyRow("最近删除", icon = Icons.Outlined.DeleteOutline, onClick = { router.open(SettingsSubpage.Trash) })
                 }
             }
             LilySection("陪伴与隐私") {
                 LilyList {
-                    LilyRow("使用与陪伴", icon = Icons.Outlined.FavoriteBorder, iconTint = Prism.mint, onClick = { router.open(SettingsSubpage.Wellbeing) })
-                    LilyRow("隐私与安全", icon = Icons.Outlined.Lock, iconTint = Prism.violet, onClick = { router.open(SettingsSubpage.Privacy) })
+                    LilyRow("使用与陪伴", icon = Icons.Outlined.FavoriteBorder, onClick = { router.open(SettingsSubpage.Wellbeing) })
+                    LilyRow("隐私与安全", icon = Icons.Outlined.Lock, onClick = { router.open(SettingsSubpage.Privacy) })
                 }
             }
             LilySection("高级设置") {
@@ -330,7 +321,7 @@ internal fun SettingsScreen(
                             }
                         },
                     )
-                    LilyRow("更多设置", icon = Icons.Outlined.Tune, iconTint = Prism.pink, onClick = { router.open(SettingsSubpage.More) })
+                    LilyRow("更多设置", icon = Icons.Outlined.Tune, onClick = { router.open(SettingsSubpage.More) })
                 }
             }
             // 滚到底时最后一行会钻进底部导航底下：留出整条导航高度（含手势区与栏内留白）。
@@ -356,11 +347,11 @@ private fun MoreSettingsScreen(
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             LilySection {
                 LilyList {
-                    LilyRow(stringResource(R.string.settings_health_entry), icon = Icons.Outlined.MonitorHeart, iconTint = Prism.cyan, onClick = { onOpen(SettingsSubpage.Health) })
-                    LilyRow(stringResource(R.string.settings_safety_entry), icon = Icons.Outlined.Shield, iconTint = Prism.pink, onClick = { onOpen(SettingsSubpage.Safety) })
-                    LilyRow(stringResource(R.string.settings_group_storage), icon = Icons.Outlined.Storage, iconTint = Prism.peach, onClick = { onOpen(SettingsSubpage.Storage) })
+                    LilyRow(stringResource(R.string.settings_health_entry), icon = Icons.Outlined.MonitorHeart, onClick = { onOpen(SettingsSubpage.Health) })
+                    LilyRow(stringResource(R.string.settings_safety_entry), icon = Icons.Outlined.Shield, onClick = { onOpen(SettingsSubpage.Safety) })
+                    LilyRow(stringResource(R.string.settings_group_storage), icon = Icons.Outlined.Storage, onClick = { onOpen(SettingsSubpage.Storage) })
                     // 版本号直接取 build.gradle.kts 生成的 BuildConfig，不另存一份。
-                    LilyRow("检查更新", value = BuildConfig.VERSION_NAME, icon = Icons.Outlined.SystemUpdate, iconTint = Prism.cyan, onClick = { onOpen(SettingsSubpage.Update) })
+                    LilyRow("检查更新", value = BuildConfig.VERSION_NAME, icon = Icons.Outlined.SystemUpdate, onClick = { onOpen(SettingsSubpage.Update) })
                 }
             }
             Spacer(Modifier.height(Space.xxl))
@@ -524,8 +515,8 @@ internal fun FieldLabel(label: String, content: @Composable () -> Unit) {
     ) {
         Text(
             label,
-            style = MaterialTheme.typography.headlineMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
+            color = LocalLilyPalette.current.ink2,
         )
         content()
     }

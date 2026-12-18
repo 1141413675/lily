@@ -103,10 +103,13 @@ internal fun LilyEmptyState(
 
 /** 统一错误态：说明 + 可选「重试」，与空态同一骨架，图标用危险色。 */
 @Composable
-internal fun LilyErrorState(    text: String,
+internal fun LilyErrorState(
+    text: String,
     modifier: Modifier = Modifier,
     onRetry: (() -> Unit)? = null,
     card: Boolean = false,
+    /** 覆盖默认的「重试」文案；替代路径（如「去配置」）在这里改。 */
+    retryLabel: String? = null,
 ) {
     val palette = LocalLilyPalette.current
     val content: @Composable ColumnScope.() -> Unit = {
@@ -123,7 +126,9 @@ internal fun LilyErrorState(    text: String,
             textAlign = TextAlign.Center,
         )
         if (onRetry != null) {
-            TextButton(onClick = onRetry, modifier = Modifier.tapTarget()) { Text(stringResource(R.string.ui_auto_e2d53a6d3a)) }
+            TextButton(onClick = onRetry, modifier = Modifier.tapTarget()) {
+                Text(retryLabel ?: stringResource(R.string.ui_auto_e2d53a6d3a))
+            }
         }
     }
     if (card) {

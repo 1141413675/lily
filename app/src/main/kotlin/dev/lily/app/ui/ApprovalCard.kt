@@ -42,7 +42,7 @@ internal fun ApprovalCard(pending: PendingApproval, session: AgentSession) {
     Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.large,
         modifier = Modifier.fillMaxWidth().padding(Space.lg).semantics { liveRegion = LiveRegionMode.Assertive }) {
         Column(Modifier.padding(Space.xl), verticalArrangement = Arrangement.spacedBy(Space.lg)) {
-            Text(stringResource(R.string.ui_auto_969133a39c), style = MaterialTheme.typography.headlineMedium)
+            Text(stringResource(R.string.ui_auto_969133a39c), style = MaterialTheme.typography.titleMedium)
             Text(pending.request.prompt, style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.heightIn(max = 110.dp).verticalScroll(rememberScrollState()))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.lg)) {

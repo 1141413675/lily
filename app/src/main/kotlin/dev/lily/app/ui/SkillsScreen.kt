@@ -244,7 +244,7 @@ fun SkillsScreen(graph: AppGraph, onBack: (() -> Unit)? = null) {
         if (state.loading) {
             // §8：不知道要多久的忙用转圈弧，不造新的进度条动效。
             Column(Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = Space.sm)) {
-                SpinningArc(description = null)
+                SpinningArc(description = "正在读取技能")
             }
         }
         if (!state.loading && state.skills.isEmpty()) {

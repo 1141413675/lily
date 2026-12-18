@@ -404,6 +404,11 @@ fun InlineError(text: String, modifier: Modifier = Modifier) {
 /**
  * 破坏性操作统一二次确认：标题 + 后果说明 + 危险色确认，取消固定用「取消」。
  * 不可恢复的操作要在 [text] 里写清楚「无法恢复」。
+ *
+ * [running] 为 true 时确认按钮置灰并写「…中」，用于写操作在途；
+ * [error] 让失败原因留在弹窗里，配合 [dismissOnConfirm] = false 使用。
+ * 默认值暂保持 `dismissOnConfirm = true`（与现有调用点行为一致），
+ * 逐页迁移到「失败留在弹窗」时再按页显式传 false。
  */
 @Composable
 fun ConfirmDangerDialog(
@@ -416,14 +421,15 @@ fun ConfirmDangerDialog(
     dismissOnConfirm: Boolean = true,
     confirmEnabled: Boolean = true,
     error: String? = null,
+    running: Boolean = false,
 ) {
     LilyConfirmDialog(
         title = title,
         text = text,
-        confirmLabel = confirmLabel,
+        confirmLabel = if (running) "${confirmLabel}中…" else confirmLabel,
         danger = true,
         dismissOnConfirm = dismissOnConfirm,
-        confirmEnabled = confirmEnabled,
+        confirmEnabled = confirmEnabled && !running,
         error = error,
         onConfirm = onConfirm,
         onDismiss = onDismiss,

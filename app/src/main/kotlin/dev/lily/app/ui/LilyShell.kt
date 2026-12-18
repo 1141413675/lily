@@ -37,7 +37,7 @@ import androidx.compose.ui.unit.dp
 import dev.lily.app.R
 
 /**
- * 二级页顶栏：高度 56，标题绝对居中 17sp/600，不受两侧按钮数量影响。
+ * 二级页顶栏：高度 56，标题绝对居中，走 headline 16sp/600，不受两侧按钮数量影响。
  *
  * 标题左右各留 56dp（一个按钮的宽度）；两侧各有两个按钮时传 [wide]，留 104dp。
  * 返回键热区 48dp、图标 20dp。底部一条发丝线。
@@ -87,31 +87,34 @@ internal fun LilyTopBar(
                     Spacer(Modifier.width(SizeTokens.touchTarget))
                 }
             }
-            Column(
-                Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = if (wide) 104.dp else 56.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    title,
-                    color = palette.ink,
-                    fontSize = TypeScale.headline.size,
-                    lineHeight = TypeScale.headline.line,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.semantics { heading() },
-                )
-                if (subtitle != null) {
+            // 空标题不渲染节点：留给只放动作的顶栏，避免读屏念一个空标题。
+            if (title.isNotBlank()) {
+                Column(
+                    Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = if (wide) 104.dp else 56.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
                     Text(
-                        subtitle,
-                        color = palette.ink3,
-                        fontSize = TypeScale.caption.size,
-                        lineHeight = TypeScale.caption.line,
+                        title,
+                        color = palette.ink,
+                        fontSize = TypeScale.headline.size,
+                        lineHeight = TypeScale.headline.line,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.semantics { heading() },
                     )
+                    if (subtitle != null) {
+                        Text(
+                            subtitle,
+                            color = palette.ink3,
+                            fontSize = TypeScale.caption.size,
+                            lineHeight = TypeScale.caption.line,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }
@@ -139,7 +142,7 @@ internal fun LilyTopBar(
 /**
  * 一级页大标题：会话、动态、我的共用。
  *
- * 标题走 display 30sp/600，高度固定 64，左对齐到页面 20dp；
+ * 标题走 display 32sp/600，高度固定 64，左对齐到页面 20dp；
  * 一级页和二级页在字号上就分得开，不靠加粗和色块。
  */
 @Composable

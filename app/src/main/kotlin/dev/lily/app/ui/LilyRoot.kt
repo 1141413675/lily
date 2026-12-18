@@ -105,7 +105,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 
-/** 内部路由。底栏只展示聊天 / 动态 / 我的；小家属于角色，从该角色聊天页进入。 */
+/** 内部路由。底栏四个页签：今天 / 聊天 / 生活 / 我的；小家属于角色，从该角色聊天页进入。 */
 enum class Tab(@StringRes val label: Int, val icon: ImageVector) {
     TODAY(R.string.nav_today, Icons.Outlined.WbSunny),
     CHAT(R.string.nav_chat, Icons.AutoMirrored.Outlined.Chat),
@@ -719,7 +719,7 @@ private fun PersistenceBanner(modifier: Modifier = Modifier) {
     }
 }
 
-/** 聊天、动态、我的共用主导航：图标加一行文字，选中态由颜色表达。 */
+/** 聊天、今天、生活、我的共用主导航：图标加一行文字，选中态由颜色表达。 */
 @Composable
 internal fun BottomBar(
     current: Tab,
@@ -727,11 +727,11 @@ internal fun BottomBar(
     chatUnread: Boolean = false,
 ) {
     val palette = LocalLilyPalette.current
-    // 悬浮胶囊：从页面底边浮起来，和内容之间留一条暖色呼吸；阴影很轻，不做玻璃拟物的脏边。
+    // 悬浮胶囊：从页面底边浮起来，和内容之间留一条呼吸；阴影很轻，不做玻璃拟物的脏边。
     val shape = RoundedCornerShape(Radius.sheet)
     Box(
         Modifier.fillMaxWidth()
-            // 悬浮底栏下面垫一层暖色渐隐，滚动内容从栏后经过时不会留下半截文字。
+            // 悬浮底栏下面垫一层渐隐，滚动内容从栏后经过时不会留下半截文字。
             .background(
                 Brush.verticalGradient(
                     listOf(
