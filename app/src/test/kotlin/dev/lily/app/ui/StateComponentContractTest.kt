@@ -42,7 +42,9 @@ class StateComponentContractTest {
     private fun declaration(text: String, name: String): String {
         val start = text.indexOf("fun $name(")
         assertTrue("找不到函数声明 $name", start >= 0)
-        return text.substring(start, start + balanced(text, start + "fun $name".length).length)
+        val params = balanced(text, start + "fun $name".length)
+        // 偏移要带上 `fun $name` 本身，否则会把结尾截掉一段。
+        return text.substring(start, start + "fun $name".length + params.length)
     }
 
     /** 取所有调用点（跳过 `fun` 声明），用于检查实参。 */

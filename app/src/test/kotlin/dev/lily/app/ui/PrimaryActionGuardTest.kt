@@ -47,7 +47,34 @@ class PrimaryActionGuardTest {
         val start = text.indexOf("fun $name(")
         assertTrue("找不到函数声明 $name", start >= 0)
         val params = balanced(text, start + "fun $name".length)
-        return text.substring(start, start + params.length)
+        // 偏移要带上 `fun $name` 本身，否则会把结尾截掉一段。
+        return text.substring(start, start + "fun $name".length + params.length)
+    }
+
+    /** 取函数声明 + 实现体：颜色、高度这些 token 都写在体里，只看签名取不到。 */
+    private fun implementation(text: String, name: String): String {
+        val head = declaration(text, name)
+        val start = text.indexOf(head)
+        val bodyOpen = text.indexOf('{', start + head.length)
+        if (bodyOpen < 0) return head
+        return head + balancedBraces(text, bodyOpen)
+    }
+
+    /** 取从 [open] 处花括号开始的配平片段。 */
+    private fun balancedBraces(text: String, open: Int): String {
+        var depth = 0
+        var index = open
+        while (index < text.length) {
+            when (text[index]) {
+                '{' -> depth++
+                '}' -> {
+                    depth--
+                    if (depth == 0) return text.substring(open, index + 1)
+                }
+            }
+            index++
+        }
+        return text.substring(open)
     }
 
     @Test
@@ -75,7 +102,7 @@ class PrimaryActionGuardTest {
     @Test
     fun `主按钮走 accent 与 accentInk 且不写字面色值`() {
         val text = source("LilyControls.kt")
-        val button = declaration(text, "LilyButton")
+        val button = implementation(text, "LilyButton")
         assertTrue("LilyButton 的容器色应是 palette.accent", button.contains("palette.accent"))
         assertTrue("LilyButton 的字色应是 palette.accentInk", button.contains("palette.accentInk"))
         assertFalse("LilyButton 里不应出现字面色值", button.contains("Color(0x"))
@@ -83,14 +110,14 @@ class PrimaryActionGuardTest {
 
     @Test
     fun `次按钮降为 surface2 与发丝线`() {
-        val secondary = declaration(source("LilyControls.kt"), "LilySecondaryButton")
+        val secondary = implementation(source("LilyControls.kt"), "LilySecondaryButton")
         assertTrue("LilySecondaryButton 的容器色应是 palette.surface2", secondary.contains("palette.surface2"))
         assertTrue("LilySecondaryButton 应带发丝线", secondary.contains("border = palette.line"))
     }
 
     @Test
     fun `选中胶囊降为 accentSoft 而不是实心主色`() {
-        val chip = declaration(source("LilyControls.kt"), "LilyChip")
+        val chip = implementation(source("LilyControls.kt"), "LilyChip")
         assertTrue("LilyChip 选中底应是 palette.accentSoft", chip.contains("selectedContainerColor = palette.accentSoft"))
         assertTrue("LilyChip 选中字应是 palette.accentOnSoft", chip.contains("selectedLabelColor = palette.accentOnSoft"))
         assertFalse("LilyChip 选中不应再用实心 accent", chip.contains("selectedContainerColor = palette.accent,"))
@@ -99,7 +126,7 @@ class PrimaryActionGuardTest {
     @Test
     fun `主按钮视觉高度 52dp 且热区不小于 48dp`() {
         val text = source("LilyControls.kt")
-        val pill = declaration(text, "LilyPillButton")
+        val pill = implementation(text, "LilyPillButton")
         assertTrue("药丸骨架应按 minHeight 设最小高度", pill.contains("heightIn(min = minHeight)"))
         assertTrue("主按钮的高度默认值应是 52dp", pill.contains("minHeight: Dp = 52.dp"))
 
@@ -114,13 +141,13 @@ class PrimaryActionGuardTest {
         listOf("LilyGhostButton", "LilyDangerButton").forEach { name ->
             assertTrue(
                 "$name 应显式用 SizeTokens.touchTarget 兜住 48dp 热区",
-                declaration(text, name).contains("minHeight = SizeTokens.touchTarget"),
+                implementation(text, name).contains("minHeight = SizeTokens.touchTarget"),
             )
         }
         listOf("LilyButton", "LilySecondaryButton").forEach { name ->
             assertFalse(
                 "$name 不应把高度压到 52dp 以下",
-                declaration(text, name).contains("minHeight = "),
+                implementation(text, name).contains("minHeight = "),
             )
         }
     }

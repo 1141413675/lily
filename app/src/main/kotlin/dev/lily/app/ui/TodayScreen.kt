@@ -126,7 +126,7 @@ internal fun TodayScreen(
                                     fontWeight = FontWeight.SemiBold,
                                 )
                                 Text(
-                                    "连上之后$name才能开口",
+                                    "连上之后${name}才能开口",
                                     color = palette.ink2,
                                     fontSize = TypeScale.caption.size,
                                     lineHeight = TypeScale.caption.line,

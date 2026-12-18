@@ -153,8 +153,11 @@ internal val LoadState<*>.isLoading: Boolean
 internal fun WriteState.isBusy(): Boolean = this is WriteState.Running
 
 /** 计数、时长等未知值统一走这里，禁止页面自己写 0。 */
-internal fun metric(value: Int?, unit: String = ""): String =
-    if (value == null) "—" else "$value$unit"
+internal fun metric(value: Int?, unit: String = ""): String = when {
+    value == null -> "—"
+    unit.isEmpty() -> "$value"
+    else -> "$value $unit"
+}
 
 /** 权限行右侧的值文案。 */
 internal val PermissionState.valueLabel: String
