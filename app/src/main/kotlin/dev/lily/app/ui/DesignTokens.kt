@@ -12,9 +12,9 @@ import androidx.compose.ui.unit.sp
 /**
  * 设计 token 的唯一来源。
  *
- * 全站只有中性灰阶，色相只出现在三处且必须和功能对应：
- * 在线与已完成（绿）、危险与未读（红）、已点赞与收藏（红/金）。
- * 强调靠反色，不靠色相；层级靠留白、字号和发丝线，不靠色块与阴影。
+ * 珍珠白玻璃 + 棱镜微光：亮色是带冷调的珍珠白，暗色是石墨黑；
+ * 主行动用「反色」而不是彩色块，彩虹只出现在水波、玻璃边光和转场里，
+ * 层级靠半透明玻璃面、发丝高光、大圆角与慢速流动的光，而不是色块和网格。
  */
 data class LilyPalette(
     /** 当前是不是暗色主题。 */
@@ -61,62 +61,61 @@ data class TypeToken(val size: TextUnit, val line: TextUnit)
 
 object DesignTokens {
     val light = LilyPalette(
-        bg = Color(0xFFF9F9F9),
+        bg = Color(0xFFF5F7FA),
         surface = Color(0xFFFFFFFF),
-        surface2 = Color(0xFFF3F3F3),
-        surface3 = Color(0xFFEEEEEE),
-        surface4 = Color(0xFFE8E8E8),
-        ink = Color(0xFF111111),
-        ink2 = Color(0xFF555555),
-        ink3 = Color(0xFF696969),
-        line = Color(0xFFE4E4E4),
-        line2 = Color(0xFFB0B0B0),
-        accent = Color(0xFF111111),
-        accentInk = Color(0xFFFFFFFF),
-        accentSoft = Color(0xFFF5F5F5),
-        accentOnSoft = Color(0xFF111111),
-        // 用户气泡比设计稿的 #111 略浅一档：让白色按压波纹可见，也保留黑白倒挂的关系。
-        bubbleUser = Color(0xFF2B2B30),
-        bubbleUserInk = Color(0xFFFFFFFF),
-        bubbleAgent = Color(0xFFF5F5F5),
-        bubbleAgentInk = Color(0xFF111111),
-        online = Color(0xFF2E8B57),
-        danger = Color(0xFFB3261E),
-        dangerSoft = Color(0xFFFBECEA),
-        onDangerSoft = Color(0xFF8C1D18),
-        like = Color(0xFFE5484D),
-        gold = Color(0xFFC26A00),
-        goldInk = Color(0xFF8F5A00),
+        surface2 = Color(0xFFEDF0F5),
+        surface3 = Color(0xFFE1E6EC),
+        surface4 = Color(0xFFD4DBE3),
+        ink = Color(0xFF0F1318),
+        ink2 = Color(0xFF4A545F),
+        ink3 = Color(0xFF68737E),
+        line = Color(0xFFDDE3EA),
+        line2 = Color(0xFFC4CDD6),
+        accent = Color(0xFF11161C),
+        accentInk = Color(0xFFF7F9FC),
+        accentSoft = Color(0xFFE9EDF2),
+        accentOnSoft = Color(0xFF11161C),
+        bubbleUser = Color(0xFF151A20),
+        bubbleUserInk = Color(0xFFF7F9FC),
+        bubbleAgent = Color(0xFFF9FBFD),
+        bubbleAgentInk = Color(0xFF0F1318),
+        online = Color(0xFF2C7A58),
+        danger = Color(0xFFB83A3A),
+        dangerSoft = Color(0xFFFBE8E8),
+        onDangerSoft = Color(0xFF8A2222),
+        like = Color(0xFFC03F5C),
+        gold = Color(0xFF9A6B1F),
+        goldInk = Color(0xFF7E5718),
         scrim = Color(0x66000000),
     )
 
     val dark = LilyPalette(
         isDark = true,
-        bg = Color(0xFF0E0E0E),
-        surface = Color(0xFF131313),
-        surface2 = Color(0xFF1F1F1F),
-        surface3 = Color(0xFF2A2A2A),
-        surface4 = Color(0xFF353535),
-        ink = Color(0xFFF2F2F2),
-        ink2 = Color(0xFFB0B0B0),
-        ink3 = Color(0xFF8C8C8C),
-        line = Color(0xFF2A2A2A),
-        line2 = Color(0xFF4A4A4A),
-        accent = Color(0xFFF2F2F2),
-        accentInk = Color(0xFF0A0A0A),
-        accentSoft = Color(0xFF1A1A1A),
-        accentOnSoft = Color(0xFFF2F2F2),
-        bubbleUser = Color(0xFFF2F2F2),
-        bubbleUserInk = Color(0xFF0A0A0A),
-        bubbleAgent = Color(0xFF1A1A1A),
-        bubbleAgentInk = Color(0xFFF2F2F2),
-        online = Color(0xFF5FBF8F),
-        danger = Color(0xFFE0736B),
-        dangerSoft = Color(0xFF2E1A19),
-        onDangerSoft = Color(0xFFF2C6C2),
-        like = Color(0xFFFF6369),
-        gold = Color(0xFFF5A524),
-        goldInk = Color(0xFFF5A524),
+        bg = Color(0xFF06080C),
+        surface = Color(0xFF0E1218),
+        surface2 = Color(0xFF161B22),
+        surface3 = Color(0xFF1F262F),
+        surface4 = Color(0xFF29313B),
+        ink = Color(0xFFF4F7FA),
+        ink2 = Color(0xFFA7B1BB),
+        ink3 = Color(0xFF78838E),
+        line = Color(0xFF232A33),
+        line2 = Color(0xFF353E49),
+        accent = Color(0xFFF4F7FA),
+        accentInk = Color(0xFF0A0D11),
+        accentSoft = Color(0xFF232A32),
+        accentOnSoft = Color(0xFFF4F7FA),
+        bubbleUser = Color(0xFFEDF1F5),
+        bubbleUserInk = Color(0xFF0A0D11),
+        bubbleAgent = Color(0xFF1A1F26),
+        bubbleAgentInk = Color(0xFFF4F7FA),
+        online = Color(0xFF6BD89A),
+        danger = Color(0xFFFF7373),
+        dangerSoft = Color(0xFF3A1719),
+        onDangerSoft = Color(0xFFFFC6C6),
+        like = Color(0xFFFF86A4),
+        gold = Color(0xFFE9C27B),
+        goldInk = Color(0xFFE9C27B),
         scrim = Color(0x99000000),
     )
 
@@ -131,6 +130,17 @@ object DesignTokens {
  * 相对上一版（30/22/17/15/13/12）的实际变化：大标题 30→32、小节标题 17→16、
  * 正文 15→16、说明 13→14，其余不变——都是 M3 官方值，正文变大一档后更好读。
  */
+/** 棱镜色：只出现在水波、玻璃边光和转场里，不承担任何文字/按钮语义。 */
+object Prism {
+    val cyan = Color(0xFF42D9FF)
+    val blue = Color(0xFF6C8CFF)
+    val violet = Color(0xFFB183FF)
+    val pink = Color(0xFFFF87C8)
+    val peach = Color(0xFFFFB277)
+    val mint = Color(0xFF67FFC6)
+    val all = listOf(cyan, blue, violet, pink, peach, mint)
+}
+
 object TypeScale {
     // Display 57 / 45 / 36
     val displayLarge = TypeToken(57.sp, 64.sp)
@@ -205,18 +215,18 @@ object Space {
     val imageGap = 2.dp
 }
 
-/** 圆角：按钮与输入框 8、中卡 12、卡片与对话框 16、气泡 18（贴角 6）、底部弹层 24。 */
+/** 圆角：按钮与输入框 14、中卡 16、卡片 20、气泡 20（贴角 6）、底部弹层 28。 */
 object Radius {
     /** 图片小件、卡面图元：比 sm 再紧一档，只给贴图边缘用。 */
     val xs = 4.dp
     val sm = 8.dp
-    val md = 12.dp
-    val lg = 16.dp
+    val md = 14.dp
+    val lg = 20.dp
     /** 等距房间与画框的取景框：比 lg 紧一档，之前有 8 处在用裸值 14。 */
     val panel = 14.dp
-    val bubble = 18.dp
+    val bubble = 20.dp
     val bubbleTail = 6.dp
-    val sheet = 24.dp
+    val sheet = 28.dp
     /** 等距场景的取景容器：场景画布专用，跟 UI 卡片不是一回事。 */
     val stage = 20.dp
     /** 全屏弹层；M3 的 extraLarge。 */

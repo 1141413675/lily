@@ -63,19 +63,37 @@ fun MyProfileSection(
     val oneLine = profile.personality.trim().lineSequence().firstOrNull()?.trim().orEmpty()
         .ifBlank { profile.lifestyle.trim().lineSequence().firstOrNull()?.trim().orEmpty() }
 
-    // 我是谁：与下面每一节同构的列表行，不做成卡片。
-    // 大圆头像 + 姓名 + 整宽按钮会把这页读成「个人主页」，而这一页是账号入口。
-    LilyList {
-        LilyRow(
-            name,
-            subtitle = oneLine.ifBlank { "编辑我的资料" },
-            onClick = onOpen,
-            leading = {
-                Box(Modifier.size(44.dp).clip(CircleShape)) {
-                    PortraitAvatar(graph, 44.dp, store = graph.myAvatar)
-                }
-            },
-        )
+    // 我是谁：一张轻卡，头像和名字先立住，再往下才是设置分组。
+    LilyCard(Modifier.fillMaxWidth().pressClickable(pressedScale = 0.99f, onClick = onOpen)) {
+        Row(
+            Modifier.fillMaxWidth().padding(Space.xl),
+            horizontalArrangement = Arrangement.spacedBy(Space.lg),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.size(64.dp).clip(CircleShape)) {
+                PortraitAvatar(graph, 64.dp, store = graph.myAvatar)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                Text(
+                    name,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = LocalLilyPalette.current.ink,
+                )
+                Text(
+                    oneLine.ifBlank { "编辑我的资料" },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = LocalLilyPalette.current.ink2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                Icons.Outlined.ChevronRight,
+                contentDescription = null,
+                tint = LocalLilyPalette.current.ink3,
+                modifier = Modifier.size(IconSize.lg),
+            )
+        }
     }
 }
 

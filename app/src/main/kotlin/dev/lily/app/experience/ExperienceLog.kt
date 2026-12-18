@@ -54,7 +54,7 @@ object EventAction {
     /** 有机会开口，但这次决定不说。 */
     const val PROACTIVE_SILENT = "proactive_silent"
 
-    /** 有机会开口，但用户正在对话/刚发过消息，她决定先让路等一等。 */
+    /** 有机会开口，但用户正在对话/刚发过消息，回音决定先让路等一等。 */
     const val PROACTIVE_WAIT = "proactive_wait"
 
     /** 决定开口并真的发出去了。 */

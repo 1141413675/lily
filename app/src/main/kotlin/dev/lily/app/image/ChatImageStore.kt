@@ -5,7 +5,7 @@ import java.io.File
 import java.util.UUID
 
 /**
- * 她主动发图落盘：生成图只写应用私有目录 `<files>/images`。
+ * 回音主动发图落盘：生成图只写应用私有目录 `<files>/images`。
  * 复用聊天里出现过的图、图库兜底都只记录路径，不复制文件，不重复占空间。
  *
  * 不限生成次数：费用由用户自己的方舟账号承担，这里只保留分享冷却与磁盘清理。
@@ -40,8 +40,8 @@ class ChatImageStore(private val dir: File, private val now: () -> Long = System
     }
 
     /**
-     * 生成过的图，最新的在前。主页相册用它——这些是她自己拍/自己生成的，
-     * 不包含用户在聊天里发给她的照片。
+     * 生成过的图，最新的在前。主页相册用它——这些是回音自己拍/自己生成的，
+     * 不包含用户在聊天里发给回音的照片。
      */
     @Synchronized
     fun listGenerated(): List<String> {

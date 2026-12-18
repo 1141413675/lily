@@ -109,7 +109,7 @@ internal fun CallScreen(
     graph: AppGraph,
     conversation: AppGraph.Conversation,
     startOutgoing: Boolean,
-    /** 视频通话：接通后自动打开「给她看」的镜头；角色不会出画面。 */
+    /** 视频通话：接通后自动打开「给回音看」的镜头；角色不会出画面。 */
     startWithCamera: Boolean = false,
     onOutgoingHandled: () -> Unit,
     onMinimize: () -> Unit,

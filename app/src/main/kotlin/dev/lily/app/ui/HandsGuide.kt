@@ -96,7 +96,7 @@ fun HandsGuide(graph: AppGraph) {
                 Text(stringResource(R.string.ui_auto_e8d14d1808), style = MaterialTheme.typography.titleLarge)
                 Spacer(Modifier.height(Space.lg))
                 Text(
-                    "打开 Lily 的无障碍服务，才能看到当前屏幕，替你点按、上下滑动和输入。" +
+                    "打开回音的无障碍服务，才能看到当前屏幕，替你点按、上下滑动和输入。" +
                         "看到的内容只发给你在设置里填的那个模型。",
                     style = MaterialTheme.typography.bodyMedium,
                 )

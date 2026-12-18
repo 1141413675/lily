@@ -25,7 +25,7 @@ object HeartImpulseRules {
      * 一条用户消息带来的脉冲。
      *
      * 返回 null 只用于空文本；普通话题也会给一个很小的扰动，
-     * 让「她在被说话」这件事有一点体温。
+     * 让「回音在被说话」这件事有一点体温。
      */
     fun classify(text: String): HeartImpulse? {
         val value = text.trim()

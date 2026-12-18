@@ -111,7 +111,7 @@ private class DreamViewModel(private val conversation: AppGraph.Conversation) : 
     }
 }
 
-/** 夜里：不是任务队列，是「她昨晚想了什么」的清晨一页。 */
+/** 夜里：不是任务队列，是「回音昨晚想了什么」的清晨一页。 */
 @Composable
 internal fun DreamScreen(conversation: AppGraph.Conversation, onBack: () -> Unit) {
     val vm = viewModel(key = "dream-${conversation.id}") { DreamViewModel(conversation) }

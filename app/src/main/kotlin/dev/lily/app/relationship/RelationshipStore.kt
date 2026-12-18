@@ -121,7 +121,7 @@ class RelationshipStore(
     suspend fun removeTopic(topic: OpenTopic) = update { it.copy(openTopics = it.openTopics - topic) }
 
     /**
-     * 她自己在聊天里挖到的一段共同经历。
+     * 回音自己在聊天里挖到的一段共同经历。
      *
      * 跟 [addMoment] 的区别只有两条：判重按"说的还是那天那件事"（不要求字面一样），
      * 并且有上限——档案是给人回头的，不是流水账。

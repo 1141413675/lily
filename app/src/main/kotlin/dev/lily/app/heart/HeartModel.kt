@@ -43,7 +43,7 @@ const val MAX_EMOTION_MEMORIES = 30
 const val MAX_IMPRESSION_AXES = 5
 
 /**
- * 从情绪记忆拼出「她怎么看你」的一段话，供提示词注入。
+ * 从情绪记忆拼出「回音怎么看你」的一段话，供提示词注入。
  *
  * 按轴聚合冷暖方向与次数，只取最近几个轴；没有记忆时返回空串。
  */
@@ -70,7 +70,7 @@ fun HeartPersistedState.impressionText(): String {
             if (entry.cold > 0) append("冷").append(entry.cold)
         }
     }
-    return "她心里对你留下的印象痕迹：" + parts + "。"
+    return "回音心里对你留下的印象痕迹：" + parts + "。"
 }
 
 /** 渲染层拿到的一切；没有整数 BPM 字段，也不允许界面把它拼成数字。 */

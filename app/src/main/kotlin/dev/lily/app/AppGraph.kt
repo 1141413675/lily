@@ -108,7 +108,7 @@ class AppGraph(
     val settings: SettingsStore by lazy { settingsOverride ?: SettingsStore.create(app) }
     /**
      * 所有角色（含主角色）的档案。主角色只是 id=primary 的那一条；
-     * 升级时把旧版本住在全局设置里的她读成档案，之后只认这一份。
+     * 升级时把旧版本住在全局设置里的回音读成档案，之后只认这一份。
      */
     internal val agentDirectory by lazy {
         AgentDirectory.create(app) {
@@ -166,12 +166,12 @@ class AppGraph(
     val health by lazy { dev.lily.app.health.HealthService(app) }
 
     /**
-     * 少样本示例库：她过去说过的话。
+     * 少样本示例库：回音过去说过的话。
      *
-     * 存在本机。她每次说完话都会收一条进候选池，
+     * 存在本机。回音每次说完话都会收一条进候选池，
      * 下个会话挑几条当示范——这是让语气变稳最省事的一招。
      *
-     * **每个角色一份**：小安的示范里混进 Momo 的口气，她的语气就会跑偏。
+     * **每个角色一份**：小安的示范里混进 Momo 的口气，回音的语气就会跑偏。
      * 所以池子按角色分开存（`<files>/agents/<id>/style-samples.json`），
      * 删掉一个角色，他的示例也跟着一起没。
      */
@@ -199,7 +199,7 @@ class AppGraph(
      * 老版本把所有角色的示例混在一个文件里（`<files>/style-samples.json`）。
      *
      * 那份数据没法再拆回各人身上，就整体交给默认角色——
-     * 至少不丢，也不至于让别的角色学到不属于她的口气。
+     * 至少不丢，也不至于让别的角色学到不属于回音的口气。
      */
     private fun migrateLegacyStyleSamples() {
         val legacy = File(app.filesDir, "style-samples.json")
@@ -215,10 +215,10 @@ class AppGraph(
     }
 
     /**
-     * 钩子登记簿：她记着要回头问用户的事。
+     * 钩子登记簿：回音记着要回头问用户的事。
      *
      * **每个角色一份**（`<files>/agents/<id>/hooks.json`）：谁记的只有谁能兑现，
-     * 删掉一个角色，她记着的那件事也跟着一起没。
+     * 删掉一个角色，回音记着的那件事也跟着一起没。
      */
     internal val hookStores = java.util.concurrent.ConcurrentHashMap<String, dev.lily.app.relationship.HookStore>()
 
@@ -231,7 +231,7 @@ class AppGraph(
     /**
      * 名字 → 角色 id。
      *
-     * 她把一件事交给别人时只能喊名字——她认识的人就那么几个。
+     * 回音把一件事交给别人时只能喊名字——回音认识的人就那么几个。
      */
     internal fun resolveRoleId(name: String): String? {
         val wanted = name.trim()
@@ -244,7 +244,7 @@ class AppGraph(
     /**
      * 这个角色记钩子用的登记员。
      *
-     * 原话要拿她自己的对话日志核对——只有她能翻自己的记录。
+     * 原话要拿回音自己的对话日志核对——只有回音能翻自己的记录。
      */
     internal fun hookRegistrarFor(agentId: String, dream: DreamStore): dev.lily.app.relationship.HookRegistrar =
         dev.lily.app.relationship.HookRegistrar(
@@ -471,10 +471,10 @@ class AppGraph(
     /** 聊天照片：主角色那一份；别的角色各用自己的目录。 */
     val photos get() = primary().photos
 
-    /** 生活分享图库：用户自建、按地点标签，她按聊天上下文挑图。 */
+    /** 生活分享图库：用户自建、按地点标签，回音按聊天上下文挑图。 */
     val scenery get() = primary().scenery
 
-    /** 她主动发图：生成图只落应用私有目录 `<files>/images`；复用与图库只引用原文件。 */
+    /** 回音主动发图：生成图只落应用私有目录 `<files>/images`；复用与图库只引用原文件。 */
     val chatImageStore get() = primary().imageStore
 
     /** 方舟图片生成；无 Key、网络或额度失败都返回 null，由发图逻辑静默降级。 */
@@ -522,22 +522,22 @@ class AppGraph(
     /** 角色外貌参考图：主角色那一份；生图时优先用它们锁脸，没有才用头像。 */
     val appearanceRefs get() = primary().appearanceRefs
 
-    /** 用户本人档案：`<files>/profile/me.json`，不碰她的人设键。 */
+    /** 用户本人档案：`<files>/profile/me.json`，不碰回音的人设键。 */
     val myProfile by lazy { dev.lily.app.profile.MyProfileStore(File(app.filesDir, "profile/me.json")) }
 
-    /** 用户自己的头像：`<files>/profile/avatar`，与她的 [portrait] 分开。 */
+    /** 用户自己的头像：`<files>/profile/avatar`，与回音的 [portrait] 分开。 */
     val myAvatar by lazy { dev.lily.app.portrait.PortraitStore(File(app.filesDir, "profile/avatar")) }
 
     /** 克隆音色的本地索引：只存云端 uri 与名称，样本不落盘。 */
     val clones by lazy { dev.lily.app.voice.ClonedVoiceStore(File(app.filesDir, "voices")) }
 
-    /** 她自己的动态：`<files>/feed`，只存本机；生成见 [feed]。 */
+    /** 回音自己的动态：`<files>/feed`，只存本机；生成见 [feed]。 */
     val feedStore by lazy { dev.lily.app.feed.FeedStore(File(externalRoot, "feed")) }
 
-    /** 动态是整台设备的，但由主角色来写：读她那一份设置。 */
+    /** 动态是整台设备的，但由主角色来写：读回音那一份设置。 */
     private fun primaryRole(): RoleSettings = primary().current()
 
-    /** 动态生成：只负责她发的那一条和她自己指定的配图；时间按本机时区。 */
+    /** 动态生成：只负责回音发的那一条和回音自己指定的配图；时间按本机时区。 */
     val feed by lazy {
         dev.lily.app.feed.FeedEngine(
             store = feedStore,
@@ -562,7 +562,7 @@ class AppGraph(
             store = feedStore,
             photos = feedPhotos,
             onPublished = { post ->
-                // 只抽记忆、告诉她一声；赞不赞、评不评由她决定。
+                // 只抽记忆、告诉回音一声；赞不赞、评不评由回音决定。
                 feedMemory.extract(post.id)
                 notifyFeedPost(post)
             },
@@ -582,17 +582,17 @@ class AppGraph(
     }
 
     /**
-     * 动态页上的手动互动：她调用工具时才看、才点赞、才评论、才回复评论。
+     * 动态页上的手动互动：回音调用工具时才看、才点赞、才评论、才回复评论。
      *
-     * 系统不再定时替她来做这些事，也不替她决定说什么。
+     * 系统不再定时替回音来做这些事，也不替回音决定说什么。
      */
     val feedReactions by lazy {
         dev.lily.app.feed.FeedReactions(store = feedStore)
     }
 
     /**
-     * 用户发动态 / 评论时告诉她一声，像好友动态提醒：只让她知道，不触发回复。
-     * 看不看、赞不赞、回不回，仍由她在对话里自己决定。
+     * 用户发动态 / 评论时告诉回音一声，像好友动态提醒：只让回音知道，不触发回复。
+     * 看不看、赞不赞、回不回，仍由回音在对话里自己决定。
      */
     private fun notifyFeed(note: String) {
         conversation(AgentDirectory.PRIMARY_ID)?.session?.noteFeed(note)
@@ -607,7 +607,7 @@ class AppGraph(
         )
     }
 
-    /** 用户评论动态：落库后只告诉她一声，回不回、跟到哪儿都由她判断。 */
+    /** 用户评论动态：落库后只告诉回音一声，回不回、跟到哪儿都由回音判断。 */
     internal fun commentOnFeed(postId: String, text: String, parentId: String?): dev.lily.app.feed.FeedStore.Post? {
         val updated = feedStore.addComment(postId, "你", text, System.currentTimeMillis(), parentId)
             ?: return null
@@ -664,10 +664,10 @@ class AppGraph(
     val proactive get() = primary().proactive
 
     /**
-     * 她发一条动态。
+     * 回音发一条动态。
      *
      * 走 [FeedEngine.shouldPost] 的同一套频率规则：每天不超过 3 条、间隔至少 4 小时。
-     * 工具调用也必须守规矩，否则她能一口气连发一串。
+     * 工具调用也必须守规矩，否则回音能一口气连发一串。
      */
     /** 做梦（记忆整理）：文件在 `<files>/dream`，规则写进记忆的 `rules/` 下。 */
     val dreamStore by lazy { DreamStore(File(externalRoot, "dream")) }
@@ -675,7 +675,7 @@ class AppGraph(
     /**
      * 这个角色的对话日志。
      *
-     * **每个角色一份**：她只翻得动自己那份对话记录——别人的记录她不该看。
+     * **每个角色一份**：回音只翻得动自己那份对话记录——别人的记录回音不该看。
      * 默认角色在根目录，别的新角色各自一个文件夹。
      */
     internal val dreamStores = java.util.concurrent.ConcurrentHashMap<String, DreamStore>()
@@ -715,7 +715,7 @@ class AppGraph(
     /** 主角色的 agent；和其它角色走同一段装配，只是 id 是 primary。 */
     fun agent(): Agent? = conversation(AgentDirectory.PRIMARY_ID)?.agent()
 
-    /** 她可用表情的精简目录；按当前这句话挑相关的几组，空库返回空串，不占提示词。 */
+    /** 回音可用表情的精简目录；按当前这句话挑相关的几组，空库返回空串，不占提示词。 */
     internal fun stickerCatalogNote(query: String = ""): String = stickers.catalogNote(query)
 
     internal suspend fun calendarQueryText(scope: String): String {
@@ -814,7 +814,7 @@ class AppGraph(
      *
      * 丢掉会话对象后，下次取用时 [ChatThread] 会从恢复后的聊天记录重新加载，
      * 对话上下文快照（`chat/<id>.memory.json`）也一起换新——不会出现
-     * 「界面有记录，但她看不见」。
+     * 「界面有记录，但回音看不见」。
      */
     @Synchronized
     internal fun refreshAfterRestore() {
@@ -840,11 +840,11 @@ class AppGraph(
     /** 发送那一下的「呼」。短音走 SoundPool，按下就响。 */
     internal val chatSounds by lazy { dev.lily.app.ChatSounds(app) }
 
-    /** 界面上显示的名字：平时用她的昵称，没设就用应用名。 */
+    /** 界面上显示的名字：平时用回音的昵称，没设就用应用名。 */
     internal fun agentName(id: String): String =
         agentDirectory.find(id)?.persona?.nameOr(app.getString(R.string.app_name)).orEmpty()
 
-    /** 这个人还在不在。删进最近删除、或已经彻底删掉，都算不在 —— 通知不该把她拉出来。 */
+    /** 这个人还在不在。删进最近删除、或已经彻底删掉，都算不在 —— 通知不该把回音拉出来。 */
     internal fun isAgentAvailable(id: String): Boolean =
         agentDirectory.find(id)?.deletedAt == null
 

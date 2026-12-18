@@ -11,7 +11,7 @@ import java.io.File
  * 角色级的一条近期经历。
  *
  * 只存要点，不存逐字原文；[source] 标明是在哪个窗口经历的（私聊、某个群）。
- * 这层跟着角色走，跨所有窗口注入，让她知道自己刚经历过什么，
+ * 这层跟着角色走，跨所有窗口注入，让回音知道自己刚经历过什么，
  * 但不会把另一个窗口的逐字对话带过去。
  */
 @Serializable
@@ -42,7 +42,7 @@ class RecentExperienceStore(
         restore()
     }
 
-    /** 记一次窗口里的交流：用户说了什么、她怎么回。只留要点，不存原文。 */
+    /** 记一次窗口里的交流：用户说了什么、回音怎么回。只留要点，不存原文。 */
     fun recordExchange(source: String, userText: String, replyText: String) =
         record(source, exchangeSummary(userText, replyText))
 
@@ -63,7 +63,7 @@ class RecentExperienceStore(
     /**
      * 注入所有窗口系统提示词的小节。
      *
-     * 她记得最近发生过什么，但知道不等于复述：分寸感写在说明里，靠她自己判断，
+     * 回音记得最近发生过什么，但知道不等于复述：分寸感写在说明里，靠回音自己判断，
      * 不在这里按关键词屏蔽。
      */
     fun section(): String = synchronized(lock) {
@@ -91,7 +91,7 @@ class RecentExperienceStore(
     private fun exchangeSummary(userText: String, replyText: String): String {
         val parts = mutableListOf<String>()
         clip(userText)?.let { parts += "用户提到：$it" }
-        clip(replyText)?.let { parts += "她回应：$it" }
+        clip(replyText)?.let { parts += "回音回应：$it" }
         return parts.joinToString("；")
     }
 

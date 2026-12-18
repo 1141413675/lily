@@ -2,6 +2,11 @@ package dev.lily.app.ui
 import androidx.compose.ui.res.stringResource
 import dev.lily.app.R
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +25,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -159,5 +165,28 @@ internal fun LilyErrorNotice(text: String, modifier: Modifier = Modifier) {
             color = palette.onDangerSoft,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         )
+    }
+}
+
+
+/** 首屏分区入场：淡入 + 轻微上浮，按 delayMillis 错开，避免整页同时出现。 */
+@Composable
+internal fun StaggerIn(
+    delayMillis: Int = 0,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val motion = LocalMotionEnabled.current
+    val state = remember {
+        MutableTransitionState(false).apply { targetState = true }
+    }
+    val duration = if (motion) 420 else 0
+    AnimatedVisibility(
+        visibleState = state,
+        modifier = modifier,
+        enter = fadeIn(tween(duration, delayMillis = if (motion) delayMillis else 0)) +
+            slideInVertically(tween(duration, delayMillis = if (motion) delayMillis else 0)) { it / 7 },
+    ) {
+        content()
     }
 }

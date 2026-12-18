@@ -7,8 +7,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -35,7 +37,7 @@ import dev.lily.app.persona.AgentDirectory
 import dev.lily.app.schedule.SchedulePart
 import java.time.LocalTime
 
-/** 「今天」：她和你的今天，而不是会话列表。 */
+/** 「今天」：回音和你的今天，而不是会话列表。 */
 @Composable
 internal fun TodayScreen(
     graph: AppGraph,
@@ -44,6 +46,7 @@ internal fun TodayScreen(
     onOpenFeed: () -> Unit,
     onOpenHealth: () -> Unit,
     onOpenCalls: () -> Unit,
+    onOpenModels: () -> Unit,
 ) {
     val palette = LocalLilyPalette.current
     val profile by graph.agentDirectory.primary.collectAsStateWithLifecycle()
@@ -69,7 +72,10 @@ internal fun TodayScreen(
             val today = LocalDate.now().toString()
             didToday = runCatching {
                 conversation?.experience?.recent(30)
-                    ?.filter { it.actor == "self" && runCatching {
+                    ?.filter {
+                        it.actor == "self" && it.outcome == dev.lily.app.experience.EventOutcome.SUCCESS
+                    }
+                    ?.filter { runCatching {
                         Instant.ofEpochMilli(it.ts).atZone(ZoneId.systemDefault()).toLocalDate().toString()
                     }.getOrDefault("") == today }
                     ?.map { it.summary }
@@ -80,12 +86,40 @@ internal fun TodayScreen(
     }
     val name = profile.persona.nameOr(stringResource(R.string.app_name))
     val days = relationship?.let { it.daysKnown() } ?: 0
-    val posts by graph.feedStore.posts.collectAsStateWithLifecycle()
-    val latest = remember(posts) { posts.sortedByDescending { it.at }.firstOrNull() }
 
     Column(Modifier.fillMaxWidth()) {
         LilyPageHeader(title = stringResource(R.string.nav_today))
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 96.dp)) {
+            val stored by graph.settings.settings.collectAsStateWithLifecycle()
+            if (!stored.configured) {
+                LilySection {
+                    LilyCard(Modifier.fillMaxWidth()) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(Space.lg),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(Space.lg),
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    "还没连上模型",
+                                    color = palette.ink,
+                                    fontSize = TypeScale.body.size,
+                                    lineHeight = TypeScale.body.line,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    "连上之后回音才能开口",
+                                    color = palette.ink2,
+                                    fontSize = TypeScale.caption.size,
+                                    lineHeight = TypeScale.caption.line,
+                                )
+                            }
+                            LilySecondaryButton(onClick = onOpenModels, text = "去配置")
+                        }
+                    }
+                }
+            }
+            StaggerIn {
             LilySection {
                 LilyCard {
                     Column(Modifier.fillMaxWidth().padding(Space.xl)) {
@@ -106,15 +140,16 @@ internal fun TodayScreen(
                         }
                         Spacer(Modifier.height(Space.lg))
                         Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-                            LilyButton(onClick = onOpenChat, text = "找她说", modifier = Modifier.weight(1f))
-                            LilySecondaryButton(onClick = onOpenCalls, text = "打给她", modifier = Modifier.weight(1f))
+                            LilyButton(onClick = onOpenChat, text = "找回音说", modifier = Modifier.weight(1f))
+                            LilySecondaryButton(onClick = onOpenCalls, text = "打给回音", modifier = Modifier.weight(1f))
                         }
                     }
                 }
             }
+            }
             val waiting = approval?.request?.prompt ?: question?.question
             if (waiting != null) {
-                LilySection("她在等你") {
+                LilySection("回音在等你") {
                     LilyList {
                         LilyRow(
                             "需要你确认",
@@ -125,10 +160,10 @@ internal fun TodayScreen(
                 }
             }
             if (planBlocks.isNotEmpty()) {
-                LilySection("她的今天") {
+                LilySection("回音的今天") {
                     LilyList {
                         planBlocks.forEach { line -> LilyRow(line, showChevron = false) }
-                        LilyRow("看完整日程", value = "去她的主页", onClick = onOpenHome)
+                        LilyRow("看完整日程", value = "去回音的主页", onClick = onOpenHome)
                     }
                 }
             }
@@ -145,23 +180,12 @@ internal fun TodayScreen(
                 }
             }
             if (didToday.isNotEmpty()) {
-                LilySection("她替你做过") {
+                LilySection("回音替你做过") {
                     LilyList {
                         didToday.forEach { line -> LilyRow(line, showChevron = false) }
                     }
                 }
             }
-            LilySection("今天") {
-                LilyList {
-                    LilyRow("她的日程", value = "看看今天怎么过", onClick = onOpenHome)
-                    LilyRow("健康", value = "步数、睡眠与心率", onClick = onOpenHealth)
-                    LilyRow(
-                        "动态",
-                        value = latest?.let { it.text.take(18).ifBlank { "她发了一条动态" } } ?: "还没有新动态",
-                        onClick = onOpenFeed,
-                    )
-                }
-            }
-        }
     }
+}
 }

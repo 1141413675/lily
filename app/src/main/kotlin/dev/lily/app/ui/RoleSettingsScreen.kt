@@ -160,10 +160,10 @@ internal fun RoleSettingsScreen(
             }
         }
 
-        LilySection("她的相册") {
+        LilySection("回音的相册") {
             LilyList {
                 LilyRow("照片", value = "${album.size} 张", onClick = onOpenPhotos)
-                LilyRow("她的动态", value = "${herPosts.size} 条", onClick = onOpenPosts)
+                LilyRow("回音的动态", value = "${herPosts.size} 条", onClick = onOpenPosts)
                 LilyRow("外貌参考图", value = "${refs.size} 张", onClick = onOpenAppearanceRefs)
             }
         }
@@ -171,7 +171,7 @@ internal fun RoleSettingsScreen(
     }
 }
 
-/** 她的照片：自己生成的图 + 她动态里的配图。用户在聊天里发给她的图不属于她。 */
+/** 回音的照片：自己生成的图 + 回音动态里的配图。用户在聊天里发给回音的图不属于回音。 */
 private fun roleAlbum(
     conversation: AppGraph.Conversation?,
     posts: List<FeedStore.Post>,
@@ -220,7 +220,7 @@ internal fun RolePhotosScreen(
     viewing?.let { path -> RolePhotoViewer(path, onBack = { viewing = null }) }
 }
 
-/** 她的动态：只读浏览。 */
+/** 回音的动态：只读浏览。 */
 @Composable
 internal fun RolePostsScreen(
     graph: AppGraph,
@@ -236,7 +236,7 @@ internal fun RolePostsScreen(
     val posts by graph.feedStore.posts.collectAsStateWithLifecycle()
     val herPosts = remember(posts) { posts.filter { it.author == FeedStore.AUTHOR_HER } }
 
-    LilySubpage(title = "她的动态", onBack = onBack, scroll = false) {
+    LilySubpage(title = "回音的动态", onBack = onBack, scroll = false) {
         if (herPosts.isEmpty()) {
             LilyEmptyState(stringResource(R.string.home_posts_empty), Modifier.fillMaxWidth().padding(vertical = Space.xxl))
         } else {
@@ -288,7 +288,7 @@ internal fun RolePostsScreen(
     }
 }
 
-/** 外貌参考图：锁住她长相的照片，属于角色资料。 */
+/** 外貌参考图：锁住回音长相的照片，属于角色资料。 */
 @Composable
 internal fun RoleAppearanceRefsScreen(
     graph: AppGraph,

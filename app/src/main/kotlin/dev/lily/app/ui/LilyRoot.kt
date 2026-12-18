@@ -1,5 +1,6 @@
 package dev.lily.app.ui
 import dev.lily.app.purgeExpiredAgents
+import dev.lily.app.settings.SettingsSubpage
 import dev.lily.app.restoreAgent
 import dev.lily.app.trashAgent
 import dev.lily.app.setAgentBlocked
@@ -13,16 +14,24 @@ import androidx.annotation.StringRes
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -43,6 +52,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.outlined.Chat
@@ -60,6 +70,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -71,6 +82,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -126,7 +138,7 @@ fun LilyRoot(graph: AppGraph) {
     var myPersonaEditId by rememberSaveable { mutableStateOf<String?>(null) }
     var callId by rememberSaveable { mutableStateOf<String?>(null) }
     var startOutgoing by rememberSaveable { mutableStateOf(false) }
-    // 视频通话：接通后自动打开「给她看」的镜头；结束或收起时清掉。
+    // 视频通话：接通后自动打开「给回音看」的镜头；结束或收起时清掉。
     var callVideo by rememberSaveable { mutableStateOf(false) }
     // 动态 ↔ 记忆互相跳转时，把要打开的那一条带到设置里的记忆页。
     var feedFocus by rememberSaveable { mutableStateOf<String?>(null) }
@@ -135,11 +147,9 @@ fun LilyRoot(graph: AppGraph) {
     var feedEditing by remember { mutableStateOf(false) }
     var lifeFeed by rememberSaveable { mutableStateOf(false) }
     var lifeHealth by rememberSaveable { mutableStateOf(false) }
-    var lifeDevice by rememberSaveable { mutableStateOf(false) }
-    var lifeMcp by rememberSaveable { mutableStateOf(false) }
-    var lifeSkills by rememberSaveable { mutableStateOf(false) }
     // 二级页（记忆/模型/人设等）打开时收起底栏。
     var settingsSubpage by remember { mutableStateOf(false) }
+    var meInitialSubpage by remember { mutableStateOf<SettingsSubpage?>(null) }
     var viewing by remember { mutableStateOf<Pair<AppGraph.Conversation, ViewingImage>?>(null) }
     val conversation = conversationId?.let(graph::conversation)
     val editor = editorId?.let(graph::conversation)
@@ -152,38 +162,37 @@ fun LilyRoot(graph: AppGraph) {
         graph.conversation(id)?.session?.items?.collect { Unread.markRead(id, it) }
     }
     val context = LocalContext.current
+    val rippleField = rememberRippleFieldState()
     val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     // 切页时保留各屏的滚动位置与输入草稿。
     val stateHolder = rememberSaveableStateHolder()
-    // 页面转场统一节奏：淡入 + 轻微横移；进入从右侧 12dp 进来，返回从左侧 12dp 退回去。
-    // 用页面身份做 key：换页时 pageIn 直接重建为 0，新页第一帧就是透明，
-    // 不会先画一帧完整内容再 snapTo(0) 造成闪白。
-    val pageKeys = listOf(
-        tab, conversationId, editorId, editorPage, roleHomeFor,
-    )
-    val pageIn = remember(pageKeys) { Animatable(0f) }
+    // 底栏四个页签是同一层级：彼此之间直接换内容，不播放换页动画、也不发声。
+    // 只有进入二级页（角色主页、聊天信息、编辑页）才走淡入 + 轻微横移。
+    val pageLevel = when {
+        editorId != null -> "editor:${editorId}:${editorPage.name}"
+        roleHomeFor != null -> "role:${roleHomeFor}"
+        tab == Tab.CHAT && chatInfoOpen -> "chat-info"
+        else -> "bar:${tab.name}"
+    }
+    val pageKeys = listOf(pageLevel)
     val density = LocalDensity.current
-    val enterSpec = enterTween()
-    val exitSpec = exitTween()
-    var pageDirection by remember { mutableStateOf(1) }
-    var pageDepth by remember { mutableStateOf(0) }
+    val barLevelPrev = remember { arrayOfNulls<String>(1) }
+    // 用页面身份做 key：换页时 pageIn 重建；同为页签则直接给 1，首帧就是完整内容。
+    val pageIn = remember(pageKeys) {
+        val prev = barLevelPrev[0]
+        val sameLevel = prev != null && prev.startsWith("bar:") && pageLevel.startsWith("bar:")
+        barLevelPrev[0] = pageLevel
+        if (sameLevel) Animatable(1f) else Animatable(0f)
+    }
+    val pageSpec = exitTween()
     LaunchedEffect(pageKeys) {
-        val depth = when {
-            editor != null -> when (editorPage) {
-                AgentEditorPage.PERSONA, AgentEditorPage.COMPANIONSHIP -> 1
-                AgentEditorPage.DREAM, AgentEditorPage.MY_PERSONA_EDIT -> 3
-                else -> 2
-            }
-            conversation != null -> if (roleHomeFor != null) 2 else 1
-            else -> 0
+        if (pageIn.value < 1f) {
+            graph.chatSounds.sweep()
+            pageIn.animateTo(1f, pageSpec)
         }
-        val next = if (depth >= pageDepth) 1 else -1
-        pageDirection = next
-        pageDepth = depth
-        pageIn.animateTo(1f, if (next > 0) enterSpec else exitSpec)
     }
 
-    // 单角色：聊天 tab 直接进她，不再经过只有一行的会话列表。
+    // 单角色：聊天 tab 直接进回音，不再经过只有一行的会话列表。
     LaunchedEffect(tab, primaryState.deletedAt) {
         if (tab == Tab.CHAT && conversationId == null && primaryState.deletedAt == null) {
             conversationId = AgentDirectory.PRIMARY_ID
@@ -194,12 +203,10 @@ fun LilyRoot(graph: AppGraph) {
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { graph.purgeExpiredAgents(TRASH_KEEP_DAYS) } }
 
     fun openContent(next: Tab) {
-        conversationId = null
+        // 已经在聊天页又点聊天：保持当前会话，不重建页面。
+        conversationId = if (next == Tab.CHAT) conversationId else null
         lifeFeed = false
         lifeHealth = false
-        lifeDevice = false
-        lifeMcp = false
-        lifeSkills = false
         editorId = null
         editorBack = null
         memoryFocus = null
@@ -305,18 +312,30 @@ fun LilyRoot(graph: AppGraph) {
         )
         return
     }
-    Box(Modifier.fillMaxSize()) {
+    CompositionLocalProvider(
+        LocalRippleField provides rippleField,
+        LocalUiSounds provides graph.chatSounds,
+    ) {
+    Box(
+        Modifier.fillMaxSize().rippleTouches(rippleField, onDown = { graph.chatSounds.touch() }),
+    ) {
+        TechBackdrop(Modifier.matchParentSize(), ripples = rippleField)
         Scaffold(
+            containerColor = Color.Transparent,
         ) { padding ->
             BoxWithConstraints(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
                 // 平板、横屏、折叠屏展开时不再把一页拉满整屏：正文收在一条阅读宽度里居中，
                 // 手机（宽度不到断点）走的还是原来的整屏，观感一点不变。
                 val pageWidth = if (maxWidth >= LayoutBreakpoints.wide) LayoutBreakpoints.page else maxWidth
-                val shift = with(density) { pageDirection * (1f - pageIn.value) * 12.dp.toPx() }
+                val shift = with(density) { -(1f - pageIn.value) * 26.dp.toPx() }
+                val pageScale = 0.982f + 0.018f * pageIn.value
                 Box(
                     Modifier.width(pageWidth).fillMaxHeight().align(Alignment.TopCenter).graphicsLayer {
                         alpha = pageIn.value
                         translationX = shift
+                        scaleX = pageScale
+                        scaleY = pageScale
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.42f)
                     },
                 ) {
                     val screenKey = when {
@@ -511,9 +530,13 @@ fun LilyRoot(graph: AppGraph) {
                                 ChatScreen(
                                     graph,
                                     conversation = conversation,
-                                    // 聊天是全屏页；给一个明确的返回落点，避免只能靠系统返回退出 App。
-                                    onBack = { openContent(Tab.TODAY) },
+                                    // 聊天和四个页签同级：顶栏不给返回箭头，返回交给系统。
+                                    onBack = null,
                                     onOpenSettings = { openContent(Tab.ME) },
+                                    onConfigureModel = {
+                                        meInitialSubpage = SettingsSubpage.Models
+                                        openContent(Tab.ME)
+                                    },
                                     onOpenAgentSettings = { openEditor(conversation.id) },
                                     onOpenCompanionship = { openEditor(conversation.id, AgentEditorPage.COMPANIONSHIP) },
                                     onOpenHome = { roleHomeFor = conversation.id },
@@ -521,6 +544,7 @@ fun LilyRoot(graph: AppGraph) {
                                     onVideoCall = { openVideoCall(conversation.id) },
                                     onOpenChatInfo = { chatInfoOpen = true },
                                     onViewImage = { image -> viewing = image?.let { conversation to it } },
+                                    bottomBarReserve = true,
                                 )
                                 }
                             } else {
@@ -553,6 +577,10 @@ fun LilyRoot(graph: AppGraph) {
                                 onOpenFeed = { tab = Tab.LIFE; lifeFeed = true },
                                 onOpenHealth = { tab = Tab.LIFE; lifeHealth = true },
                                 onOpenCalls = { openEditor(AgentDirectory.PRIMARY_ID, AgentEditorPage.CALL_RECORDS) },
+                                onOpenModels = {
+                                    meInitialSubpage = SettingsSubpage.Models
+                                    openContent(Tab.ME)
+                                },
                             )
                             Tab.LIFE -> when {
                                 lifeFeed -> FeedScreen(
@@ -576,9 +604,6 @@ fun LilyRoot(graph: AppGraph) {
                                     onBack = { lifeFeed = false },
                                 )
                                 lifeHealth -> HealthScreen(graph, onBack = { lifeHealth = false })
-                                lifeDevice -> DeviceSettingsScreen(graph, onBack = { lifeDevice = false })
-                                lifeMcp -> McpScreen(graph, onBack = { lifeMcp = false })
-                                lifeSkills -> SkillsScreen(graph, onBack = { lifeSkills = false })
                                 else -> LifeScreen(
                                     graph = graph,
                                     onOpenFeed = { lifeFeed = true },
@@ -593,15 +618,13 @@ fun LilyRoot(graph: AppGraph) {
                                     onOpenHealth = { lifeHealth = true },
                                     onOpenCalls = { openEditor(AgentDirectory.PRIMARY_ID, AgentEditorPage.CALL_RECORDS) },
                                     onOpenDream = { openEditor(AgentDirectory.PRIMARY_ID, AgentEditorPage.DREAM) },
-                                    onOpenDevice = { lifeDevice = true },
-                                    onOpenMcp = { lifeMcp = true },
-                                    onOpenSkills = { lifeSkills = true },
-                                    onOpenSettings = { openContent(Tab.ME) },
                                 )
                             }
                             Tab.ME -> SettingsScreen(
                                 graph,
                                 onSubpageChange = { settingsSubpage = it },
+                                initialSubpage = meInitialSubpage,
+                                onInitialConsumed = { meInitialSubpage = null },
                             )
                         }
                     }
@@ -611,8 +634,9 @@ fun LilyRoot(graph: AppGraph) {
         // 底栏浮在内容之上，不再占 Scaffold 的 bottomBar 位：
         // 占位的话内容会被硬切在栏上方，半透明的面背后永远是空白，就透不出东西。
         AnimatedVisibility(
-            visible = conversation == null && editor == null && !keyboardOpen &&
-                !(tab == Tab.LIFE && (lifeFeed || lifeHealth || lifeDevice || lifeMcp || lifeSkills)) &&
+            visible = editor == null && !keyboardOpen && !chatInfoOpen &&
+                !(conversation != null && roleHomeFor != null) &&
+                !(tab == Tab.LIFE && (lifeFeed || lifeHealth)) &&
                 !(tab == Tab.LIFE && feedEditing) && !(tab == Tab.ME && settingsSubpage),
             modifier = Modifier.align(Alignment.BottomCenter),
             enter = fadeIn(enterTween()) + slideInVertically(slideTween()) { it / 3 },
@@ -653,6 +677,7 @@ fun LilyRoot(graph: AppGraph) {
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
         )
+    }
     }
 }
 
@@ -696,35 +721,103 @@ private fun PersistenceBanner(modifier: Modifier = Modifier) {
 
 /** 聊天、动态、我的共用主导航：图标加一行文字，选中态由颜色表达。 */
 @Composable
-internal fun BottomBar(current: Tab, onSelect: (Tab) -> Unit, chatUnread: Boolean = false) {
+internal fun BottomBar(
+    current: Tab,
+    onSelect: (Tab) -> Unit,
+    chatUnread: Boolean = false,
+) {
     val palette = LocalLilyPalette.current
-    // 分层靠色阶，不靠透明。这套界面底色就是白（或近黑）的文字列表，
-    // 半透明后面没有图也没有色块可透，只会得到「更灰的白 + 一圈描边」，观感是脏不是高级；
-    // 真模糊纯 Compose 也做不到（Modifier.blur 模糊的是自己），得每帧离屏重绘，滚动掉帧。
-    // 所以底栏比页面底色高一档，加一条顶线，层级照样读得出来。
-    val glass = palette.surface2
-    // 底色铺满整宽（两侧不留色差），三个入口跟正文一样收在阅读宽度里居中。
-    Box(Modifier.fillMaxWidth().background(glass), contentAlignment = Alignment.TopCenter) {
-        Column(
-            // 这台机器上 navigationBarsPadding 拿不到手势条高度；
-            // 没有文字以后图标自己就居中在 56dp 里，底下再留太多会把整条栏的重心顶高，所以只补 8dp 余量。
+    // 悬浮胶囊：从页面底边浮起来，和内容之间留一条暖色呼吸；阴影很轻，不做玻璃拟物的脏边。
+    val shape = RoundedCornerShape(Radius.sheet)
+    Box(
+        Modifier.fillMaxWidth()
+            // 悬浮底栏下面垫一层暖色渐隐，滚动内容从栏后经过时不会留下半截文字。
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color.Transparent, palette.bg.copy(alpha = 0.94f), palette.bg),
+                ),
+            )
+            .padding(top = Space.xxl)
+            .navigationBarsPadding()
+            .padding(horizontal = Space.xl, vertical = Space.sm),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
             Modifier.widthIn(max = LayoutBreakpoints.page).fillMaxWidth()
-                .background(glass).navigationBarsPadding().padding(bottom = 8.dp),
+                .shadow(
+                    elevation = if (palette.isDark) 12.dp else 18.dp,
+                    shape = shape,
+                    ambientColor = palette.ink.copy(alpha = if (palette.isDark) 0.30f else 0.10f),
+                    spotColor = palette.accent.copy(alpha = if (palette.isDark) 0.20f else 0.12f),
+                )
+                .clip(shape)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            palette.surface.copy(alpha = 0.94f),
+                            palette.surface.copy(alpha = 0.80f),
+                        ),
+                    ),
+                )
+                .border(
+                    SizeTokens.hairline,
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.White.copy(alpha = if (palette.isDark) 0.14f else 0.85f),
+                            palette.line.copy(alpha = 0.55f),
+                        ),
+                    ),
+                    shape,
+                ),
         ) {
-            HorizontalDivider(thickness = 1.dp, color = palette.line.copy(alpha = 0.7f))
-            Row(
-                Modifier.fillMaxWidth().height(SizeTokens.navHeight).selectableGroup(),
-            ) {
-                val itemSize = Modifier.weight(1f).fillMaxHeight()
-                Tab.entries.forEach { tab ->
-                    BarItem(
-                        icon = tab.icon,
-                        label = stringResource(tab.label),
-                        modifier = itemSize,
-                        isSelected = current == tab,
-                        showDot = tab == Tab.CHAT && chatUnread,
-                        onClick = { onSelect(tab) },
-                    )
+            val tabs = Tab.entries
+            val selectedIndex = tabs.indexOf(current).coerceAtLeast(0)
+            // 折叠式底栏：只有当前页展开成「图标 + 文字」的胶囊，其余收成图标。
+            BoxWithConstraints(Modifier.fillMaxWidth().height(60.dp)) {
+                // 选中格会分到更大的宽度，胶囊才有地方撑开；相邻格随之收窄，只留图标位置。
+                val slider by animateFloatAsState(
+                    targetValue = selectedIndex.toFloat(),
+                    animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f),
+                    label = "navSlide",
+                )
+                val weights = tabs.indices.map { index ->
+                    1f + 0.6f * (1f - kotlin.math.abs(slider - index)).coerceAtLeast(0f)
+                }
+                val totalWeight = weights.sum().coerceAtLeast(0.001f)
+                val widths = weights.map { maxWidth * (it / totalWeight) }
+                var before = 0.dp
+                for (index in 0 until selectedIndex) before += widths[index]
+                val pillInset = 8.dp
+                val pillWidth = (widths[selectedIndex] - pillInset * 2).coerceAtLeast(56.dp)
+                val pillX = (before + pillInset).coerceAtMost(maxWidth - pillWidth - pillInset)
+                Box(
+                    Modifier
+                        .offset(x = pillX, y = 10.dp)
+                        .align(Alignment.TopStart)
+                        .size(width = pillWidth, height = 40.dp)
+                        .shadow(
+                            elevation = 2.dp,
+                            shape = CircleShape,
+                            ambientColor = palette.ink.copy(alpha = if (palette.isDark) 0.28f else 0.05f),
+                            spotColor = palette.ink.copy(alpha = if (palette.isDark) 0.24f else 0.06f),
+                        )
+                        .clip(CircleShape)
+                        .background(if (palette.isDark) palette.surface3 else palette.surface2)
+                        .border(SizeTokens.hairline, palette.line.copy(alpha = 0.6f), CircleShape),
+                )
+                Row(
+                    Modifier.fillMaxSize().selectableGroup(),
+                ) {
+                    tabs.forEachIndexed { index, tab ->
+                        BarItem(
+                            icon = tab.icon,
+                            label = stringResource(tab.label),
+                            modifier = Modifier.weight(weights[index]).fillMaxHeight(),
+                            isSelected = current == tab,
+                            showDot = tab == Tab.CHAT && chatUnread,
+                            onClick = { onSelect(tab) },
+                        )
+                    }
                 }
             }
         }
@@ -751,12 +844,16 @@ private fun BarItem(
     // 按下态只落在胶囊上，不铺满整个 item。
     // 默认 ripple 会从按下点扩散到填满整块可见矩形：底栏是浅灰的，那一块就成了直角灰方块，
     // 也就是看上去的「黑块」。导航栏按 M3 也只在图标底下那一层做 state layer。
-    val pillColor = when {
-        pressed && isSelected -> palette.ink.copy(alpha = 0.16f)
-        pressed -> palette.ink.copy(alpha = 0.10f)
-        isSelected -> palette.ink.copy(alpha = 0.08f)
-        else -> Color.Transparent
-    }
+    val pillAlpha by animateFloatAsState(
+        targetValue = if (pressed) 1f else 0f,
+        animationSpec = tween(180),
+        label = "navPill",
+    )
+    val iconTint by animateColorAsState(
+        targetValue = if (isSelected) palette.accentOnSoft else palette.ink3,
+        animationSpec = tween(180),
+        label = "navIcon",
+    )
     Box(
         modifier.semantics {
             contentDescription = label
@@ -771,45 +868,42 @@ private fun BarItem(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        // M3 导航栏的形态：图标在上、标签常显，选中那枚垫 64×32 的胶囊。
-        // 标签不是装饰——三个入口里「动态」的图标是两个叠方块，没字认不出来。
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Box(contentAlignment = Alignment.Center) {
-            // 选中的那枚垫一层浅胶囊：三个入口都在同一块浅底上，
-            // 只靠 ink/ink3 的灰阶差，扫一眼分不出选中的是哪个。
-            Box(
-                Modifier.size(width = 64.dp, height = 32.dp)
-                    .clip(CircleShape)
-                    .background(pillColor),
-                contentAlignment = Alignment.Center,
-            ) {
                 Icon(
                     icon,
                     contentDescription = null,
-                    tint = if (isSelected) palette.ink else palette.ink3,
+                    tint = iconTint,
                     modifier = Modifier.size(IconSize.nav),
                 )
-            }
                 if (showDot) {
-                    // 未读：贴在图标右上角。胶囊有 64dp 宽，不能拿它当参照，
-                    // 否则红点会飘到整块胶囊的外沿上。
                     Box(
                         Modifier.align(Alignment.Center)
-                            .offset(x = 11.dp, y = (-11).dp)
+                            .offset(x = 10.dp, y = (-10).dp)
                             .size(SizeTokens.unreadDot)
                             .background(palette.danger, CircleShape),
                     )
                 }
             }
-            Text(
-                label,
-                color = if (isSelected) palette.ink else palette.ink3,
-                fontSize = TypeScale.caption.size,
-                lineHeight = TypeScale.caption.line,
-            )
+            // 只有当前页带文字，其余页折叠成纯图标；宽度变化做水平展开，不是直接跳变。
+            AnimatedVisibility(
+                visible = isSelected,
+                enter = fadeIn(tween(if (LocalMotionEnabled.current) 180 else 0)) +
+                    expandHorizontally(spring(dampingRatio = 0.85f, stiffness = 500f)),
+                exit = fadeOut(tween(if (LocalMotionEnabled.current) 110 else 0)) +
+                    shrinkHorizontally(tween(if (LocalMotionEnabled.current) 140 else 0)),
+            ) {
+                Text(
+                    label,
+                    color = iconTint,
+                    fontSize = TypeScale.caption.size,
+                    lineHeight = TypeScale.caption.line,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }

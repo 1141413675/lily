@@ -156,7 +156,7 @@ internal fun DataImportScreen(graph: AppGraph, onBack: () -> Unit) {
                     )
                 }
                 if (blocked) {
-                    SettingsNote("她还在回复或通话中，等结束后再恢复。")
+                    SettingsNote("回音还在回复或通话中，等结束后再恢复。")
                 }
                 SettingsRow(
                     title = "开始恢复",

@@ -88,7 +88,7 @@ internal open class Conversation internal constructor(
     }
 
     /**
-     * 允许她发图吗。
+     * 允许回音发图吗。
      *
      * null 表示「跟随全局默认」——三态开关（开 / 关 / 跟随），
      * 这样全局改一次默认不会把所有角色单独定过的都抹掉。
@@ -192,7 +192,7 @@ internal open class Conversation internal constructor(
             traceStore = proactiveTrace,
             agentId = id,
             myBirthday = { graph.myProfile.state.value.birthday },
-            // 与聊天里同一个判据：能生图才给她这个工具，主动开口的措辞也跟着它走。
+            // 与聊天里同一个判据：能生图才给回音这个工具，主动开口的措辞也跟着它走。
             sendImage = if (current().canSendImage) {
                 { description, selfie -> chatImages.generateAndPost(description, selfie) }
             } else {
@@ -201,16 +201,16 @@ internal open class Conversation internal constructor(
             postDynamic = { text, photo ->
                 graph.postDynamic(text, photo?.kind, photo?.description, agentId = id)
             },
-            // 到点该替用户动手的时候（比如睡前把闹钟设好），她真的去做，做完再开口。
-            // 有别的任务在跑就这一轮不抢：返回失败，她自己会照实说没做成。
+            // 到点该替用户动手的时候（比如睡前把闹钟设好），回音真的去做，做完再开口。
+            // 有别的任务在跑就这一轮不抢：返回失败，回音自己会照实说没做成。
             phoneTask = { goal, skill ->
                 session.runPhoneTaskAndAwait(goal, skill)
                     ?: AgentEvent.PhoneTaskFinished("", false, "手机上还有别的事在跑，这次没动手。", 0)
             },
-            // 她记着要回头问的事：到期了就兑现。
+            // 回音记着要回头问的事：到期了就兑现。
             hooks = graph.hookStoreFor(id),
             hookContext = { hook -> dreamStore.contextText(hook.anchorLineId) },
-            // 她自己的日程：什么时候翻篇、手头的事变没变，由它给由头。
+            // 回音自己的日程：什么时候翻篇、手头的事变没变，由它给由头。
             dayPlan = { now -> dayPlan.planFor(now) },
             reviseDayPlan = { now, context -> dayPlan.maybeReviseActivity(now, context) },
             experience = experience,
@@ -330,7 +330,7 @@ internal open class Conversation internal constructor(
     /**
      * 角色级近期经历：只留要点，跨私聊与所有群注入。
      *
-     * 窗口原文仍各自隔离；这层只负责让她知道自己刚在别的窗口经历过什么。
+     * 窗口原文仍各自隔离；这层只负责让回音知道自己刚在别的窗口经历过什么。
      */
     val recentExperiences by lazy {
         dev.lily.app.experience.RecentExperienceStore(File(storage.files, "recent-experiences.json"))
@@ -348,16 +348,16 @@ internal open class Conversation internal constructor(
             settings = ::current,
             llm = graph.llm,
             scope = graph.scope,
-            // 承诺不只是记下来：到那天她要主动问。落成钩子就复用了既有那条路——
+            // 承诺不只是记下来：到那天回音要主动问。落成钩子就复用了既有那条路——
             // 「答应过要问的事不受每天几条限制」，但夜里不吵人、忙的时候等一等。
             onPromise = ::rememberPromise,
         ).also { it.load() }
     }
 
     /**
-     * 她自己的日子：做梦那晚写下的日记，最近两天摆进上下文。
+     * 回音自己的日子：做梦那晚写下的日记，最近两天摆进上下文。
      *
-     * 和「关于他」分开——那份记的是他，这份记的是她自己在过什么日子。
+     * 和「关于他」分开——那份记的是他，这份记的是回音自己在过什么日子。
      */
     val journal by lazy {
         Journal(memory = memory, scope = graph.scope).also { it.load() }
@@ -415,7 +415,7 @@ internal open class Conversation internal constructor(
     }
 
     /**
-     * 她自己的日程与作息：`<files>/schedule`（主角色）或 `agents/<id>/schedule`。
+     * 回音自己的日程与作息：`<files>/schedule`（主角色）或 `agents/<id>/schedule`。
      *
      * 当天第一次聊天时生成，之后复用；失败就留一份失败记录，不编造默认日程。
      */
@@ -460,7 +460,7 @@ internal open class Conversation internal constructor(
             onUtterance = { role, text, source ->
                 dream.record(role, text, source)
                 relationship.record(role, text)
-                // 用户发来新消息：如果她正在「等一等」，把复查往后顺延，别插进热聊。
+                // 用户发来新消息：如果回音正在「等一等」，把复查往后顺延，别插进热聊。
                 if (role == "user") {
                     graph.scope.launch(Dispatchers.IO) {
                         if (proactiveState.noteUserMessage()) graph.proactiveScheduler.schedule()

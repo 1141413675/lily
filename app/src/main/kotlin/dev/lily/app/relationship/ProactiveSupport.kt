@@ -19,7 +19,7 @@ object ProactiveWakePlanner {
     /** 安全网：即使边界都错过了，也过一阵再看一眼。 */
     const val WATCHDOG_MS = 4 * 3_600_000L
 
-    /** 她选择让路后，隔多久再看一眼。用户发来新消息会把这个时间往后顺延。 */
+    /** 回音选择让路后，隔多久再看一眼。用户发来新消息会把这个时间往后顺延。 */
     const val WAIT_RECHECK_MS = 30 * 60_000L
 
     fun nextReviewAt(
@@ -43,7 +43,7 @@ object ProactiveWakePlanner {
         }
         candidates += now + if (plan?.isUsable == true) WATCHDOG_MS else NO_PLAN_RETRY_MS
         val earliest = candidates.filter { it > now }.minOrNull() ?: (now + NO_PLAN_RETRY_MS)
-        // 免打扰与睡眠时段不叫醒她：挪到能看见的时刻再审。
+        // 免打扰与睡眠时段不叫醒回音：挪到能看见的时刻再审。
         val afterQuiet = ProactiveDecision.nextAllowedAt(earliest, relationship, config, zone, promise = true) ?: earliest
         return pushPastSleep(afterQuiet, plan, zone)
     }
@@ -145,7 +145,7 @@ object ProactiveGuard {
 sealed class ProactiveAnswer {
     data class Speak(val text: String) : ProactiveAnswer()
     data class Silent(val reason: String) : ProactiveAnswer()
-    /** 用户正在对话/刚发过消息：她决定先让路，等下一次再看。 */
+    /** 用户正在对话/刚发过消息：回音决定先让路，等下一次再看。 */
     data class Wait(val reason: String) : ProactiveAnswer()
     /** 模型没给出可用回答（未配置、超时、内容没通过检查）；由调用方决定怎么让用户看见。 */
     data class Failed(val reason: String) : ProactiveAnswer()
@@ -179,7 +179,7 @@ object ProactiveReply {
 /**
  * 主动开口的判断与结果都写进经历事件流。
  *
- * 沉默不是失败：它也要留一笔，之后才查得到「她为什么没说话」。
+ * 沉默不是失败：它也要留一笔，之后才查得到「回音为什么没说话」。
  * 真的失败（模型没生成、内容被拦）必须带原因，并且由调用方给用户一个可见结果。
  */
 internal object ProactiveEvents {
@@ -196,14 +196,14 @@ internal object ProactiveEvents {
         )
     }
 
-    /** 让路也是她自己的选择：不是规则拦下，而是她看到用户在聊之后决定等一等。 */
+    /** 让路也是回音自己的选择：不是规则拦下，而是回音看到用户在聊之后决定等一等。 */
     fun wait(log: ExperienceLog?, trigger: ProactiveTrigger, key: String, reason: String, at: Long, runId: String? = null) {
         log?.record(
             actor = EventActor.SELF,
             channel = EventChannel.PROACTIVE,
             action = EventAction.PROACTIVE_WAIT,
             target = key,
-            summary = "有一个开口的机会，但用户正在对话，她决定先让路：${trigger.reason}",
+            summary = "有一个开口的机会，但用户正在对话，回音决定先让路：${trigger.reason}",
             reason = reason.ifBlank { "先等一等" },
             meta = meta(trigger, key, runId),
             at = at,

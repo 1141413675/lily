@@ -12,6 +12,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -69,7 +70,11 @@ fun PortraitAvatar(
     store: PortraitStore = graph.portrait,
     fallback: @Composable () -> Unit = {
         // 没有头像时统一用设计稿的渐变剪影，不出现字母或星形图标。
-        Box(Modifier.size(size).clip(CircleShape)) {
+        // 加一圈发丝描边，默认头像才不会像没加载完的灰块。
+        Box(
+            Modifier.size(size).clip(CircleShape)
+                .border(SizeTokens.hairline, LocalLilyPalette.current.line2, CircleShape),
+        ) {
             PortraitSilhouette(Modifier.fillMaxSize())
         }
     },

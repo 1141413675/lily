@@ -12,7 +12,7 @@ import java.nio.file.StandardCopyOption
 import java.time.LocalDate
 
 /**
- * 她的日程落盘：`<角色目录>/schedule/YYYY-MM-DD.json`，一天一份。
+ * 回音的日程落盘：`<角色目录>/schedule/YYYY-MM-DD.json`，一天一份。
  *
  * 主角色在 `<files>/schedule`，其他角色在 `<files>/agents/<id>/schedule`——
  * 由调用方按现有角色目录布局给出 [dir]，这里只管读写。

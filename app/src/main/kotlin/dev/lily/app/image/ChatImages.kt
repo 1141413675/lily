@@ -68,9 +68,9 @@ class ChatImages(
     }
 
     /**
-     * 她主动发图：按她自己给的描述生成一张并直接贴到聊天里。
+     * 回音主动发图：按回音自己给的描述生成一张并直接贴到聊天里。
      *
-     * [description] 是她对这张图的描述；留空则按当前对话语境决定拍什么。
+     * [description] 是回音对这张图的描述；留空则按当前对话语境决定拍什么。
      *
      * @return 给模型看的一句话：成功说明已发出，失败说明原因。
      */
@@ -92,7 +92,7 @@ class ChatImages(
             note(EventOutcome.BLOCKED, "没有可用的生图通道", description)
             return ImageSendReceipt("failed", hint)
         }
-        // 冷却：她主动发图也不能连着刷屏，间隔太短就不发。这是她自己的节奏，不是失败。
+        // 冷却：回音主动发图也不能连着刷屏，间隔太短就不发。这是回音自己的节奏，不是失败。
         if (!store.canShare(SHARE_COOLDOWN_MS)) {
             note(EventOutcome.BLOCKED, "发图冷却中", description)
             return ImageSendReceipt("skipped", "刚发过一张，等一会儿再发。")
@@ -232,7 +232,7 @@ class ChatImages(
     private fun hasFaceReference(): Boolean = referenceImages().isNotEmpty()
 
     private companion object {
-        /** 主动发图之间至少隔这么久，防止她连着刷屏。 */
+        /** 主动发图之间至少隔这么久，防止回音连着刷屏。 */
         const val SHARE_COOLDOWN_MS = 30_000L
     }
 }

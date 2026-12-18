@@ -1,8 +1,16 @@
 package dev.lily.app.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -14,9 +22,13 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 
@@ -35,10 +47,15 @@ import androidx.compose.ui.unit.dp
  * 禁用色是 `onSurface.copy(alpha = 0.38)`（叠 alpha）、暗色下没有内高光。
  */
 
-/** 圆角：主/次按钮统一 12。 */
-private val ButtonShape: Shape = RoundedCornerShape(Radius.md)
+/** 圆角：主/次按钮统一胶囊，和新的卡片/底栏语言一致。 */
+private val ButtonShape: Shape = RoundedCornerShape(percent = 50)
 
-/** 唯一的主按钮：accent 实心 + accentInk 字。一屏只应有一个。 */
+/**
+ * 唯一的主按钮：实心 ink 药丸 + bg 色字。
+ *
+ * 以前是黑药丸，太重也太「应用自带」；现在是白面 + 发丝线 + 加粗字，
+ * 不做渐变、不做发光，也不再出现整块黑色。
+ */
 @Composable
 internal fun LilyButton(
     onClick: () -> Unit,
@@ -48,23 +65,32 @@ internal fun LilyButton(
     text: String,
 ) {
     val palette = LocalLilyPalette.current
-    Button(
-        onClick = onClick,
-        enabled = enabled,
-        shape = ButtonShape,
-        modifier = modifier.heightIn(min = SizeTokens.touchTarget),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = palette.accent,
-            contentColor = palette.accentInk,
-            disabledContainerColor = palette.surface2,
-            // 禁用色用实色，不叠 alpha（外部标尺一致反对）。
-            disabledContentColor = palette.ink3,
-        ),
+    Row(
+        modifier
+            .heightIn(min = 52.dp)
+            .clip(ButtonShape)
+            .background(if (enabled) palette.surface else palette.surface2, ButtonShape)
+            .border(SizeTokens.hairline, if (enabled) palette.line2 else palette.line, ButtonShape)
+            .pressClickable(pressedScale = 0.97f, enabled = enabled, onClick = onClick)
+            .padding(horizontal = Space.group),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
     ) {
         if (icon != null) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(IconSize.md))
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = if (enabled) palette.ink else palette.ink3,
+                modifier = Modifier.size(IconSize.md),
+            )
         }
-        Text(text)
+        Text(
+            text,
+            color = if (enabled) palette.ink else palette.ink3,
+            fontSize = TypeScale.body.size,
+            lineHeight = TypeScale.body.line,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+        )
     }
 }
 
@@ -82,9 +108,12 @@ internal fun LilySecondaryButton(
         onClick = onClick,
         enabled = enabled,
         shape = ButtonShape,
-        modifier = modifier.heightIn(min = SizeTokens.touchTarget),
+        modifier = modifier
+            .heightIn(min = 52.dp)
+            .background(if (enabled) palette.surface else palette.surface2, ButtonShape)
+            .border(SizeTokens.hairline, palette.line, ButtonShape),
         colors = ButtonDefaults.buttonColors(
-            containerColor = palette.surface2,
+            containerColor = Color.Transparent,
             contentColor = palette.ink,
             disabledContainerColor = palette.surface2,
             disabledContentColor = palette.ink3,
@@ -155,7 +184,12 @@ internal fun LilyDangerButton(
     }
 }
 
-/** 文字按钮：默认 ink2，点进去才是主色。 */
+/**
+ * 卡片内的动作：一颗贴在玻璃上的小药丸，而不是悬空的一行蓝字。
+ *
+ * 40dp 视觉高度、48dp 热区；填充是白到透明的两层渐变，边缘是白→青→紫的棱镜细线，
+ * 和卡片用同一套玻璃语言，所以放进 [LilyCard] 里不会像贴上去的。
+ */
 @Composable
 internal fun LilyTextButton(
     onClick: () -> Unit,
@@ -165,20 +199,60 @@ internal fun LilyTextButton(
     text: String,
 ) {
     val palette = LocalLilyPalette.current
-    TextButton(
-        onClick = onClick,
-        enabled = enabled,
-        shape = ButtonShape,
-        modifier = modifier.heightIn(min = SizeTokens.touchTarget),
-        colors = ButtonDefaults.textButtonColors(
-            contentColor = palette.ink2,
-            disabledContentColor = palette.ink3,
+    val dark = palette.isDark
+    val fill = Brush.verticalGradient(
+        listOf(
+            Color.White.copy(alpha = if (dark) 0.14f else 0.58f),
+            palette.surface.copy(alpha = if (dark) 0.10f else 0.30f),
         ),
+    )
+    val edge = Brush.linearGradient(
+        listOf(
+            Color.White.copy(alpha = if (dark) 0.22f else 0.88f),
+            palette.line.copy(alpha = if (dark) 0.9f else 0.7f),
+            Color.White.copy(alpha = if (dark) 0.12f else 0.5f),
+        ),
+    )
+    Box(
+        modifier
+            .heightIn(min = SizeTokens.touchTarget)
+            .clip(ButtonShape)
+            .then(
+                if (enabled) {
+                    Modifier.pressClickable(pressedScale = 0.96f, onClick = onClick)
+                } else {
+                    Modifier
+                },
+            ),
+        contentAlignment = Alignment.Center,
     ) {
-        if (icon != null) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(IconSize.md))
+        Row(
+            Modifier
+                .height(40.dp)
+                .clip(ButtonShape)
+                .background(
+                    if (enabled) fill else Brush.verticalGradient(listOf(palette.surface2, palette.surface2)),
+                )
+                .border(1.dp, if (enabled) edge else Brush.verticalGradient(listOf(palette.line, palette.line)), ButtonShape)
+                .padding(horizontal = Space.xl),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Space.sm),
+        ) {
+            if (icon != null) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = if (enabled) palette.ink2 else palette.ink3,
+                    modifier = Modifier.size(IconSize.md),
+                )
+            }
+            Text(
+                text,
+                color = if (enabled) palette.ink2 else palette.ink3,
+                fontSize = TypeScale.body.size,
+                lineHeight = TypeScale.body.line,
+            )
         }
-        Text(text)
     }
 }
 

@@ -19,7 +19,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -27,6 +26,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -56,7 +56,17 @@ internal fun LilyTopBar(
     action: (@Composable () -> Unit)? = null,
 ) {
     val palette = LocalLilyPalette.current
-    Column(modifier.fillMaxWidth().background(background ?: palette.bg)) {
+    val barBrush = if (background != null) {
+        Brush.verticalGradient(listOf(background, background))
+    } else {
+        Brush.verticalGradient(
+            listOf(
+                palette.surface.copy(alpha = if (palette.isDark) 0.56f else 0.72f),
+                palette.surface.copy(alpha = if (palette.isDark) 0.38f else 0.44f),
+            ),
+        )
+    }
+    Column(modifier.fillMaxWidth().background(barBrush)) {
         Box(
             Modifier.fillMaxWidth().height(SizeTokens.topBar).padding(horizontal = Space.sm),
         ) {
@@ -105,7 +115,24 @@ internal fun LilyTopBar(
                 }
             }
         }
-        if (divider) HorizontalDivider(color = palette.line)
+        if (divider) {
+            // 一条普通的发丝线，两端化掉；不在边缘再加一道彩光。
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(SizeTokens.hairline)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color.Transparent,
+                                palette.line.copy(alpha = 0.85f),
+                                palette.line.copy(alpha = 0.85f),
+                                Color.Transparent,
+                            ),
+                        ),
+                    ),
+            )
+        }
     }
 }
 

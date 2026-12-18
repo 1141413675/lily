@@ -131,7 +131,7 @@ internal fun ConversationListScreen(
                 if (conversations.isEmpty()) {
                     item {
                         LilyEmptyState(
-                            text = "她现在不在。",
+                            text = "回音现在不在。",
                             detail = "去「我的 → 最近删除」可以把角色恢复回来。",
                             modifier = Modifier.fillMaxWidth()
                                 .padding(horizontal = Space.page, vertical = Space.xxl),

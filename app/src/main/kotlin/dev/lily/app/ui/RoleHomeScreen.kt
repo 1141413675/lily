@@ -271,7 +271,7 @@ private fun PlanTimeline(plan: DayPlan?, loading: Boolean, current: SchedulePart
         if (loading) {
             LilyInlineNotice("正在排今天的日程…")
         } else if (plan == null || !plan.isUsable) {
-            LilyInlineNotice("今天还没排出日程，她这会儿在做什么还不知道。")
+            LilyInlineNotice("今天还没排出日程，回音这会儿在做什么还不知道。")
         }
         Column(Modifier.fillMaxWidth()) {
             SchedulePart.entries.forEach { part ->
@@ -320,13 +320,13 @@ private fun PlanTimeline(plan: DayPlan?, loading: Boolean, current: SchedulePart
     }
 }
 
-/** 她最近的三条动态；空态不编造内容。 */
+/** 回音最近的三条动态；空态不编造内容。 */
 @Composable
 private fun PostsPreview(posts: List<FeedStore.Post>, onOpenAll: () -> Unit) {
     val palette = LocalLilyPalette.current
     LilySection {
         if (posts.isEmpty()) {
-            LilyInlineNotice("她还没发过动态。")
+            LilyInlineNotice("回音还没发过动态。")
         } else {
             LilyList {
                 posts.take(3).forEach { post ->

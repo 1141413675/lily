@@ -181,7 +181,7 @@ internal fun RelationshipScreen(conversation: AppGraph.Conversation, onBack: () 
     }
 }
 
-/** 她怎么称呼你：一栏文本，改完按保存。 */
+/** 回音怎么称呼你：一栏文本，改完按保存。 */
 @Composable
 private fun AddressCard(relationship: Relationship, vm: RelationshipViewModel) {
     var draft by remember(relationship.address) { mutableStateOf(relationship.address) }
@@ -202,7 +202,7 @@ private fun AddressCard(relationship: Relationship, vm: RelationshipViewModel) {
     }
 }
 
-/** 现在的状态：心情、关系、聊过多少次，以及她那边几点。 */
+/** 现在的状态：心情、关系、聊过多少次，以及回音那边几点。 */
 @Composable
 private fun StatusCard(
     relationship: Relationship,
@@ -241,7 +241,7 @@ private fun StatusCard(
                 LilyRow(title = "纪念日", value = anniversary, showChevron = false)
             }
             if (clock != null) {
-                LilyRow(title = "她那边", subtitle = clock, showChevron = false)
+                LilyRow(title = "回音那边", subtitle = clock, showChevron = false)
             }
         }
         if (relationship.tier < RelationshipTiers.NAMES.lastIndex) {

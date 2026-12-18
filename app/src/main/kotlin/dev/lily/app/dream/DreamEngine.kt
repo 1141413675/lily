@@ -390,9 +390,9 @@ class DreamEngine(
             val permalink = normalize(dto.permalink.ifBlank { Permalinks.fromTitle(dto.title) }) ?: return@forEach
             // 他本人的档案只归「关于他」一处。这里再开一份 people/me/工作，
             // 同一件事就有两个去处，改了一边另一边还是旧的。
-            // 梦里产出的只该是**她自己**的事。他的工作、地点、作息、喜好、承诺、忌讳
+            // 梦里产出的只该是**回音自己**的事。他的工作、地点、作息、喜好、承诺、忌讳
             // 各有专门的人看着：人物档案和关系档案。从这里再开一页，就是第三本账。
-            // 所以这里白名单：只有她自己的活动、她自己那边的事能落。
+            // 所以这里白名单：只有回音自己的活动、回音自己那边的事能落。
             if (!DreamRules.isAboutHer(permalink)) {
                 blocked++
                 return@forEach
@@ -792,10 +792,10 @@ class DreamEngine(
     private fun normalizeText(text: String) = text.replace(Regex("\\s+"), "").lowercase()
 
     /**
-     * 她自己的那天：写成 `journal/<date>`。
+     * 回音自己的那天：写成 `journal/<date>`。
      *
-     * 摘要只是给这一页看的第三人称概述，日记才是她想事情留下的东西——
-     * 下次聊天她能从记忆里搜到，说得出「昨天我把厚毛衣收进真空袋了」。
+     * 摘要只是给这一页看的第三人称概述，日记才是回音想事情留下的东西——
+     * 下次聊天回音能从记忆里搜到，说得出「昨天我把厚毛衣收进真空袋了」。
      */
     private suspend fun saveDiary(date: String, diary: String) {
         val text = diary.trim().take(MAX_DIARY_CHARS)
@@ -818,7 +818,7 @@ class DreamEngine(
     }
 
     /**
-     * 她自己什么时候写日记。
+     * 回音自己什么时候写日记。
      *
      * 单独一次调用，不跟「整理记忆」挤在一个 prompt 里——
      * 整理器那个身份说不了人话，试过在同一次里要 diary，写出来的是
@@ -920,10 +920,10 @@ class DreamEngine(
     companion object {
         private const val HISTORY_HEADER = "## 版本更替"
 
-        /** 日记的硬上限：她写得再长也只留这么多，免得一条日记把记忆搜索挤满。 */
+        /** 日记的硬上限：回音写得再长也只留这么多，免得一条日记把记忆搜索挤满。 */
         const val MAX_DIARY_CHARS = 200
 
-        /** 日记只看这么多对话：她写两句话，不需要把一整天的逐字原文都塞进去。 */
+        /** 日记只看这么多对话：回音写两句话，不需要把一整天的逐字原文都塞进去。 */
         const val MAX_DIARY_INPUT_CHARS = 6_000
     }
 }

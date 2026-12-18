@@ -54,7 +54,7 @@ class DayPlanService(
         DayPlanText.now(planFor(nowMillis), nowMillis, zone())
 
     /**
-     * 同一个时段里，让她判断手头的事是不是已经做完/变了。
+     * 同一个时段里，让回音判断手头的事是不是已经做完/变了。
      *
      * 真正改成新的事才算用掉一次机会（每天最多 [MAX_ACTIVITY_REVISION_ATTEMPTS] 次）；
      * 模型说 KEEP 不吃机会。为了不反复打模型，两次判断之间至少隔
@@ -102,7 +102,7 @@ class DayPlanService(
         return nextDoing != null
     }
 
-    /** 时段内活动更新也留一笔经历，方便事后查她那天为什么换了安排。 */
+    /** 时段内活动更新也留一笔经历，方便事后查回音那天为什么换了安排。 */
     private fun recordRevision(plan: DayPlan, part: SchedulePart, from: String, to: String) {
         experience?.record(
             actor = EventActor.SELF,
@@ -189,7 +189,7 @@ class DayPlanService(
                 channel = EventChannel.MEMORY,
                 action = EventAction.DAY_PLAN,
                 target = plan.date,
-                summary = "${plan.date} 的日程没有生成，按未知处理",
+                summary = "没能排出 ${plan.date} 的日程",
                 outcome = EventOutcome.FAILED,
                 reason = plan.error ?: "情形未知",
             )

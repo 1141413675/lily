@@ -85,7 +85,7 @@ internal fun AppGraph.newAgent(
     sentinel: PolicySentinel,
     tools: McpToolProvider?,
     agentId: String,
-    /** 她自己的作息与今天安排；每轮注入。 */
+    /** 回音自己的作息与今天安排；每轮注入。 */
     lifeContext: suspend () -> String = { "" },
     /** 会话级上下文：改设定重建 Agent 时原样传回来，历史不丢。 */
     chatMemory: dev.lily.agent.ChatMemory = dev.lily.agent.ChatMemory(),
@@ -93,12 +93,12 @@ internal fun AppGraph.newAgent(
     wakeUp: suspend () -> dev.lily.agent.WakeUp? = { null },
     /** 同一角色的不同窗口（私聊 / 某个群）用不同的缓存前缀键。 */
     cacheKeySuffix: String = "",
-    /** 一轮说完后把「用户说了什么 + 她怎么回」交出去，记进角色级近期经历。 */
+    /** 一轮说完后把「用户说了什么 + 回音怎么回」交出去，记进角色级近期经历。 */
     onExchange: (suspend (String, String) -> Unit)? = null,
-    /** 她心里对你留下的印象（情绪记忆聚合）；每轮注入，空串则不占提示词。 */
+    /** 回音心里对你留下的印象（情绪记忆聚合）；每轮注入，空串则不占提示词。 */
     heartImpression: () -> String = { "" },
 ): Agent {
-    // 联网与读链接跟着整包走；没接这一项就不给工具，她也就不会假装查得到。
+    // 联网与读链接跟着整包走；没接这一项就不给工具，回音也就不会假装查得到。
     val runtime = RuntimeCapabilities(current.base, current.persona)
     val webCapability = dev.lily.app.web.WebCapabilityFactory.of(runtime)
     val webSearch: (suspend (String) -> String)? =
@@ -152,7 +152,7 @@ internal fun AppGraph.newAgent(
         ),
         idFactory = runIds::next,
         lastInteraction = { relationship.state.value.previousContactAt.takeIf { it > 0 } },
-        // 时间按这个角色对应的城市算；她的作息、问候都以这条为唯一来源。
+        // 时间按这个角色对应的城市算；回音的作息、问候都以这条为唯一来源。
         zone = { dev.lily.app.life.CharacterTime.zone(current.life) },
         // 易变段：关系状态 + 用户本人档案。用户档案只读 StateFlow，改完下一次回复就生效，
         // 不需要重建 Agent，也不会动到稳定前缀的缓存。
@@ -164,15 +164,15 @@ internal fun AppGraph.newAgent(
                     now = System.currentTimeMillis(),
                 ),
                 dev.lily.app.profile.MyProfilePrompt.section(myProfile.state.value),
-                // 她自己记下的「关于他」：工作、地点、作息、喜好、承诺、忌讳。
-                // 只从他说过的话里抽，所以这层不会比她真实听到的多。
+                // 回音自己记下的「关于他」：工作、地点、作息、喜好、承诺、忌讳。
+                // 只从他说过的话里抽，所以这层不会比回音真实听到的多。
                 runCatching { conversation(agentId)?.facts?.section() }.getOrNull().orEmpty(),
-                // 她自己写下的日子：昨晚做梦时的日记，最近两天。
-                // 跟他那份分开——那是他，这是她自己过的一天。
+                // 回音自己写下的日子：昨晚做梦时的日记，最近两天。
+                // 跟他那份分开——那是他，这是回音自己过的一天。
                 runCatching { conversation(agentId)?.journal?.section() }.getOrNull().orEmpty(),
                 // 角色级近况：私聊和每个群都看得到，但只有要点与来源，没有别处的逐字原文。
                 runCatching { conversation(agentId)?.recentExperiences?.section() }.getOrNull().orEmpty(),
-                // 她心里对你的印象：由情绪记忆聚合而来，让她「记得」你曾让她感到什么。
+                // 回音心里对你的印象：由情绪记忆聚合而来，让回音「记得」你曾让回音感到什么。
                 heartImpression(),
             ).filter { it.isNotBlank() }.joinToString("\n\n")
         },
@@ -181,8 +181,8 @@ internal fun AppGraph.newAgent(
         safetyAudit = { safetyStore.record(it) },
         refusal = refusals,
         externalTools = tools,
-        // 「她的身体」：设备给不了、或没配置生图模型与密钥，就不给她这个工具。
-        // 提示词里的发图能力说明也只按同一个判据注入；工具不在时她不会宣称能发。
+        // 「回音的身体」：设备给不了、或没配置生图模型与密钥，就不给回音这个工具。
+        // 提示词里的发图能力说明也只按同一个判据注入；工具不在时回音不会宣称能发。
         sendImage = if (canSendImage) {
             val images = checkNotNull(conversation(agentId)).chatImages
             { description, selfie -> images.generateAndPost(description, selfie) }
@@ -228,7 +228,7 @@ internal fun AppGraph.newAgent(
         feedReply = { postId, commentId, text ->
             feedAction(agentId) { name, exp -> feedReactions.reply(postId, commentId, text, name, exp) }
         },
-        // 她记下一件以后要回头问的事：原话要拿她自己的对话日志核对。
+        // 回音记下一件以后要回头问的事：原话要拿回音自己的对话日志核对。
         // 不主动开口的角色就不给这个工具——答应了却不去问，比不答应更糟。
         noteFollowUp = if (current.relation.proactive) {
             { note ->
@@ -240,17 +240,17 @@ internal fun AppGraph.newAgent(
         } else {
             null
         },
-        // 健康数据：没接上就不给她这个工具，她也就不会假装读得到。
+        // 健康数据：没接上就不给回音这个工具，回音也就不会假装读得到。
         healthQuery = { metric, date -> healthQueryText(metric, date) },
-        // 每轮把今天的数据给她，她才能主动关心。
+        // 每轮把今天的数据给回音，回音才能主动关心。
         healthContext = { health.contextText() },
-        // 日历：没授权就不给工具，工具不在清单里她就不会假装看得到。
+        // 日历：没授权就不给工具，工具不在清单里回音就不会假装看得到。
         calendarQuery = { scope -> calendarQueryText(scope) },
-        // 每轮把日程给她，她才能主动提「你待会儿有会」。
+        // 每轮把日程给回音，回音才能主动提「你待会儿有会」。
         scheduleContext = { scheduleContextText() },
-        // 音乐控制：她能放歌，也能停。
+        // 音乐控制：回音能放歌，也能停。
         mediaControl = { action -> mediaControlText(action) },
-        // 点歌：她说歌名，她自己搜、自己挑、自己播。
+        // 点歌：回音说歌名，回音自己搜、自己挑、自己播。
         playSong = { query -> songs.playSong(query).say() },
         searchSong = { query -> songs.find(query).let {
             if (it.isEmpty()) "没搜到「$query」"
@@ -259,7 +259,7 @@ internal fun AppGraph.newAgent(
         webSearch = webSearch,
         readUrl = readUrl,
         // 旧的自动 few-shot 采样已停用：语气只由用户写下的口头禅控制。
-        // 她在放什么歌——只有用户提到时才提，别每轮都报歌名。
+        // 回音在放什么歌——只有用户提到时才提，别每轮都报歌名。
         nowPlayingContext = {
             val now = media.nowPlaying()
             if (now == null) {

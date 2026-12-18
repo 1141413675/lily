@@ -10,7 +10,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * 否则重排时读到的还是「检查之前」的处境与频率。
  */
 internal fun AppGraph.checkProactiveAgents(onDone: () -> Unit = {}) {
-    // 被拉黑的人都先摘出去：她的主动消息不该在拉黑之后还发进来。
+    // 被拉黑的人都先摘出去：回音的主动消息不该在拉黑之后还发进来。
     val engines = agentDirectory.profiles.value
         .filter { it.deletedAt == null && !it.blocked && it.relation.proactive }
         .mapNotNull { profile -> conversation(profile.id)?.proactive }
@@ -29,7 +29,7 @@ internal fun AppGraph.checkProactiveAgents(onDone: () -> Unit = {}) {
 /**
  * 看门狗的一趟：只问到期该问的事。
  *
- * 跟主动开口分开：她答应了要问，就不能等到下一轮主动开口那么久。
+ * 跟主动开口分开：回音答应了要问，就不能等到下一轮主动开口那么久。
  *
  * 闹钟在这趟做完之后才重排：这一趟可能把钩子问掉了，也可能把它挪到了
  * 更晚——重排时看到的是「问完之后的账」，不是「正要问的账」。
@@ -57,7 +57,7 @@ internal fun AppGraph.checkHooks() {
  * [HookStore.RETRY_DELAY_MS] 之后算——想马上试的那一次由 [rearmSchedules] 直接叫，
  * 不靠闹钟。
  *
- * 主动开关关着的角色不算：她不开口，答应了的事也先不问。
+ * 主动开关关着的角色不算：回音不开口，答应了的事也先不问。
  */
 internal fun AppGraph.nextHookDueAt(): Long? {
     val now = System.currentTimeMillis()

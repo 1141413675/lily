@@ -22,8 +22,24 @@ class ChatSounds(context: Context) {
         .build()
 
     private val whoosh = pool.load(context, R.raw.send_whoosh, 1)
+    private val touch = pool.load(context, R.raw.ui_touch, 1)
+    private val sweep = pool.load(context, R.raw.ui_sweep, 1)
 
     fun sent() {
-        runCatching { pool.play(whoosh, 0.55f, 0.55f, 1, 0, 1f) }
+        runCatching { pool.play(whoosh, 0.34f, 0.34f, 1, 0, 1f) }
+    }
+
+    /** 每一次落指的一声很轻的玻璃响；全局只响这一下，不做重复叠加。 */
+    fun touch() {
+        runCatching { pool.play(touch, 0.22f, 0.22f, 2, 0, 1f) }
+    }
+
+    /** 转场、导航切换、面板展开：一层很薄的气流声。 */
+    fun sweep() {
+        runCatching { pool.play(sweep, 0.18f, 0.18f, 1, 0, 1f) }
+    }
+
+    fun release() {
+        runCatching { pool.release() }
     }
 }

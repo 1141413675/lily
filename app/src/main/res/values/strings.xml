@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Lily</string>
+    <string name="app_name">回音</string>
 
     <!-- Navigation -->
     <string name="nav_today">今天</string>
@@ -540,7 +540,7 @@
     <string name="relation_rollback">退一步</string>
     <string name="relation_next">再近一点需要：%1$s</string>
     <string name="relation_shared">一起经历过</string>
-    <string name="relation_shared_hint">你们一起经历过的，她会自己记进来；只记真发生过的</string>
+    <string name="relation_shared_hint">你们一起经历过的，回音会自己记进来；只记真发生过的</string>
     <string name="relation_shared_add">也可以自己补一条</string>
     <string name="relation_topics">还没聊完的</string>
     <string name="relation_topic_hint">他提过还没说完的会自己进来，也可以补一条</string>
@@ -555,7 +555,7 @@
     <string name="relation_saved">记住了</string>
     <string name="relation_enabled">可以先开口</string>
     <string name="relation_proactive">先开口</string>
-    <string name="relation_proactive_hint">由她自己的日程、手头的事和你们多久没联系决定要不要开口，也可能选择不说。默认每天最多两次。</string>
+    <string name="relation_proactive_hint">由回音自己的日程、手头的事和你们多久没联系决定要不要开口，也可能选择不说。默认每天最多两次。</string>
     <string name="relation_max_per_day">每天最多（1–4）</string>
     <string name="relation_min_gap">隔多久（小时）</string>
     <string name="relation_absence">多久没联系算久（小时）</string>
@@ -669,7 +669,7 @@
     <string name="settings_health_unavailable">这台设备没有系统健康数据（国行手机常见），已改用手机传感器：步数与活动。</string>
     <string name="settings_health_sensor_only">只有手机传感器可用：步数与活动量。</string>
     <string name="settings_health_no_steps">今天还没有步数数据。</string>
-    <string name="settings_health_rationale">Lily 只读取你授权的健康数据，用来在聊天里关心你的睡眠、心率和活动情况；数据留在本机，不会上传，也不会用于广告或诊断。</string>
+    <string name="settings_health_rationale">回音只读取你授权的健康数据，用来在聊天里关心你的睡眠、心率和活动情况；数据留在本机，不会上传，也不会用于广告或诊断。</string>
     <string name="settings_health_rationale_ok">我知道了</string>
     <string name="settings_health_today">今天</string>
     <string name="settings_health_permission_needed">要连接系统健康数据，需要你授权读取健康项目。</string>
@@ -683,7 +683,7 @@
     <string name="settings_health_steps_today">今天走了 %1$d 步</string>
     <string name="health_step_channel">步数记录</string>
     <string name="health_step_notification_title">在记你的步数</string>
-    <string name="health_step_notification_text">点开 Lily 就能看到今天走了多少</string>
+    <string name="health_step_notification_text">点开回音就能看到今天走了多少</string>
     <string name="settings_services_entry">外部服务</string>
     <string name="persona_title">%1$s</string>
     <string name="persona_nickname">叫什么</string>
@@ -855,7 +855,7 @@
     <string name="ui_auto_f526c89937">确定</string>
     <string name="ui_auto_e2d53a6d3a">重试</string>
     <string name="ui_auto_6c14bd7f6f">关闭</string>
-    <string name="ui_auto_8d93391fc2">她常说的话</string>
+    <string name="ui_auto_8d93391fc2">回音常说的话</string>
     <string name="ui_auto_04e08d8818">比如：慢慢来，不用赶</string>
     <string name="ui_auto_fb89d3ea7d">刷新模型目录</string>
     <string name="ui_auto_67d2d7970f">地址</string>

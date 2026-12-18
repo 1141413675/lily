@@ -51,7 +51,7 @@ class ProactiveEngine(
     private val log: (String) -> Unit = { Log.i(TAG, it) },
     /** 主动开口时顺带发一张图；null 表示这台设备发不了。 */
     private val sendImage: (suspend (description: String, selfie: Boolean?) -> String)? = null,
-    /** 主动开口时顺带发一条动态；null 表示这台设备发不了。配图由她在同一次调用里决定。 */
+    /** 主动开口时顺带发一条动态；null 表示这台设备发不了。配图由回音在同一次调用里决定。 */
     private val postDynamic: (suspend (text: String, photo: dev.lily.agent.DynamicPhoto?) -> String)? = null,
     /**
      * 主动开口时替用户跑一次手机任务（到点该做的那件事）。
@@ -63,9 +63,9 @@ class ProactiveEngine(
     private val hooks: HookStore? = null,
     /** 兑现钩子时回头重读当时那几句对话。 */
     private val hookContext: (HookDue) -> String = { "" },
-    /** 她自己的日程；null 表示这个角色读不到日程，那就只保留久未出现与承诺类机会。 */
+    /** 回音自己的日程；null 表示这个角色读不到日程，那就只保留久未出现与承诺类机会。 */
     private val dayPlan: (suspend (Long) -> DayPlan?)? = null,
-    /** 在同一个时段里，让她判断手头的事是否做完/变了；每天最多两次。 */
+    /** 在同一个时段里，让回音判断手头的事是否做完/变了；每天最多两次。 */
     private val reviseDayPlan: (suspend (Long, String) -> Boolean)? = null,
     /** 角色经历事件流：沉默、开口、失败都落这里。 */
     private val experience: ExperienceLog? = null,
@@ -200,7 +200,7 @@ class ProactiveEngine(
     /**
      * 情境机会的一趟：先看有没有由头，再由模型决定说还是沉默。
      *
-     * 没有由头就不调用模型；有由头也可能沉默。沉默同样落事件流，方便事后查「她为什么没说话」。
+     * 没有由头就不调用模型；有由头也可能沉默。沉默同样落事件流，方便事后查「回音为什么没说话」。
      */
     private suspend fun runOpportunity(run: RunSession) {
         val now = clock()
@@ -310,7 +310,7 @@ class ProactiveEngine(
         )
 
         var outcome = evaluateOpportunity()
-        // 没有由头时，让她看一眼：手头的事是不是已经做完/变了。每天最多两次，
+        // 没有由头时，让回音看一眼：手头的事是不是已经做完/变了。每天最多两次，
         // 改完之后这次「活动变化」就会成为真正的开口机会。
         if (outcome.trigger == null && outcome.diagnosis.blocker == "no-trigger" &&
             situation != null && previousSituation?.date == situation.date && reviseDayPlan != null
@@ -497,7 +497,7 @@ class ProactiveEngine(
     /**
      * 用户那边的状态：正在等回复、刚说过话。
      *
-     * 只作为她判断的材料，不在这里做硬性拦截——插不插话由她自己决定。
+     * 只作为回音判断的材料，不在这里做硬性拦截——插不插话由回音自己决定。
      */
     private fun conversationSignal(now: Long, relationship: Relationship, busy: Boolean): String {
         val lines = buildList {

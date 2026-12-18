@@ -30,6 +30,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.MonitorHeart
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
@@ -77,6 +90,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -127,13 +141,22 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 
 /** 「我的」汇集个人资料和全局设置。 */
 @Composable
-fun SettingsScreen(
+internal fun SettingsScreen(
     graph: AppGraph,
     onBack: (() -> Unit)? = null,
     /** 二级页打开时外层收起底栏，回到设置首页再出现。 */
     onSubpageChange: (Boolean) -> Unit = {},
+    /** 从别处直达某个二级页（例如聊天空态去配置模型）。 */
+    initialSubpage: SettingsSubpage? = null,
+    onInitialConsumed: () -> Unit = {},
 ) {
-    val router = remember { SettingsRouter() }
+    val router = remember { SettingsRouter(initialSubpage) }
+    LaunchedEffect(initialSubpage) {
+        if (initialSubpage != null) {
+            router.open(initialSubpage)
+            onInitialConsumed()
+        }
+    }
     val page by router.current.collectAsStateWithLifecycle()
     // 无障碍服务是「角色能操作手机」的前提：这里给一个能直达系统开关的入口。
     val context = LocalContext.current
@@ -244,34 +267,44 @@ fun SettingsScreen(
                     onOpen = { router.open(SettingsSubpage.Profile) },
                 )
             }
+            // 模型排在最前：没连上模型时整个 App 只能看不能聊，不能埋进「高级设置」。
+            LilySection("回音的能力") {
+                LilyList {
+                    LilyRow(
+                        stringResource(R.string.settings_models_entry),
+                        value = if (stored.configured) "已配置" else "未配置",
+                        icon = Icons.Outlined.AutoAwesome,
+                        iconTint = Prism.cyan,
+                        onClick = { router.open(SettingsSubpage.Models) },
+                    )
+                    LilyRow(stringResource(R.string.settings_skills_entry), icon = Icons.Outlined.AutoAwesome, iconTint = Prism.mint, onClick = { router.open(SettingsSubpage.Skills) })
+                    LilyRow(stringResource(R.string.settings_services_entry), icon = Icons.Outlined.Hub, iconTint = Prism.violet, onClick = { router.open(SettingsSubpage.Mcp) })
+                    LilyRow(stringResource(R.string.settings_device_entry), value = deviceStatus, icon = Icons.Outlined.PhoneAndroid, iconTint = Prism.mint, onClick = { router.open(SettingsSubpage.Device) })
+                }
+            }
             LilySection("聊天与外观") {
                 LilyList {
                     LilyRow(
                         stringResource(R.string.settings_group_dialog),
                         value = stringResource(stored.replyMode.label()),
+                        icon = Icons.Outlined.ChatBubbleOutline,
+                        iconTint = Prism.cyan,
                         onClick = { router.open(SettingsSubpage.Dialogue) },
                     )
                     // 明暗与背景都在「主题」里——拆成两个栏目会让用户以为它们各管各的。
-                    LilyRow("主题", value = stored.appearance.mode.label, onClick = { router.open(SettingsSubpage.Appearance) })
-                    LilyRow("最近删除", onClick = { router.open(SettingsSubpage.Trash) })
+                    LilyRow("主题", value = stored.appearance.mode.label, icon = Icons.Outlined.Palette, iconTint = Prism.violet, onClick = { router.open(SettingsSubpage.Appearance) })
+                    LilyRow("最近删除", icon = Icons.Outlined.DeleteOutline, iconTint = Prism.peach, onClick = { router.open(SettingsSubpage.Trash) })
                 }
             }
             LilySection("陪伴与隐私") {
                 LilyList {
-                    LilyRow("使用与陪伴", onClick = { router.open(SettingsSubpage.Wellbeing) })
-                    LilyRow("隐私与安全", onClick = { router.open(SettingsSubpage.Privacy) })
+                    LilyRow("使用与陪伴", icon = Icons.Outlined.FavoriteBorder, iconTint = Prism.mint, onClick = { router.open(SettingsSubpage.Wellbeing) })
+                    LilyRow("隐私与安全", icon = Icons.Outlined.Lock, iconTint = Prism.violet, onClick = { router.open(SettingsSubpage.Privacy) })
                 }
             }
             LilySection("高级设置") {
                 LilyList {
-                    LilyRow(
-                        stringResource(R.string.settings_models_entry),
-                        value = if (stored.configured) "已配置" else "未配置",
-                        onClick = { router.open(SettingsSubpage.Models) },
-                    )
-                    // 设备与无障碍是「缺权限得去开」的入口，状态必须露在一级页；
-                    // 技能、外部服务、健康、存储这些平时不用动的收进「更多设置」。
-                    LilyRow(stringResource(R.string.settings_device_entry), value = deviceStatus, onClick = { router.open(SettingsSubpage.Device) })
+                    // 模型、技能、外部服务、设备都在「回音的能力」里；这里只剩系统权限与杂项。
                     LilyRow(
                         "无障碍服务",
                         value = if (accessibilityOn) "已开启" else "未开启",
@@ -297,7 +330,7 @@ fun SettingsScreen(
                             }
                         },
                     )
-                    LilyRow("更多设置", onClick = { router.open(SettingsSubpage.More) })
+                    LilyRow("更多设置", icon = Icons.Outlined.Tune, iconTint = Prism.pink, onClick = { router.open(SettingsSubpage.More) })
                 }
             }
             // 滚到底时最后一行会钻进底部导航底下：留出整条导航高度（含手势区与栏内留白）。
@@ -323,13 +356,11 @@ private fun MoreSettingsScreen(
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             LilySection {
                 LilyList {
-                    LilyRow(stringResource(R.string.settings_skills_entry), onClick = { onOpen(SettingsSubpage.Skills) })
-                    LilyRow(stringResource(R.string.settings_services_entry), onClick = { onOpen(SettingsSubpage.Mcp) })
-                    LilyRow(stringResource(R.string.settings_health_entry), onClick = { onOpen(SettingsSubpage.Health) })
-                    LilyRow(stringResource(R.string.settings_safety_entry), onClick = { onOpen(SettingsSubpage.Safety) })
-                    LilyRow(stringResource(R.string.settings_group_storage), onClick = { onOpen(SettingsSubpage.Storage) })
+                    LilyRow(stringResource(R.string.settings_health_entry), icon = Icons.Outlined.MonitorHeart, iconTint = Prism.cyan, onClick = { onOpen(SettingsSubpage.Health) })
+                    LilyRow(stringResource(R.string.settings_safety_entry), icon = Icons.Outlined.Shield, iconTint = Prism.pink, onClick = { onOpen(SettingsSubpage.Safety) })
+                    LilyRow(stringResource(R.string.settings_group_storage), icon = Icons.Outlined.Storage, iconTint = Prism.peach, onClick = { onOpen(SettingsSubpage.Storage) })
                     // 版本号直接取 build.gradle.kts 生成的 BuildConfig，不另存一份。
-                    LilyRow("检查更新", value = BuildConfig.VERSION_NAME, onClick = { onOpen(SettingsSubpage.Update) })
+                    LilyRow("检查更新", value = BuildConfig.VERSION_NAME, icon = Icons.Outlined.SystemUpdate, iconTint = Prism.cyan, onClick = { onOpen(SettingsSubpage.Update) })
                 }
             }
             Spacer(Modifier.height(Space.xxl))
@@ -379,20 +410,33 @@ internal fun SettingsGroup(
     val palette = LocalLilyPalette.current
     Column(modifier.fillMaxWidth()) {
         if (title != null) {
-            Text(
-                title,
-                color = palette.ink3,
-                fontSize = TypeScale.label.size,
-                lineHeight = TypeScale.label.line,
-                letterSpacing = 0.5.sp,
-                modifier = Modifier.padding(bottom = Space.sm),
+            Row(
+                Modifier.padding(bottom = Space.sm),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Space.sm),
+            ) {
+                // 中性细条：标题靠字重和留白分组，不再用彩色棱镜。
+                Box(
+                    Modifier
+                        .size(width = 3.dp, height = 10.dp)
+                        .background(palette.line2, RoundedCornerShape(2.dp)),
+                )
+                Text(
+                    title,
+                    color = palette.ink3,
+                    fontSize = TypeScale.label.size,
+                    lineHeight = TypeScale.label.line,
+                    letterSpacing = 0.5.sp,
+                )
+            }
+        }
+        LilyCard(Modifier.fillMaxWidth()) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = Space.xl, vertical = Space.xl),
+                verticalArrangement = Arrangement.spacedBy(contentSpacing),
+                content = content,
             )
         }
-        Column(
-            Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(contentSpacing),
-            content = content,
-        )
     }
 }
 

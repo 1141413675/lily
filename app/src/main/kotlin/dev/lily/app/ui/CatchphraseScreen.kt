@@ -61,7 +61,7 @@ internal fun CatchphraseScreen(
     ) {
         LilySection {
             Text(
-                "写几句她常说的话。打开开关的句子会带进她的语气，最多同时生效 ${CatchphraseStore.MAX_INJECTED} 句。",
+                "写几句回音常说的话。打开开关的句子会带进回音的语气，最多同时生效 ${CatchphraseStore.MAX_INJECTED} 句。",
                 color = LocalLilyPalette.current.ink3,
                 fontSize = TypeScale.caption.size,
                 lineHeight = TypeScale.caption.line,
@@ -113,7 +113,7 @@ internal fun CatchphraseScreen(
         if (entries.isEmpty() && !adding) {
             LilyEmptyState(
                 text = "还没有口头禅",
-                detail = "写一句她常说的话，就会出现在这里。",
+                detail = "写一句回音常说的话，就会出现在这里。",
                 actionLabel = "写第一句",
                 onAction = { adding = true },
                 modifier = Modifier.padding(horizontal = Space.page, vertical = Space.xxl),

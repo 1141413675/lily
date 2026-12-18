@@ -237,7 +237,7 @@ internal fun PersonaEditSheet(
                         multiline = true,
                         minLines = 3,
                     ) { draft = draft.copy(lifestyle = it) }
-                    SheetHint("她平时会惦记的东西，比如睡眠、吃饭、散步。")
+                    SheetHint("回音平时会惦记的东西，比如睡眠、吃饭、散步。")
                 }
 
                 HomeEditSheet.ABOUT -> {

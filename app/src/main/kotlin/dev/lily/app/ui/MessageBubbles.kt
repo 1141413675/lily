@@ -92,13 +92,18 @@ internal fun VoiceBubble(
     val minWidth = (96 + minOf(seconds, 45) * 1.6f).dp.coerceAtMost(168.dp)
     // 与 Surface 同一套圆角；裁剪放在点击手势之前，水波纹才不会在矩形外层闪一下灰块。
     // RoundedCornerShape 四角顺序：左上、右上、右下、左下。
-    // 我方气泡靠右，小角在右下（朝自己）；她的气泡靠左，小角在左下（朝头像）。
+    // 我方气泡靠右，小角在右下（朝自己）；回音的气泡靠左，小角在左下（朝头像）。
     val shape = if (mine) RoundedCornerShape(Radius.bubble, Radius.bubble, Radius.bubbleTail, Radius.bubble)
     else RoundedCornerShape(Radius.bubble, Radius.bubble, Radius.bubble, Radius.bubbleTail)
     Box(Modifier.clip(shape).then(modifier)) {
         Surface(
-            color = if (mine) palette.bubbleUser else palette.bubbleAgent,
-            contentColor = if (mine) palette.bubbleUserInk else palette.bubbleAgentInk,
+            color = when {
+                mine && palette.isDark -> palette.surface3
+                mine -> palette.surface2
+                palette.isDark -> palette.surface2
+                else -> palette.surface
+            },
+            contentColor = palette.ink,
             shape = shape,
             // 最小宽度必须设在可见气泡上：之前设在外层 Box，长语音时外层比 Surface 宽，
             // 我方 Surface 在靠右的外层框里仍按内容靠左画，右边缘就无法和其他气泡对齐。
@@ -108,7 +113,7 @@ internal fun VoiceBubble(
                 // 合成中与「正在输入」保持同一形态：只显示三个点，不提前出现播放键和声纹。
                 PulsingDots(
                     modifier = Modifier.padding(horizontal = SizeTokens.bubblePadX, vertical = SizeTokens.bubblePadVoiceY),
-                    color = if (mine) palette.bubbleUserInk else palette.ink2,
+                    color = palette.ink2,
                     dotSize = 6.dp,
                     gap = 4.dp,
                     description = stringResource(R.string.voice_generating),
@@ -129,11 +134,7 @@ internal fun VoiceBubble(
                         dimmed = unplayed,
                         // 设计稿波形用 currentColor：我的黑气泡上必须是反色白，
                         // 不能沿用角色气泡的深灰/墨色，否则播放时会融进黑底。
-                        color = when {
-                            mine -> palette.bubbleUserInk
-                            playing -> palette.ink
-                            else -> palette.ink2
-                        },
+                        color = if (playing) palette.ink else palette.ink2,
                         barCount = 7,
                         width = 26.dp,
                         height = 16.dp,
@@ -161,7 +162,7 @@ internal fun VoiceStatus(ready: Boolean, seconds: Int, playing: Boolean) {
         )
     } else {
         PulsingDots(
-            // 跟随气泡内容色：我的深灰气泡上是白色，她的浅灰气泡上是深灰。
+            // 跟随气泡内容色：我的深灰气泡上是白色，回音的浅灰气泡上是深灰。
             color = LocalContentColor.current,
             dotSize = 5.dp,
             gap = 3.dp,

@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
-/** 她自己写下的一天。 */
+/** 回音自己写下的一天。 */
 internal data class JournalEntry(
     /** `yyyy-MM-dd`。 */
     val date: String,
@@ -38,10 +38,10 @@ internal object JournalRules {
 }
 
 /**
- * 她自己的日子。
+ * 回音自己的日子。
  *
  * 做梦那晚写下的 `journal/<date>` 只是躺在记忆里，不主动看就永远想不起来——
- * 所以最近两天直接摆进她的上下文：昨天做了什么，今天开口时心里有数。
+ * 所以最近两天直接摆进回音的上下文：昨天做了什么，今天开口时心里有数。
  *
  * 读的是本地文件，读一次缓存一会儿。日记是昨天写的，晚几分钟看到没有关系；
  * 每分钟重读一遍才是有问题。
@@ -50,7 +50,7 @@ internal class Journal(
     private val memory: MemoryStore,
     private val scope: CoroutineScope,
     private val today: () -> String = { LocalDate.now().toString() },
-    /** 摆进上下文几天。两天够她说「昨天」，再往前翻会影响别的。 */
+    /** 摆进上下文几天。两天够回音说「昨天」，再往前翻会影响别的。 */
     private val days: Int = 2,
 ) {
     private val _entries = MutableStateFlow<List<JournalEntry>>(emptyList())
@@ -104,7 +104,7 @@ internal class Journal(
     }
 
     private companion object {
-        /** 三分钟内不重读：同一轮里她可能问好几次，别每次都翻盘。 */
+        /** 三分钟内不重读：同一轮里回音可能问好几次，别每次都翻盘。 */
         const val TTL_MS = 3 * 60_000L
     }
 }

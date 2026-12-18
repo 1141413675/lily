@@ -33,7 +33,7 @@ interface DayPlanSource {
     suspend fun generate(request: DayPlanRequest): DayPlan?
 
     /**
-     * 同一个时段里，她判断手头的事做完了/变了时，给出新的「现在在做什么」。
+     * 同一个时段里，回音判断手头的事做完了/变了时，给出新的「现在在做什么」。
      *
      * 默认不可用：测试或没有模型能力的来源不用实现，宁可不改也不要编。
      */

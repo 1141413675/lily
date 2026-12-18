@@ -60,7 +60,7 @@ internal fun TrashScreen(
     LilySubpage(title = "最近删除", onBack = onBack) {
         LilySection {
             Text(
-                "她还在，只是先住这儿。保留 15 天，到期后真正清空。",
+                "回音还在，只是先住这儿。保留 15 天，到期后真正清空。",
                 color = palette.ink3,
                 fontSize = TypeScale.caption.size,
                 lineHeight = TypeScale.caption.line,

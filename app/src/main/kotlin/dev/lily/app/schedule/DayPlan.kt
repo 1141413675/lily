@@ -7,7 +7,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 
 /**
- * 她一天里的六个时段。不按小时排满：每个时段只说一件事，够角色聊天时知道「现在是哪一段、在做什么」。
+ * 回音一天里的六个时段。不按小时排满：每个时段只说一件事，够角色聊天时知道「现在是哪一段、在做什么」。
  *
  * 深夜并入 [NIGHT]；具体是醒着还是睡着由作息那一层的起床/睡觉时间判定，不靠时段硬编码。
  */
@@ -45,7 +45,7 @@ enum class SchedulePart(val label: String) {
         /**
          * [now] 之后的下一个时段边界。
          *
-         * 只回答「什么时候可能翻篇」，不代表到点就要开口；是否开口仍由情境与她自己决定。
+         * 只回答「什么时候可能翻篇」，不代表到点就要开口；是否开口仍由情境与回音自己决定。
          */
         fun nextBoundaryAt(now: Long, zone: ZoneId): Long {
             val at = Instant.ofEpochMilli(now).atZone(zone)
@@ -60,7 +60,7 @@ enum class SchedulePart(val label: String) {
     }
 }
 
-/** 一个时段她在做什么。 */
+/** 一个时段回音在做什么。 */
 @Serializable
 data class DayBlock(
     val part: SchedulePart,
@@ -68,7 +68,7 @@ data class DayBlock(
 )
 
 /**
- * 她给自己排的一天：起床、睡觉时间 + 六个时段各一句。
+ * 回音给自己排的一天：起床、睡觉时间 + 六个时段各一句。
  *
  * 只按天存一份，惰性生成；生成失败时 [status] 是 [STATUS_FAILED]，[blocks] 为空——
  * 读取方据此说「不知道」，而不是拿一份默认日程顶上。
@@ -102,7 +102,7 @@ data class DayPlan(
     /**
      * 此刻是否处于睡眠时段。
      *
-     * 返回 null 表示起床或睡觉时间缺失/无法解析，老老实实说不知道，不猜她醒着。
+     * 返回 null 表示起床或睡觉时间缺失/无法解析，老老实实说不知道，不猜回音醒着。
      * 起床晚于睡觉（夜班）时睡眠区间跨夜。
      */
     fun isAsleep(time: LocalTime): Boolean? {
@@ -134,7 +134,7 @@ data class ScheduleNow(
 /** 睡眠时段收到用户消息的「被叫醒」信号；回不回由上层决定，不在这里实现。 */
 data class WakeSignal(
     val atMillis: Long,
-    /** 她原本的睡觉时间 `HH:mm`；未知时为空串。 */
+    /** 回音原本的睡觉时间 `HH:mm`；未知时为空串。 */
     val sleepAt: String,
     val line: String,
 )
@@ -159,7 +159,7 @@ object DayPlanText {
     }
 
     /**
-     * 注入她的上下文：一行作息 + 此刻在做什么，或「这个点本来已经睡了」。
+     * 注入回音的上下文：一行作息 + 此刻在做什么，或「这个点本来已经睡了」。
      * 不可用时返回空串，不占提示词位置，也不编造。
      */
     fun promptLine(plan: DayPlan?, atMillis: Long, zone: ZoneId): String {

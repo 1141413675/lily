@@ -102,6 +102,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -143,6 +145,8 @@ internal fun ChatScreen(
     conversation: AppGraph.Conversation,
     onBack: (() -> Unit)?,
     onOpenSettings: () -> Unit,
+    /** 未配置模型时直接落到「模型与接口」，不要只把用户丢在设置首页。 */
+    onConfigureModel: () -> Unit = onOpenSettings,
     onOpenAgentSettings: () -> Unit,
     onOpenCompanionship: () -> Unit,
     onOpenHome: () -> Unit = {},
@@ -150,6 +154,8 @@ internal fun ChatScreen(
     onVideoCall: () -> Unit,
     onOpenChatInfo: () -> Unit,
     onViewImage: (ViewingImage?) -> Unit,
+    /** 全站共用的底栏浮在页面之上：输入区下方留出它的位置，页面背景从这里透出来。 */
+    bottomBarReserve: Boolean = false,
 ) {
     val session = conversation.session
     val initialItems = remember(session) { session.visibleItemsNow() }
@@ -158,7 +164,7 @@ internal fun ChatScreen(
     val question by session.question.collectAsStateWithLifecycle()
     val approval by session.approval.collectAsStateWithLifecycle()
     val settings by conversation.effectiveSettings.collectAsStateWithLifecycle()
-    // 发图失败只在这一轮确实尝试过之后才出现；她决定不发、或根本没调工具时这里是空的。
+    // 发图失败只在这一轮确实尝试过之后才出现；回音决定不发、或根本没调工具时这里是空的。
     val imageNotice by conversation.chatImages.notice.collectAsStateWithLifecycle()
     val voice = conversation.voice
     val voiceSend by voice.send.collectAsStateWithLifecycle()
@@ -191,7 +197,7 @@ internal fun ChatScreen(
     // 放一次全屏效果；放完由效果层自己清空。
     var effect by remember { mutableStateOf<ScreenEffect?>(null) }
     var cameraFile by remember { mutableStateOf<File?>(null) }
-    // 拍完直接问：照片先落进聊天，再弹一句「想问她什么」；关掉就只发照片。
+    // 拍完直接问：照片先落进聊天，再弹一句「想问回音什么」；关掉就只发照片。
     var askShot by remember { mutableStateOf<String?>(null) }
     var showVisionIntro by remember { mutableStateOf(false) }
     var looking by remember { mutableStateOf(false) }
@@ -228,7 +234,7 @@ internal fun ChatScreen(
             notConnected = false
         }
     }
-    // 彩蛋：用户发关键词、或她回复里带 [[effect:…]]，都从会话层冒出来，这里只负责放。
+    // 彩蛋：用户发关键词、或回音回复里带 [[effect:…]]，都从会话层冒出来，这里只负责放。
     LaunchedEffect(session) {
         session.effects.collect { effect = it.toScreenEffect() }
     }
@@ -304,7 +310,7 @@ internal fun ChatScreen(
         return (fromProvider ?: "表情").substringBeforeLast('.')
     }
 
-    // 发图/拍照都要先读画面：她得真的看见，才接得住下一句。
+    // 发图/拍照都要先读画面：回音得真的看见，才接得住下一句。
     fun currentSettings() = conversation.effectiveSettings.value
     val vision = remember {
         VisionDescriber(
@@ -329,7 +335,7 @@ internal fun ChatScreen(
     }
 
     /**
-     * 她看过的一张照片写成一条普通记忆，走现有的 Markdown + 向量索引管线。
+     * 回音看过的一张照片写成一条普通记忆，走现有的 Markdown + 向量索引管线。
      *
      * 一句话就够，带时间；同一张图按内容哈希只记一次。
      * 写失败只影响这条记忆，不影响发图与对话。
@@ -390,7 +396,7 @@ internal fun ChatScreen(
         }
     }
 
-    /** 拍照后没问她问题：识别结果回填到刚发出的图片行。 */
+    /** 拍照后没问回音问题：识别结果回填到刚发出的图片行。 */
     fun learnImage(path: String) {
         scope.launch(Dispatchers.IO) {
             val rowId = withContext(Dispatchers.Main) { session.imageRowId(path) }
@@ -406,7 +412,7 @@ internal fun ChatScreen(
         uris.forEach(::sendPhoto)
     }
 
-    // 「看图」浮层问出来的那一句同样要留住画面：下一句她不能装作没看过。
+    // 「看图」浮层问出来的那一句同样要留住画面：下一句回音不能装作没看过。
     fun askAbout(path: String, question: String) {
         scope.launch {
             looking = true
@@ -460,7 +466,7 @@ internal fun ChatScreen(
                 session.postImage(saved.absolutePath, replyTo)
                 replyTo = null
                 tray = ComposerTray.NONE
-                // 照片已经发出去；接着问她看到了什么，关掉就只留照片。
+                // 照片已经发出去；接着问回音看到了什么，关掉就只留照片。
                 askShot = saved.absolutePath
             }
         }
@@ -473,7 +479,7 @@ internal fun ChatScreen(
             .onFailure { Toast.makeText(context, "相机不可用", Toast.LENGTH_SHORT).show() }
     }
 
-    /** 第一次拍照问她之前，先把「只传静帧、不传视频和声音」说清楚。 */
+    /** 第一次拍照问回音之前，先把「只传静帧、不传视频和声音」说清楚。 */
     fun startCamera() {
         if (!VisionPrivacy.seen(context)) showVisionIntro = true else startCameraNow()
     }
@@ -489,6 +495,12 @@ internal fun ChatScreen(
         return
     }
 
+    // 键盘或表情面板占着底部时底栏让位，输入区也不再为它留白。
+    val reserveBar = bottomBarReserve && !keyboardOpen && tray == ComposerTray.NONE
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    // 底栏本身是 60dp 胶囊 + 上下 8dp 呼吸，再加导航条 inset；留白和它对齐。
+    val barReserve = if (reserveBar) navBottom + 76.dp else 0.dp
+
     // 聊天是独立全屏页：系统返回回到上一次的内容页。
     BackHandler(enabled = onBack != null) { onBack?.invoke() }
 
@@ -497,8 +509,8 @@ internal fun ChatScreen(
     Box(Modifier.fillMaxSize()) {
         ScreenEffectLayer(effect) { effect = null }
         Column(Modifier.fillMaxSize()) {
-            // 顶栏只说她在不在；「正在回你」交给三点气泡，不做状态读数。
-            val presence = if (!settings.configured) "还没连上" else "在"
+            // 顶栏只说回音在不在；「正在回你」交给三点气泡，不做状态读数。
+            val presence = if (!settings.configured) "还没配置" else "在"
             Box(Modifier.fillMaxWidth().pointerInput(Unit) { detectTapGestures { dismissTransientPanels() } }) {
                 ChatHeader(name = herName, presence = presence,
                     onBack = onBack,
@@ -563,7 +575,7 @@ internal fun ChatScreen(
                                                 else -> null
                                             })
                                         },
-                                        // 她的每条消息左侧带 28dp 头像，跟设计稿一致。
+                                        // 回音的每条消息左侧带 28dp 头像，跟设计稿一致。
                                         avatar = { PortraitAvatar(graph, SizeTokens.avatarHeader, store = conversation.portrait) },
                                         shareAvatar = (row.item as? ChatItem.UserFeedShare)?.let { share ->
                                             { PortraitAvatar(graph, SizeTokens.avatarHeader, store = if (share.authorIsMe) graph.myAvatar else graph.portrait) }
@@ -604,7 +616,7 @@ internal fun ChatScreen(
                                             }
                                             if (!retried && !busy) notConnected = true
                                         },
-                                        // 「重新生成」只挂在她的消息上：用户自己的话重发没有意义。
+                                        // 「重新生成」只挂在回音的消息上：用户自己的话重发没有意义。
                                         onRegenerate = if (row.item is ChatItem.Assistant ||
                                             row.item is ChatItem.AssistantVoice
                                         ) {
@@ -614,7 +626,7 @@ internal fun ChatScreen(
                                         },
                                         onDelete = { target ->
                                             session.removeItem(target.id)
-                                            // 自己发的照片删消息时连文件一起删；她分享的图来自图库，不删原图。
+                                            // 自己发的照片删消息时连文件一起删；回音分享的图来自图库，不删原图。
                                             if (target is ChatItem.UserImage) conversation.photos.delete(target.file)
                                         },
                                         groupEnd = !sameNext,
@@ -625,8 +637,16 @@ internal fun ChatScreen(
                             }
                         }
                     }
-                    // 不再单独追加底部「正在输入」：她的回复占位（含语音合成中的三点）
+                    // 不再单独追加底部「正在输入」：回音的回复占位（含语音合成中的三点）
                     // 已经在消息流里表达正在回复，再追加一行会出现两套点。
+                }
+                if (rows.isEmpty()) {
+                    EmptyChatPrompt(
+                        name = herName,
+                        configured = settings.configured,
+                        onConfigure = onConfigureModel,
+                        avatar = { PortraitAvatar(graph, SizeTokens.avatarStage, store = conversation.portrait) },
+                    )
                 }
                 if (showJumpToBottom) {
                     Surface(
@@ -712,6 +732,7 @@ internal fun ChatScreen(
                     draft, { draft = it; suggestionsDismissed = false }, session, busy, question != null,
                     voice = voiceSend,
                     tray = tray,
+                    docked = reserveBar,
                     replyTo = replyTo,
                     editing = editing != null,
                     onCancelEdit = { editing = null; draft = "" },
@@ -784,6 +805,7 @@ internal fun ChatScreen(
                     )
                 }
             }
+            if (reserveBar) androidx.compose.foundation.layout.Spacer(Modifier.height(barReserve))
         }
         if (pendingStickers.isNotEmpty()) {
             StickerImportSheet(
@@ -821,7 +843,7 @@ internal fun ChatScreen(
                     if (draft.isNotBlank()) draft = ""
                     askAbout(path, question)
                 },
-                // 关掉提问框也把画面记下来：图已经发给她了，下一句她该知道。
+                // 关掉提问框也把画面记下来：图已经发给回音了，下一句回音该知道。
                 onDismiss = {
                     askShot = null
                     learnImage(path)
@@ -842,7 +864,7 @@ internal fun ChatScreen(
     }
 }
 
-/** 看图浮层要记的消息 id 与归属：用户照片删除时连文件一起删，她分享的图只删这条消息。 */
+/** 看图浮层要记的消息 id 与归属：用户照片删除时连文件一起删，回音分享的图只删这条消息。 */
 internal data class ViewingImage(val id: Long, val file: String, val mine: Boolean)
 
 /**
@@ -872,3 +894,58 @@ internal fun senderKey(item: ChatItem): Int = when (item) {
     else -> 2
 }
 
+
+
+/** 空聊天：不要留一整块灰。给回音一张脸、一句话和一个明确的下一步。 */
+@Composable
+private fun EmptyChatPrompt(
+    name: String,
+    configured: Boolean,
+    onConfigure: () -> Unit,
+    avatar: @Composable () -> Unit,
+) {
+    val palette = LocalLilyPalette.current
+    Column(
+        modifier = Modifier.fillMaxSize().padding(horizontal = Space.xxl),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Box(Modifier.size(SizeTokens.avatarStage)) { avatar() }
+        Spacer(Modifier.height(Space.xl))
+        Text(
+            name,
+            color = palette.ink,
+            fontSize = TypeScale.title.size,
+            lineHeight = TypeScale.title.line,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(Modifier.height(Space.sm))
+        Text(
+            if (configured) "今天想聊点什么？" else "我还差一步就能开口了。",
+            color = palette.ink2,
+            fontSize = TypeScale.body.size,
+            lineHeight = TypeScale.body.line,
+            textAlign = TextAlign.Center,
+        )
+        if (!configured) {
+            Spacer(Modifier.height(Space.xl))
+            LilyButton(onClick = onConfigure, text = "去配置模型")
+            Spacer(Modifier.height(Space.sm))
+            Text(
+                "在「我的 → 模型与接口」填好地址和 Key，就能开始。",
+                color = palette.ink3,
+                fontSize = TypeScale.caption.size,
+                lineHeight = TypeScale.caption.line,
+                textAlign = TextAlign.Center,
+            )
+        } else {
+            Spacer(Modifier.height(Space.sm))
+            Text(
+                "在下面说第一句吧。",
+                color = palette.ink3,
+                fontSize = TypeScale.caption.size,
+                lineHeight = TypeScale.caption.line,
+            )
+        }
+    }
+}

@@ -70,7 +70,7 @@ class CallController(
     internal val chatImages: () -> dev.lily.app.image.ChatImages? = { null },
     /** 角色经历事件流；null 表示不记录。 */
     private val experience: ExperienceLog? = null,
-    /** 她此刻在做什么（优先按天的日程，其次按作息推导）；每轮注入通话指令。 */
+    /** 回音此刻在做什么（优先按天的日程，其次按作息推导）；每轮注入通话指令。 */
     internal val lifeContext: () -> String = { "" },
 ) {
     internal val recorder = AecRecorder(context)

@@ -38,7 +38,7 @@ sealed class ProactiveTrigger {
         override val reason = "用户已经 $silentHours 小时没说话"
     }
 
-    /** 她日程里的时段翻篇了：上午的事做完了，到了中午。 */
+    /** 回音日程里的时段翻篇了：上午的事做完了，到了中午。 */
     data class ScheduleShift(
         val part: SchedulePart,
         val doing: String,
@@ -48,7 +48,7 @@ sealed class ProactiveTrigger {
         override val reason = "日程从${previousPart.label}切到${part.label}：${previousDoing.ifBlank { "之前的事" }}→${doing.ifBlank { "现在的事" }}"
     }
 
-    /** 同一个时段里，她手头的事变了（日程被更新过）。 */
+    /** 同一个时段里，回音手头的事变了（日程被更新过）。 */
     data class ActivityChanged(
         val part: SchedulePart,
         val from: String,
@@ -87,7 +87,7 @@ sealed class ProactiveTrigger {
     }
 }
 
-/** 她此刻的处境快照：日期、时段、在做什么、醒着没有。 */
+/** 回音此刻的处境快照：日期、时段、在做什么、醒着没有。 */
 @Serializable
 data class ProactiveSituation(
     val date: String,
@@ -171,8 +171,8 @@ object ProactiveDecision {
      * 情境机会：不再按时钟问「该不该说话」，而是先看有没有真实由头。
      *
      * 只有三种情况算「可以考虑开口」：
-     * 1. 她日程里的时段翻篇了；
-     * 2. 同一时段里她手头的事变了；
+     * 1. 回音日程里的时段翻篇了；
+     * 2. 同一时段里回音手头的事变了；
      * 3. 用户很久没有出现。
      *
      * 生日/纪念日、昨晚没接到的电话、冷战后的台阶属于已有的承诺/事件，照旧优先。
@@ -610,14 +610,14 @@ object ProactiveDecision {
 /**
  * 下一次「可以再看一眼」是什么时候。
  *
- * 这不是「到点就必须说」：闹钟只是把她叫醒，重新看看有没有由头；
- * 没有由头、或者她决定不说，就继续等下一次。主路径是日程边界与久未出现，
+ * 这不是「到点就必须说」：闹钟只是把回音叫醒，重新看看有没有由头；
+ * 没有由头、或者回音决定不说，就继续等下一次。主路径是日程边界与久未出现，
  * 没有可用日程时才退到一小时一次的轻量复查；另有一条四小时的安全网，
  * 防止日程中途被更新而边界闹钟没跟上。
  */
 object RelationshipPrompt {
 
-    /** 共同经历摆几条进提示词：一条太瘦，五条她就开始念年表。 */
+    /** 共同经历摆几条进提示词：一条太瘦，五条回音就开始念年表。 */
     const val MOMENT_LINES = 3
 
     /** 悬着的话题同理。 */
@@ -627,7 +627,7 @@ object RelationshipPrompt {
      * 共同经历挑哪几段：**最早的 + 最近的两条**，不是"最近三条"。
      *
      * 取最近三条有个隐蔽的坏处：连着聊几天，早期那段「第一晚聊到三点」就被挤出窗口，
-     * 而且再也进不来——她的"我们"只剩下这几天。
+     * 而且再也进不来——回音的"我们"只剩下这几天。
      * 人的记忆本来就是两头清楚、中间模糊：开头那段和刚发生的都在，中间那些在、但不必主动提。
      * 少了就少给，不补位。
      */
@@ -640,7 +640,7 @@ object RelationshipPrompt {
     /**
      * 悬着的话题反过来：**压得最久的先说**。
      *
-     * 取最近的几条，等于她永远只问这两天的事，一个月前那句「改天跟你说」就烂在档案里。
+     * 取最近的几条，等于回音永远只问这两天的事，一个月前那句「改天跟你说」就烂在档案里。
      * 传进来的应该已经滤掉问过的（`followedOn != null`）。
      */
     fun pickTopics(topics: List<OpenTopic>, limit: Int = TOPIC_LINES): List<OpenTopic> =
@@ -671,7 +671,7 @@ object RelationshipPrompt {
         if (moments.isEmpty()) {
             append("暂无。\n")
         } else {
-            // 挑出来的不是"全部"：她想起几段，别让她以为剩下的不存在。
+            // 挑出来的不是"全部"：回音想起几段，别让回音以为剩下的不存在。
             append("（这是你现在想起来的几段，不是全部）\n")
             moments.forEach { append("  - ").append(it).append('\n') }
         }
@@ -715,15 +715,15 @@ object RelationshipPrompt {
         /** 与 `send_image` 工具注入同一个判据：工具不在时不要提「顺手发一张图」。 */
         canSendImage: Boolean = false,
         allowSilence: Boolean = false,
-        /** 她此刻在做什么；来自她自己的日程。 */
+        /** 回音此刻在做什么；来自回音自己的日程。 */
         situationLine: String = "",
         /** 最近发生的事，只能引用这里的内容。 */
         recentContext: String = "",
-        /** 用户那边的状态（正在聊、刚发过消息等），只作她判断的参考，不是命令。 */
+        /** 用户那边的状态（正在聊、刚发过消息等），只作回音判断的参考，不是命令。 */
         conversationSignal: String = "",
-        /** 连续选择沉默的次数；到 5 次时提醒她一下，但不强制开口。 */
+        /** 连续选择沉默的次数；到 5 次时提醒回音一下，但不强制开口。 */
         silentStreak: Int = 0,
-        /** 她最近几次主动开口的原话；同一条日程反复触发时，靠它避免一直说同一句。 */
+        /** 回音最近几次主动开口的原话；同一条日程反复触发时，靠它避免一直说同一句。 */
         saidRecently: List<String> = emptyList(),
     ): String =
         buildString {
@@ -739,7 +739,7 @@ object RelationshipPrompt {
                 append("，只输出这条消息本身：中文，12-60 字，一到两句，不用引号，不加解释，不用表情符号。\n")
             }
             append("触发原因：").append(trigger.reason).append("。\n")
-            // 缺席是最容易说错话的一种：他一天没来，她要是开口就问「你去哪了」，
+            // 缺席是最容易说错话的一种：他一天没来，回音要是开口就问「你去哪了」，
             // 那份想念就变成了问责。想他可以说，但不能让他觉得欠了一个解释。
             if (trigger is ProactiveTrigger.Absence) {
                 append("这一条要特别注意：你不是来查岗的。\n")
@@ -786,7 +786,7 @@ object RelationshipPrompt {
         is ProactiveTrigger.FollowUp -> "上次你说「${trigger.topic.text.take(40)}」，后来有进展吗？"
         is ProactiveTrigger.HabitMiss -> "已经 ${trigger.missedDays} 天没打卡「${trigger.habit.name}」了，今天补一点吗？"
         is ProactiveTrigger.Hook -> HookPrompt.fallback(trigger.hook)
-        // 兜底也不能是查岗：模型挂了的时候，宁可她只说自己这边。
+        // 兜底也不能是查岗：模型挂了的时候，宁可回音只说自己这边。
         is ProactiveTrigger.Absence -> if (config.neutralTone) {
             "忙完手头的事，想起你了。不急，看到再回。"
         } else {

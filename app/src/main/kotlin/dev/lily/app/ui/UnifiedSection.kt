@@ -501,7 +501,7 @@ if (needsVolcanoVoiceKey) {
     if (advanced) {
     if (provider.isVolcano) {
         SettingsNote(
-            "建议给 Lily 单独建一把 Key（命名如 lily-android），资源范围只勾选 Lily 用到的模型。\n" +
+            "建议给回音单独建一把 Key（命名如 huiyin-android），资源范围只勾选回音用到的模型。\n" +
                 "三条硬约束：Key 绑定创建时的项目；接入点跨项目迁移后原 Key 立即失效；" +
                 "Key 泄露会被别人花掉你的额度。",
         )

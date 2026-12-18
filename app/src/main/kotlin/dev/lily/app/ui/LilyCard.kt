@@ -8,12 +8,19 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.dp
 
 /**
- * 卡片：`surface` 底 + `Radius.lg` + 1dp 发丝描边，没有阴影。
+ * 玻璃卡片：一块半透明珍珠白玻璃。
  *
- * 层级靠留白、字号和发丝线，不靠色块与阴影；暗色也不加内高光。
+ * 只做三件事：半透明的面、一道发丝边、一层很轻的阴影。
+ * 之前那版叠了棱镜边、左上高光、角落泛光、7 秒扫光四层，远看像贴了膜的装饰品；
+ * 卡片是装内容的容器，不是展品——水光从 alpha 里透上来就够了。
  */
 @Composable
 internal fun LilyCard(
@@ -22,10 +29,24 @@ internal fun LilyCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = LocalLilyPalette.current
+    val dark = palette.isDark
+    val top = palette.surface.copy(alpha = if (dark) 0.74f else 0.90f)
+    val bottom = palette.surface.copy(alpha = if (dark) 0.82f else 0.80f)
     Box(
         modifier
-            .background(palette.surface, shape)
-            .border(SizeTokens.hairline, palette.line, shape),
+            .shadow(
+                elevation = if (dark) 4.dp else 6.dp,
+                shape = shape,
+                ambientColor = palette.ink.copy(alpha = if (dark) 0.28f else 0.06f),
+                spotColor = palette.ink.copy(alpha = if (dark) 0.24f else 0.07f),
+            )
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(top, bottom)), shape)
+            .border(
+                SizeTokens.hairline,
+                Color.White.copy(alpha = if (dark) 0.10f else 0.85f),
+                shape,
+            ),
     ) {
         Column { content() }
     }

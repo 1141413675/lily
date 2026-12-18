@@ -54,9 +54,12 @@ internal fun ChatBackgroundLayer(a: AppearanceSettings) {
             if (a.dim > 0) {
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = (a.dim / 100f) * 0.7f)))
             }
-        } else when (a.backdrop) {
-            ChatBackdrop.XIAOMAN -> LilyBackdrop()
-            ChatBackdrop.GLOW -> GlowBackdrop()
+        } else {
+            TechBackdrop(
+                Modifier.fillMaxSize(),
+                ripples = LocalRippleField.current,
+                warm = a.backdrop == ChatBackdrop.GLOW,
+            )
         }
         // §1：不再无条件叠一层主色渐变雾——大面积渐变是明令禁止的装饰，
         // 它还会削弱顶栏文字的对比度。背景由用户自己选，界面不再加料。

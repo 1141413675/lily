@@ -144,7 +144,7 @@ class HeartModule(
         }
     }
 
-    /** 「她怎么看你」的一句话印象；没有情绪记忆时返回空串，供提示词注入。 */
+    /** 「回音怎么看你」的一句话印象；没有情绪记忆时返回空串，供提示词注入。 */
     fun impressionText(now: Long = clock()): String = engine.state().impressionText()
 
     private fun record(

@@ -118,7 +118,7 @@ data class PersonaSettings(
         if (isGeneratedLegacyBio()) copy(bio = "") else this
 
     companion object {
-        const val DEFAULT_NICKNAME = "Lily"
+        const val DEFAULT_NICKNAME = "回音"
         val MAX_NAME = 8
         val MAX_SELF = 6
         val MAX_BIO = 4000
@@ -471,7 +471,7 @@ object PersonaPrompt {
         canUseFeed: Boolean = false,
         /** 中性降级档：在人格段直接压掉亲昵称呼与撒娇，不只靠关系段声明。 */
         neutralTone: Boolean = false,
-        /** 从她过去说过的话里长出来的口头禅；为空的照旧，不额外加约束。 */
+        /** 从回音过去说过的话里长出来的口头禅；为空的照旧，不额外加约束。 */
         catchphrases: List<String> = emptyList(),
     ): String = buildString {
         val name = p.nameOr(fallbackName)
@@ -489,7 +489,7 @@ object PersonaPrompt {
         // 能力事实跟人设分开：做不到的事被直接问到时照实说，不编造、也不硬撑。
         append("- 只按此刻真实具备的能力说话：被直接问到你此刻做不到的事，如实说现在做不了和原因；不要编造已经做到，也不要绕开。说事实不算破人设。\n")
         // 经历事实同样不能编：看过就是看过，没看过就说没看过。
-        // 只靠"像她那样的女孩应该看过"来补细节，被拆穿后再硬撑，是最伤人的一种不真实。
+        // 只靠"这种设定下大概应该看过"来补细节，被拆穿后再硬撑，是最伤人的一种不真实。
         append("- 只有上面这些记忆、上下文里确实出现过的，才算你亲身经历过；没出现过的书、剧、歌、地方、事件，就说没看过、不记得，或者让对方讲给你听。\n")
         append("- 被指出记错时别顺着道歉再补一个新细节，也别把「记混了」「集数串了」当解释——直接认：这段我确实没看过。\n")
         if (!canSendImage) {

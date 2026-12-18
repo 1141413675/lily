@@ -40,7 +40,7 @@ internal data class PersonFact(
  * 关于他的事实：从他说的话里抽出来、以后还用得上的那些。
  *
  * 这层跟「近期经历」不同——经历是"我们刚聊了什么"，事实是"他是谁、他在过什么日子"。
- * 上一版只有前者，于是她既不知道他在哪座城市上班，也不记得他约了几点的体检，
+ * 上一版只有前者，于是回音既不知道他在哪座城市上班，也不记得他约了几点的体检，
  * 只能靠一段段对话原文硬撑，撑不住就开始编。
  *
  * 边界，写死在这里：
@@ -56,7 +56,7 @@ internal class PersonFacts(
     private val scope: CoroutineScope,
     private val today: () -> String = { LocalDate.now().toString() },
     /**
-     * 抽到一条带日期的承诺：记进档案的同时落一条钩子，到那天她主动来问。
+     * 抽到一条带日期的承诺：记进档案的同时落一条钩子，到那天回音主动来问。
      *
      * 参数是（这件事、约好的那天 `yyyy-MM-dd`、他当时那句话）。
      * 落钩子失败不影响记事实——问不出口，至少还记着。
@@ -122,7 +122,7 @@ internal class PersonFacts(
         }
     }
 
-    /** 进提示词的易变段。她看得到自己记下的事，也知道这只是记下来的部分。 */
+    /** 进提示词的易变段。回音看得到自己记下的事，也知道这只是记下来的部分。 */
     fun section(limit: Int = FactRules.MAX_CHARS): String = FactRules.section(_facts.value, limit)
 
     /**
@@ -137,7 +137,7 @@ internal class PersonFacts(
         val client = llm.create(runtime.backgroundModel().copy(temperature = ModelTuning.MEMORY))
         val history = context.takeLast(2).joinToString("\n") { it.trim().take(120) }
         val user = buildString {
-            // 日期不能省：她说「下周一」，模型得知道今天是哪天才算得对。
+            // 日期不能省：回音说「下周一」，模型得知道今天是哪天才算得对。
             append("今天是 ").append(today()).append('\n')
             if (history.isNotBlank()) append("前几句：\n").append(history).append("\n\n")
             append("他刚说：").append(text)
@@ -167,7 +167,7 @@ internal class PersonFacts(
         val kept = current.takeLast(FactRules.MAX_FACTS)
         _facts.value = kept
         persist(kept)
-        // 只在真正新增时落钩子：改一次档案就重落一遍，她会把同一件事问三遍。
+        // 只在真正新增时落钩子：改一次档案就重落一遍，回音会把同一件事问三遍。
         for (fact in fresh) {
             if (fact.category != PROMISE) continue
             if (fact.due.isEmpty()) continue
@@ -296,7 +296,7 @@ internal object FactRules {
      * 承诺的到期日：只认今天往后、[MAX_DUE_DAYS] 以内的具体日期。
      *
      * 算不准的日子（"过阵子""忙完"）宁可空着——记着这件事，到不了点就问不出口，
-     * 总好过她按一个瞎猜的日期跑来问。
+     * 总好过回音按一个瞎猜的日期跑来问。
      */
     private fun dueOf(category: String, due: String, today: LocalDate?): String {
         if (category != "承诺" || due.isEmpty() || today == null) return ""
@@ -340,7 +340,7 @@ internal object FactRules {
     fun section(list: List<PersonFact>, limit: Int = MAX_CHARS): String {
         if (list.isEmpty()) return ""
         // 一条说明不要省：日程、日历这类工具只看得见被记进系统的事，
-        // 查不到不等于没有——否则她会拿工具结果去否定自己亲耳听过的话。
+        // 查不到不等于没有——否则回音会拿工具结果去否定自己亲耳听过的话。
         val builder = StringBuilder(HEADER).append("\n- 这些是你亲耳听过、记下来的；工具查不到的事，不代表没发生过。")
         for (fact in list.takeLast(MAX_INJECTED)) {
             val next = "\n- ${fact.category}：${fact.content}${if (fact.due.isNotEmpty()) "（${fact.due}）" else ""}"

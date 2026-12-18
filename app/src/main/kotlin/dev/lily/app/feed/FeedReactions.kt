@@ -12,8 +12,8 @@ import java.time.format.DateTimeFormatter
 /**
  * 动态页上的手动互动：看、点赞、评论、回复评论。
  *
- * 只在她真的调用工具时执行。系统不再定时替她来看，也不再自动决定点赞还是评论；
- * 看不看、赞不赞、说什么，都由她自己判断。
+ * 只在回音真的调用工具时执行。系统不再定时替回音来看，也不再自动决定点赞还是评论；
+ * 看不看、赞不赞、说什么，都由回音自己判断。
  */
 class FeedReactions(
     private val store: FeedStore,
@@ -57,7 +57,7 @@ class FeedReactions(
         }.trimEnd()
     }
 
-    /** 她决定给某条动态点赞；已经赞过就如实说，不重复计数。 */
+    /** 回音决定给某条动态点赞；已经赞过就如实说，不重复计数。 */
     fun like(postId: String, experience: ExperienceLog?): Result {
         if (store.loadFailed.value) return fail(experience, EventAction.LIKE, postId, "点赞", "动态没有读出来：本机存档损坏")
         val post = store.posts.value.firstOrNull { it.id == postId }
@@ -78,7 +78,7 @@ class FeedReactions(
         return if (liked) Result(true, "已经赞了这条动态。") else Result(false, "点赞没有成功。")
     }
 
-    /** 她决定在某条动态下评论。 */
+    /** 回音决定在某条动态下评论。 */
     fun comment(postId: String, text: String, herName: String, experience: ExperienceLog?): Result {
         if (store.loadFailed.value) return fail(experience, EventAction.COMMENT, postId, "评论", "动态没有读出来：本机存档损坏")
         val body = text.trim()
@@ -101,7 +101,7 @@ class FeedReactions(
         return if (updated != null) Result(true, "评论已经发出去了。") else Result(false, "评论没有发出去。")
     }
 
-    /** 她决定回复动态下面的一条评论；父评论找不到就失败，不偷偷改成普通评论。 */
+    /** 回音决定回复动态下面的一条评论；父评论找不到就失败，不偷偷改成普通评论。 */
     fun reply(postId: String, commentId: String, text: String, herName: String, experience: ExperienceLog?): Result {
         if (store.loadFailed.value) {
             return fail(experience, EventAction.REPLY_COMMENT, postId, "回复评论", "动态没有读出来：本机存档损坏")

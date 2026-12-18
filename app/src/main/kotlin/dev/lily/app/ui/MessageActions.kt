@@ -103,11 +103,11 @@ internal fun MessageActions(
         menu = true
     }
     val gesture = if (onClick != null) {
-        // 我的深灰气泡用白色波纹，她的浅灰气泡用墨色；两侧按压透明度一致。
+        // 我的深灰气泡用白色波纹，回音的浅灰气泡用墨色；两侧按压透明度一致。
         val interactionSource = remember { MutableInteractionSource() }
         Modifier.combinedClickable(
             interactionSource = interactionSource,
-            indication = ripple(color = if (mine) palette.bubbleUserInk else palette.ink),
+            indication = ripple(color = palette.ink),
             onClick = onClick,
             onLongClick = openMenu,
         )

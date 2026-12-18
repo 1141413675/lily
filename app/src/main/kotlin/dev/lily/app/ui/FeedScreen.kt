@@ -190,7 +190,7 @@ class FeedViewModel(private val graph: AppGraph, private val context: Context) :
         }
     }
 
-    /** 评论落库；角色看不看、回不回，由她在对话里自己决定，系统只把这条动态告诉她。 */
+    /** 评论落库；角色看不看、回不回，由回音在对话里自己决定，系统只把这条动态告诉回音。 */
     fun comment(post: FeedStore.Post, text: String, parentId: String?, onComplete: (Boolean) -> Unit) {
         viewModelScope.launch {
             val updated = withContext(Dispatchers.IO) {

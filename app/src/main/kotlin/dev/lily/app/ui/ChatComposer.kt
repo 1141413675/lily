@@ -79,6 +79,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -89,6 +90,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -155,6 +157,8 @@ internal fun ChatInput(
     onRequestMic: () -> Unit,
     onDismissVoice: () -> Unit,
     /** 打字时按中文名/情绪标签联想出的表情，点一下即发送。 */
+    /** 聊天页底栏嵌在输入区下方：手势区交给底栏，输入条只留一点呼吸。 */
+    docked: Boolean = false,
     suggestions: List<StickerStore.Sticker> = emptyList(),
     onSendSticker: (StickerStore.Sticker) -> Unit = {},
 ) {
@@ -191,7 +195,7 @@ internal fun ChatInput(
     var sendPicker by remember { mutableStateOf(false) }
     fun send(effect: ScreenEffect? = null) {
         if (!canSend) return
-        // 编辑态：只改原来那条的正文，不启动新一轮，也不清掉她的回复。
+        // 编辑态：只改原来那条的正文，不启动新一轮，也不清掉回音的回复。
         if (editing) {
             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             onSubmitEdit(text)
@@ -224,18 +228,35 @@ internal fun ChatInput(
     val gestureBottom = WindowInsets.systemGestures.asPaddingValues().calculateBottomPadding()
     // 键盘起落时这段间距跟着 180ms 过渡，避免输入条在最后几帧突然平移。
     val bottomPad by animateDpAsState(
-        targetValue = if (imeOpen) Space.xs else maxOf(gestureBottom, Space.lg) + Space.sm,
+        targetValue = if (imeOpen || docked) Space.xs else maxOf(gestureBottom, Space.lg) + Space.sm,
         animationSpec = tween(if (LocalMotionEnabled.current) Motion.base else 0, easing = Motion.easing),
         label = "inputBottom",
     )
-    Surface(
-        color = palette.surface,
-        tonalElevation = 0.dp,
+    val darkBar = palette.isDark
+    Column(
         // 面板开着时，底部安全区由面板自己让，输入框不再重复留白。
-        modifier = if (imeOpen || tray != ComposerTray.NONE) Modifier else Modifier.navigationBarsPadding(),
+        modifier = (if (imeOpen || tray != ComposerTray.NONE || docked) Modifier else Modifier.navigationBarsPadding())
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        palette.surface.copy(alpha = if (darkBar) 0.52f else 0.72f),
+                        palette.surface.copy(alpha = if (darkBar) 0.82f else 0.96f),
+                        palette.surface,
+                    ),
+                ),
+            )
+            .drawWithContent {
+                drawContent()
+                val line = SizeTokens.hairline.toPx()
+                drawRect(
+                    color = palette.line.copy(alpha = 0.7f),
+                    size = androidx.compose.ui.geometry.Size(size.width, line),
+                )
+            },
     ) {
         Column {
-            // 编辑态：说明这一条发出去只会改原文，不会让她重新回答。
+            // 编辑态：说明这一条发出去只会改原文，不会让回音重新回答。
             AnimatedVisibility(
                 visible = editing,
                 enter = expandVertically(sizeTween()) + fadeIn(enterTween()),

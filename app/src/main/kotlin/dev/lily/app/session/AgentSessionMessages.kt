@@ -50,7 +50,7 @@ fun AgentSession.updateImageDescription(rowId: Long?, description: String?) {
     val line = description?.trim().orEmpty()
     thread.replace(rowId, item.copy(description = line))
     // 批次已经把“未识别清楚”送进模型后，识别结果才回来：
-    // 作为一次只消费的画面补充排到下一轮，不让她对一张其实看过的图继续说没看清。
+    // 作为一次只消费的画面补充排到下一轮，不让回音对一张其实看过的图继续说没看清。
     if (line.isNotBlank() && item.description.isNullOrBlank()) {
         val turnId = item.turnId
         val alreadySent = turnId != null && synchronized(batchLock) { turnId in dispatchedBatches }

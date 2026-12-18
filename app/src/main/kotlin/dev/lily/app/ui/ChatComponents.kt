@@ -38,6 +38,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -94,7 +97,17 @@ internal fun ChatHeader(
     },
 ) {
     val palette = LocalLilyPalette.current
-    Surface(color = palette.surface) {
+    val dark = palette.isDark
+    Column(
+        Modifier.fillMaxWidth().background(
+            Brush.verticalGradient(
+                listOf(
+                    palette.surface.copy(alpha = if (dark) 0.58f else 0.76f),
+                    palette.surface.copy(alpha = if (dark) 0.36f else 0.52f),
+                ),
+            ),
+        ),
+    ) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = SizeTokens.topBar),
             verticalAlignment = Alignment.CenterVertically,
@@ -205,6 +218,7 @@ internal fun ChatHeader(
                 }
             }
         }
+        Box(Modifier.fillMaxWidth().height(SizeTokens.hairline).background(palette.line.copy(alpha = 0.7f)))
     }
 }
 
@@ -293,6 +307,53 @@ internal fun ProcessCard(entries: List<ChatItem.Progress>) {
     }
 }
 
+/**
+ * 气泡：一块干净的面，不用渐变。
+ *
+ * 自己一侧用 `surface2`（浅灰），回音一侧用 `surface`（白）+ 一道发丝边；
+ * 两侧靠底色深浅和圆角尾区别，不靠彩虹。之前那版在底色里掺了青紫，
+ * 一屏下来每个气泡都在发光，看久了像装饰画。
+ */
+@Composable
+private fun GlassBubble(
+    mine: Boolean,
+    shape: Shape,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val palette = LocalLilyPalette.current
+    val ink = palette.ink
+    val fill = if (mine) {
+        if (palette.isDark) palette.surface3 else palette.surface2
+    } else {
+        if (palette.isDark) palette.surface2 else palette.surface
+    }
+    CompositionLocalProvider(LocalContentColor provides ink) {
+        Column(
+            modifier
+                .clip(shape)
+                .background(fill)
+                .then(
+                    if (mine) {
+                        Modifier
+                    } else {
+                        Modifier.border(SizeTokens.hairline, palette.line, shape)
+                    },
+                )
+                .padding(horizontal = SizeTokens.bubblePadX, vertical = SizeTokens.bubblePadY),
+            content = content,
+        )
+    }
+}
+
+/** 同一条消息的圆角：最后一颗带 6dp 尾角，同组其他条一致。 */
+private fun bubbleShape(mine: Boolean, groupEnd: Boolean) = RoundedCornerShape(
+    topStart = Radius.bubble,
+    topEnd = Radius.bubble,
+    bottomEnd = if (!mine && groupEnd) Radius.bubbleTail else Radius.bubble,
+    bottomStart = if (mine && groupEnd) Radius.bubbleTail else Radius.bubble,
+)
+
 @Composable
 internal fun ChatMessage(
     item: ChatItem,
@@ -300,7 +361,7 @@ internal fun ChatMessage(
     onOpenImage: (String) -> Unit = {},
     /** 转发动态卡上的原作者头像。 */
     shareAvatar: (@Composable () -> Unit)? = null,
-    /** 角色消息左侧的头像：设计稿里她的每条消息都带 28dp 头像。 */
+    /** 角色消息左侧的头像：设计稿里回音的每条消息都带 28dp 头像。 */
     avatar: (@Composable () -> Unit)? = null,
     /** 我已经回过这条，气泡下方显示已读双勾。 */
     seen: Boolean = false,
@@ -353,22 +414,13 @@ internal fun ChatMessage(
             ) { mod ->
                 if (music != null) {
                     Column(modifier = mod) {
-                        item.quote?.let { QuoteBlock(it, peerName, palette.bubbleUserInk.copy(alpha = 0.12f)) }
+                        item.quote?.let { QuoteBlock(it, peerName, palette.line.copy(alpha = 0.6f)) }
                         MusicShareBubble(music)
                     }
                 } else {
-                    Surface(color = palette.bubbleUser, contentColor = palette.bubbleUserInk,
-                        shape = RoundedCornerShape(
-                            topStart = Radius.bubble,
-                            topEnd = Radius.bubble,
-                            bottomEnd = if (groupEnd) Radius.bubbleTail else Radius.bubble,
-                            bottomStart = Radius.bubble,
-                        ),
-                        modifier = mod) {
-                        Column(Modifier.padding(horizontal = SizeTokens.bubblePadX, vertical = SizeTokens.bubblePadY)) {
-                            item.quote?.let { QuoteBlock(it, peerName, palette.bubbleUserInk.copy(alpha = 0.12f)) }
-                            Text(item.text, style = MaterialTheme.typography.bodyMedium)
-                        }
+                    GlassBubble(mine = true, shape = bubbleShape(true, groupEnd), modifier = mod) {
+                        item.quote?.let { QuoteBlock(it, peerName, palette.line.copy(alpha = 0.6f)) }
+                        Text(item.text, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
@@ -404,7 +456,7 @@ internal fun ChatMessage(
                 onDelete = onDelete?.let { cb -> { cb(item) } },
             ) { mod ->
                 Column {
-                    item.quote?.let { QuoteBlock(it, peerName, palette.bubbleUserInk.copy(alpha = 0.12f)) }
+                    item.quote?.let { QuoteBlock(it, peerName, palette.line.copy(alpha = 0.6f)) }
                     StickerBubble(item.file, mod)
                 }
             }
@@ -412,7 +464,7 @@ internal fun ChatMessage(
             if (item.failed) FailedRow(onRetrySticker?.let { retry -> { retry(item) } })
         }
         is ChatItem.UserImage -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-            item.quote?.let { QuoteBlock(it, peerName, palette.bubbleUserInk.copy(alpha = 0.12f)) }
+            item.quote?.let { QuoteBlock(it, peerName, palette.line.copy(alpha = 0.6f)) }
             MessageActions(
                 mine = true,
                 itemId = item.id,
@@ -472,15 +524,8 @@ internal fun ChatMessage(
                 if (music != null) {
                     MusicShareBubble(music, modifier = mod)
                 } else {
-                    Surface(color = palette.bubbleAgent, contentColor = palette.bubbleAgentInk,
-                        shape = RoundedCornerShape(
-                            topStart = Radius.bubble,
-                            topEnd = Radius.bubble,
-                            bottomEnd = Radius.bubble,
-                            bottomStart = if (groupEnd) Radius.bubbleTail else Radius.bubble,
-                        ),
-                        modifier = mod) {
-                        Text(chatRichText(item.text), Modifier.padding(horizontal = SizeTokens.bubblePadX, vertical = SizeTokens.bubblePadY), style = MaterialTheme.typography.bodyMedium)
+                    GlassBubble(mine = false, shape = bubbleShape(false, groupEnd), modifier = mod) {
+                        Text(chatRichText(item.text), style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
@@ -488,7 +533,7 @@ internal fun ChatMessage(
             }
         }
         is ChatItem.UserVoice -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-            item.quote?.let { QuoteBlock(it, peerName, palette.bubbleUserInk.copy(alpha = 0.12f)) }
+            item.quote?.let { QuoteBlock(it, peerName, palette.line.copy(alpha = 0.6f)) }
             MessageActions(
                 mine = true,
                 itemId = item.id,
@@ -509,7 +554,7 @@ internal fun ChatMessage(
         }
         is ChatItem.AssistantVoice -> Column(verticalArrangement = Arrangement.spacedBy(Space.sm)) {
             item.songLyrics?.let { lyrics ->
-                Surface(color = palette.bubbleAgent, contentColor = palette.bubbleAgentInk,
+                Surface(color = if (palette.isDark) palette.surface2 else palette.surface, contentColor = palette.ink,
                     shape = RoundedCornerShape(Radius.bubble),
                     modifier = Modifier.fillMaxWidth(SizeTokens.bubbleMaxWidth).wrapContentWidth(Alignment.Start)) {
                     Column(Modifier.padding(horizontal = SizeTokens.bubblePadX, vertical = SizeTokens.bubblePadY)) {
@@ -605,7 +650,7 @@ internal fun TypingBubble(
             Spacer(Modifier.width(Space.sm))
         }
         Surface(
-            color = palette.bubbleAgent,
+            color = if (palette.isDark) palette.surface2 else palette.surface,
             shape = RoundedCornerShape(
                 topStart = Radius.bubble, topEnd = Radius.bubble,
                 bottomEnd = Radius.bubble, bottomStart = Radius.bubbleTail,

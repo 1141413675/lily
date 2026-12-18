@@ -301,7 +301,7 @@ object ImagePrompt {
     }
 }
 
-/** 她动态里照片的拍摄方式：自拍、别人替她拍、只拍生活景物。 */
+/** 回音动态里照片的拍摄方式：自拍、别人替回音拍、只拍生活景物。 */
 enum class FeedPhotoKind {
     SELFIE,
     CANDID,

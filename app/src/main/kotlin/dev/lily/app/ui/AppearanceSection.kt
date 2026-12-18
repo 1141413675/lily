@@ -112,13 +112,13 @@ fun ChatBackgroundSection(
                 Surface(
                     modifier = Modifier.align(Alignment.End),
                     shape = RoundedCornerShape(Radius.md),
-                    color = palette.bubbleUser,
+                    color = if (palette.isDark) palette.surface3 else palette.surface2,
                 ) {
                     Text(
                         "今天过得怎么样？",
                         Modifier.padding(horizontal = Space.lg, vertical = Space.sm),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = palette.bubbleUserInk,
+                        color = palette.ink,
                     )
                 }
                 Surface(

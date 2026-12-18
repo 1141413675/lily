@@ -31,7 +31,7 @@ internal fun chatTimeline(items: List<ChatItem>): List<TimelineRow> = buildList 
 internal fun awaitingReply(rows: List<TimelineRow>): Boolean {
     val lastMine = rows.indexOfLast { it is TimelineRow.Message && senderKey(it.item) == 0 }
     if (lastMine < 0) return false
-    // 只要她已经占了一行（包括空音频的语音合成占位），底部「正在输入」就必须消失，
+    // 只要回音已经占了一行（包括空音频的语音合成占位），底部「正在输入」就必须消失，
     // 否则会同时出现两个三点气泡。
     return rows.drop(lastMine + 1).none { row ->
         row is TimelineRow.Message &&

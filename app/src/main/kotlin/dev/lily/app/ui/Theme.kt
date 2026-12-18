@@ -32,6 +32,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import dev.lily.app.ChatSounds
 import androidx.core.view.WindowCompat
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -69,6 +72,9 @@ val LocalLilyPalette = staticCompositionLocalOf { DesignTokens.light }
  * 所有时长压到 0，循环动画停在静止帧；无障碍开关和系统设置都走这一条。
  */
 val LocalMotionEnabled = staticCompositionLocalOf { true }
+
+/** 全局短音：落指、转场、面板展开都走同一个 SoundPool，不在页面里各建一份。 */
+val LocalUiSounds = staticCompositionLocalOf<ChatSounds?> { null }
 
 @Composable
 fun enterTween(): TweenSpec<Float> =
@@ -320,6 +326,7 @@ fun Modifier.pressClickable(
 ): Modifier {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
+    val haptic = LocalHapticFeedback.current
     val scale by animateFloatAsState(
         targetValue = if (pressed) pressedScale else 1f,
         animationSpec = pressTween(),
@@ -331,7 +338,10 @@ fun Modifier.pressClickable(
             indication = LocalIndication.current,
             enabled = enabled,
             onLongClick = onLongClick,
-            onClick = onClick,
+            onClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            },
         )
 }
 

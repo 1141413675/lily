@@ -235,7 +235,7 @@ private fun voiceQuote(durationMs: Int): String = "语音 ${maxOf(1, durationMs 
 /**
  * 用户发来的表情转成模型能接住的一句话。
  *
- * 不是「用户贴了个表情」，而是「用户说了这句话」：名字是她的本意，标签是情绪 / 场景，
+ * 不是「用户贴了个表情」，而是「用户说了这句话」：名字是回音的本意，标签是情绪 / 场景，
  * 角色据此决定安慰、被夸、撒娇还是接梗。旧记录没有名字时退回一句中性说明。
  */
 internal fun ChatItem.UserSticker.promptText(): String = stickerPrompt(name, tags)

@@ -262,7 +262,7 @@ internal fun VoiceRecordPanel(
             val sendActive = dragZone == VoiceDragZone.SEND
             Box(
                 Modifier.size(SizeTokens.touchTarget).clip(CircleShape)
-                    .background(if (sendActive) palette.bubbleUser else palette.accent)
+                    .background(if (sendActive) palette.ink else palette.accent)
                     .clickable { if (recording) onSend(System.currentTimeMillis() - startedAt) },
                 contentAlignment = Alignment.Center,
             ) {

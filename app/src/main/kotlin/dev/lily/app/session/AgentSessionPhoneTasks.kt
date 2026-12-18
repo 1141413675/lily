@@ -41,7 +41,7 @@ fun AgentSession.runPhoneTask(goal: String, skill: String?, runId: String?): Boo
 /**
  * 跑一个手机任务并等它结束。
  *
- * 给主动开口用：她要先知道成没成，才能决定怎么跟用户说。软占用与用户会话共享，
+ * 给主动开口用：回音要先知道成没成，才能决定怎么跟用户说。软占用与用户会话共享，
  * 正在跑别的任务时直接返回 null，不排队、不打断用户。
  */
 suspend fun AgentSession.runPhoneTaskAndAwait(

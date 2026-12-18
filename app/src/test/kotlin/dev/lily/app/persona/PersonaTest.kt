@@ -58,7 +58,7 @@ class PersonaTest {
     @Test
     fun selfReferenceFollowsTheChoice() {
         assertEquals("我", PersonaSettings(selfRef = SelfRef.ME).selfName)
-        assertEquals("Lily", PersonaSettings(selfRef = SelfRef.NAME).selfName)
+        assertEquals(PersonaSettings.DEFAULT_NICKNAME, PersonaSettings(selfRef = SelfRef.NAME).selfName)
         assertEquals("本人", PersonaSettings(selfRef = SelfRef.CUSTOM, customSelf = "本人").selfName)
         // 自定义留空时回退昵称，不出现空自称。
         assertEquals("阿岚", PersonaSettings(nickname = "阿岚", selfRef = SelfRef.CUSTOM, customSelf = "  ").selfName)

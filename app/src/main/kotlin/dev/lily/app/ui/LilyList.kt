@@ -1,6 +1,9 @@
 package dev.lily.app.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -16,7 +19,12 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -44,14 +52,30 @@ internal fun LilySection(
         modifier.fillMaxWidth().padding(start = Space.page, end = Space.page, top = Space.page),
     ) {
         if (title != null) {
-            Text(
-                title,
-                color = palette.ink3,
-                fontSize = TypeScale.label.size,
-                lineHeight = TypeScale.label.line,
-                letterSpacing = 0.04.em,
+            // 分组标题前一枚 3×10 的细条，用中性灰而不是彩色棱镜：标题靠字重和留白分组。
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(bottom = Space.sm),
-            )
+            ) {
+                Box(
+                    Modifier
+                        .size(width = 3.dp, height = 10.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(palette.line2, palette.line2.copy(alpha = 0.55f)),
+                            ),
+                            RoundedCornerShape(2.dp),
+                        ),
+                )
+                Text(
+                    title,
+                    color = palette.ink2,
+                    fontSize = TypeScale.label.size,
+                    lineHeight = TypeScale.label.line,
+                    letterSpacing = 0.04.em,
+                    modifier = Modifier.padding(start = Space.sm),
+                )
+            }
         }
         content()
     }
@@ -63,10 +87,11 @@ internal fun LilyList(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val palette = LocalLilyPalette.current
-    Column(modifier.fillMaxWidth()) {
-        HorizontalDivider(color = palette.line)
-        content()
+    // 整组列表装进一块玻璃里：行内分隔线保留，但不再直接漂在水面上。
+    LilyCard(modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = Space.xl)) {
+            content()
+        }
     }
 }
 
@@ -88,6 +113,10 @@ internal fun LilyRow(
     clickRole: Role = Role.Button,
     checked: Boolean? = null,
     leading: (@Composable () -> Unit)? = null,
+    /** 行首图标；给了 icon 就自动画成中性瓦片，给了 [leading] 则优先用 leading。 */
+    icon: ImageVector? = null,
+    /** 保留旧调用点；瓦片已经统一成中性色，不再按这个值上色。 */
+    @Suppress("UNUSED_PARAMETER") iconTint: Color = Prism.cyan,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val palette = LocalLilyPalette.current
@@ -112,12 +141,34 @@ internal fun LilyRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         leading?.invoke()
+        if (leading == null && icon != null) {
+            val tileShape = RoundedCornerShape(Radius.sm)
+            // 中性瓦片：一块浅灰底把图标固定住，颜色只留给真正有语义的地方（在线、未读、危险）。
+            Box(
+                Modifier
+                    .size(28.dp)
+                    .clip(tileShape)
+                    .background(
+                        if (palette.isDark) palette.surface3 else palette.surface2,
+                        tileShape,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = palette.ink2,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
         Column(Modifier.weight(1f)) {
             Text(
                 title,
                 color = if (danger) palette.danger else palette.ink,
                 fontSize = TypeScale.body.size,
                 lineHeight = TypeScale.body.line,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -159,7 +210,11 @@ internal fun LilyRow(
             )
         }
     }
-    HorizontalDivider(color = palette.line)
+    // 有图标瓦片时，分隔线从标题左侧起，不切过瓦片——这是列表「有排版」而不是「有横线」的关键。
+    HorizontalDivider(
+        modifier = Modifier.padding(start = if (leading != null || icon != null) 40.dp else 0.dp),
+        color = palette.line.copy(alpha = 0.5f),
+    )
 }
 
 /**

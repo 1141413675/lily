@@ -175,7 +175,7 @@ internal fun ChatInfoScreen(
                 LilyRow(
                     "主动消息",
                     showChevron = false,
-                    subtitle = "她会不会自己找你说话",
+                    subtitle = "回音会不会自己找你说话",
                     trailing = {
                         LilySwitch(
                             checked = settings.relation.proactive,
